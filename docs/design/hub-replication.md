@@ -447,7 +447,10 @@ What they say:
 `board.<project>` (the record with no cards, behind a mark that is not JSON) and one `settings` row per card at
 `board-card.<project in hex>.<task id>` (`crates/agora-hub/src/board_cards.rs`). The store reads the record back byte for byte, so
 nothing above it (the board, `board_recover`'s export and its hashes, backups) sees a change; a record that would not go back together
-byte for byte is kept whole. A change writes the header and the cards that changed, in the same transaction as before (ADR-0040).
+byte for byte is kept whole. A change writes the header and the cards that changed, in the same transaction as before (ADR-0040). Since
+t-19419 the hub knows which cards those are and builds no others, as long as the rows are still what its own last write left; after any
+other write of them, by itself or by another process, after one that failed and after a start, it writes the whole record once. When
+it knew the rows and still had to, the log says `store.board_written_whole` with the reason, at most once an hour.
 Measured on a copy of blackview's hub (2026-12-06): the 590 KB record became 391 card rows (the largest 3.7 KB) and a 2.7 KB header;
 opening the copy with its migration took 9 ms (release build); one card's change writes about 4.3 KB (that card and the
 header, whose `through` moves) instead of 590 KB, and takes 1.5 ms at the median instead of 4.9 ms; reading the record put together

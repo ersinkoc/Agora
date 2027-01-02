@@ -60,14 +60,16 @@ impl SpareMemory {
 mod tests {
     use super::*;
 
-    /// A window's snapshot and a stored board of a megabyte leave their mark, a small board none.
+    /// A window's snapshot and a stored board of a megabyte leave their mark, a small board none. Of a board stored by what changed,
+    /// what changed counts.
     #[test]
     fn a_window_and_a_large_stored_board_count_and_a_small_board_does_not() {
         use crate::hub::Hub;
         use crate::store::{EventStore as _, SqliteStore};
         use agora_protocol::v1::{self as v1, event::Body};
         use prost::Message as _;
-        let asks = |hub: &Hub| hub.spare_memory.due(Instant::now() + LONGEST);
+        let asks_after = |hub: &Hub, n: u32| hub.spare_memory.due(Instant::now() + LONGEST * n);
+        let asks = |hub: &Hub| asks_after(hub, 1);
         for (detail, large) in [(10, false), (LARGE, true)] {
             let store = SqliteStore::open_in_memory().unwrap();
             for node in ["alpha", "beta"] {
@@ -97,9 +99,9 @@ mod tests {
                     store.append(node, seq, 1000, &bytes).unwrap();
                 }
             }
-            let record = serde_json::json!({"next": 2, "leases": [], "through": 0, "tasks": [{
+            let record = serde_json::json!({"next": 3, "leases": [], "through": 0, "tasks": [{
                 "id": "t-1", "title": "one", "detail": "x".repeat(detail), "depends_on": [], "done": false
-            }]});
+            }, {"id": "t-2", "title": "two", "detail": "", "depends_on": [], "done": false}]});
             let record = record.to_string();
             store.set_setting("board.p", record.as_bytes()).unwrap();
             let hub = Hub::open(store).unwrap();
@@ -107,25 +109,32 @@ mod tests {
                 let _ = hub.node_link_opened(node, Vec::new(), 2000).unwrap();
             }
             assert!(!asks(&hub), "nothing large yet");
-            let call = v1::BoardCall {
-                from_agent: "a".into(),
-                project_id: "p".into(),
-                tool: "task_claim".into(),
-                arguments_json: r#"{"task_id":"t-1"}"#.into(),
-                ..Default::default()
+            let call = |tool: &str, arguments: &str| {
+                let call = v1::BoardCall {
+                    from_agent: "a".into(),
+                    project_id: "p".into(),
+                    tool: tool.into(),
+                    arguments_json: arguments.into(),
+                    ..Default::default()
+                };
+                let verdict = hub.board_call("alpha", &call, 2000).verdict;
+                assert!(
+                    matches!(
+                        verdict,
+                        crate::board::Verdict::Done {
+                            is_error: false,
+                            ..
+                        }
+                    ),
+                    "{verdict:?}"
+                );
             };
-            let verdict = hub.board_call("alpha", &call, 2000).verdict;
-            assert!(
-                matches!(
-                    verdict,
-                    crate::board::Verdict::Done {
-                        is_error: false,
-                        ..
-                    }
-                ),
-                "{verdict:?}"
-            );
+            call("task_claim", r#"{"task_id":"t-1"}"#);
             assert_eq!(asks(&hub), large, "{detail}");
+            call("task_claim", r#"{"task_id":"t-2"}"#);
+            assert!(!asks_after(&hub, 3), "{detail}: a small card changed");
+            call("task_release", r#"{"task_id":"t-1","reason":"no"}"#);
+            assert_eq!(asks_after(&hub, 5), large, "{detail}: by what changed");
         }
         let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
         assert!(!asks(&hub));

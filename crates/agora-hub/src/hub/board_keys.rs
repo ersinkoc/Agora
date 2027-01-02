@@ -240,4 +240,97 @@ mod tests {
             .board_edit_once("owner", create("p", "one"), &"k".repeat(MAX_KEY), T)
             .is_ok());
     }
+
+    /// t-19419: after its first write a board is written by what changed, and `Hub::assert_board_rows` finds the rows to be the whole
+    /// record after every one of these. A write beside the hub's own, or one that failed, makes the next a whole one.
+    #[test]
+    fn a_board_is_written_by_what_changed_since_its_rows_were() {
+        use agora_protocol::v1::{BoardTaskArchive, BoardTaskFinish, BoardTaskPlace};
+        let hub = opened(store_at(None));
+        // A person's edits are counted by the minute: each of these comes a minute after the one before.
+        let clock = std::cell::Cell::new(T);
+        let at = || {
+            clock.set(clock.get() + 60_000);
+            clock.get()
+        };
+        let made = |title: &str| hub.board_edit("owner", create("p", title), at()).unwrap();
+        let writes = || hub.lock().board_writes;
+        let ids: Vec<String> = (0..12).map(|n| made(&format!("card {n}"))).collect();
+        assert_eq!(writes(), (1, 11));
+        let edit = |edit: Edit| {
+            let edit = BoardEdit {
+                project_id: "p".into(),
+                edit: Some(edit),
+            };
+            let _ = hub.board_edit("owner", edit, at());
+        };
+        // A walk that is the same each time, over every kind of change a person makes, some of them refused.
+        let mut x = 7u32;
+        let mut next = |n: usize| {
+            x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (x >> 16) as usize % n
+        };
+        for step in 0..300 {
+            let task_id = ids[next(ids.len())].clone();
+            match next(5) {
+                0 => edit(Edit::Change(BoardTaskChange {
+                    task_id,
+                    detail: Some(format!("{}\u{1f980}\"", next(3))),
+                    ..Default::default()
+                })),
+                1 => edit(Edit::Archive(BoardTaskArchive {
+                    task_id,
+                    archived: next(2) == 0,
+                })),
+                2 => edit(Edit::Place(BoardTaskPlace {
+                    task_id,
+                    before_task_id: ids[next(ids.len())].clone(),
+                })),
+                3 => edit(Edit::Finish(BoardTaskFinish {
+                    task_id,
+                    ..Default::default()
+                })),
+                _ => edit(create("p", &format!("more {step}")).edit.unwrap()),
+            }
+        }
+        let (whole, by_change) = writes();
+        assert_eq!(whole, 1);
+        assert!(by_change > 150, "{by_change}");
+
+        // Someone else writes the board's rows.
+        let record = hub.store.setting("board.p").unwrap().unwrap();
+        hub.store.set_setting("board.p", &record).unwrap();
+        let said = || hub.lock().board_whole_logs.clone();
+        assert!(said().is_empty());
+        made("after another's write");
+        made("and then");
+        assert_eq!(writes(), (2, by_change + 1));
+        // The log says why, and again only an hour later.
+        use crate::board_cards::NotTaken::WrittenHere;
+        assert_eq!(said(), [WrittenHere]);
+        hub.store.set_setting("board.p", &record).unwrap();
+        made("whole again");
+        assert_eq!(said(), [WrittenHere]);
+        clock.set(clock.get() + 60 * 60 * 1000);
+        let record = hub.store.setting("board.p").unwrap().unwrap();
+        hub.store.set_setting("board.p", &record).unwrap();
+        made("an hour later");
+        assert_eq!(said(), [WrittenHere; 2]);
+        // A write the store refuses.
+        let fault = |sql: &str| hub.store.lock().unwrap().execute_batch(sql).unwrap();
+        fault("CREATE TRIGGER no BEFORE INSERT ON settings WHEN NEW.key LIKE 'board-card.%' BEGIN SELECT RAISE(FAIL, 'test'); END;");
+        hub.board_edit("owner", create("p", "refused"), at())
+            .unwrap_err();
+        fault("DROP TRIGGER no;");
+        let (whole, by_change) = writes();
+        made("after the fault");
+        made("and then");
+        assert_eq!(writes(), (whole + 1, by_change + 1));
+        // The other project's board is its own.
+        hub.board_edit("owner", create("q", "q's"), at()).unwrap();
+        made("still by what changed");
+        assert_eq!(writes(), (whole + 2, by_change + 2));
+        // A failed write and a first one are whole without a word.
+        assert_eq!(said().len(), 2);
+    }
 }

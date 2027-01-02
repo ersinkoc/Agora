@@ -179,7 +179,7 @@ pub(crate) fn reset(
     for (old, _) in &kept[..drop] {
         tx.execute("DELETE FROM settings WHERE key = ?1", [old])?;
     }
-    crate::board_cards::remove(&tx, &key)?;
+    crate::board_cards::remove(&tx, store.board_writes(), &key)?;
     let action = format!(
         "BoardRecoverReset[project={},sha256={}]",
         param_project(project),

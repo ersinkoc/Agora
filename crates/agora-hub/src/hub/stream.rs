@@ -392,15 +392,9 @@ impl Hub {
         bodies.extend(self.board_history(&g.view, project, &bodies, now_ms));
         let runs = self.state_flow_runs(g, project, &mut bodies);
         let hub_seq = g.hub_seq + bodies.len() as u64;
-        let snapshot = self
-            .boards
-            .snapshot_at(project, now_ms, g.pos, Some(hub_seq))
-            .ok_or_else(|| StoreError(format!("no board for {project}")))?;
-        if snapshot.len() >= crate::spare_memory::LARGE {
-            self.spare_memory.used(std::time::Instant::now());
-        }
-        let all: Vec<(&str, &[u8])> = std::iter::once((key, snapshot.as_slice()))
-            .chain(settings.iter().map(|(k, v)| (k.as_str(), v.as_slice())))
+        let settings: Vec<(&str, &[u8])> = settings
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_slice()))
             .collect();
         // ADR-0156 slice 3 (t-3205 S8b): a task archive retention purges takes its transfer receipts along, once the purge is stored:
         // the store's batch removes one key only. A crash in between leaves an orphan row, harmless, since a lookup is keyed by a
@@ -412,7 +406,75 @@ impl Hub {
                 _ => None,
             })
             .collect();
-        self.store_hub_events(g, bodies, &all, remove, now_ms)?;
+        let pos = g.pos;
+        let (events, payloads) = Self::hub_events(g, bodies, now_ms);
+        // Put back only once this write is committed: after one that failed the next is a whole one.
+        let rows = g.board_rows.remove(key);
+        let by_change = rows.and_then(|rows| {
+            let boards = &self.boards;
+            let now = boards.record_changes(project, now_ms, pos, Some(hub_seq), &rows.cards)?;
+            Some((rows, now))
+        });
+        let mut stored = None;
+        if let Some((BoardRows { stamp, mut cards }, now)) = by_change {
+            let texts = now.cards.iter().filter_map(|(_, card)| card.as_ref());
+            self.large_record(now.head.len() + texts.map(Vec::len).sum::<usize>());
+            let changes = crate::store::BoardWrite::Changes {
+                last: stamp,
+                head: &now.head,
+                cards: &now.cards,
+            };
+            let taken = self.store.append_batch_with_board(
+                RESERVED_HUB_ID,
+                g.hub_seq + 1,
+                &payloads,
+                Some((key, changes)),
+                &settings,
+                remove,
+            )?;
+            match taken {
+                Ok((positions, stamp)) => {
+                    cards.bring_up(now.changes);
+                    stored = Some((positions, stamp, cards));
+                }
+                Err(why) => Self::say_written_whole(g, why, now_ms),
+            }
+        }
+        #[cfg(test)]
+        {
+            let (whole, by_change) = &mut g.board_writes;
+            *if stored.is_some() { by_change } else { whole } += 1;
+        }
+        let (positions, stamp, cards) = match stored {
+            Some(stored) => stored,
+            None => {
+                let none = || StoreError(format!("no board for {project}"));
+                let (record, cards) = self
+                    .boards
+                    .snapshot_and_cards(project, now_ms, pos, Some(hub_seq))
+                    .ok_or_else(none)?;
+                self.large_record(record.len());
+                let (positions, stamp) = self
+                    .store
+                    .append_batch_with_board(
+                        RESERVED_HUB_ID,
+                        g.hub_seq + 1,
+                        &payloads,
+                        Some((key, crate::store::BoardWrite::Whole(&record))),
+                        &settings,
+                        remove,
+                    )?
+                    .map_err(|_| none())?;
+                (positions, stamp, cards)
+            }
+        };
+        if let Some(stamp) = stamp {
+            g.board_rows
+                .insert(key.to_owned(), BoardRows { stamp, cards });
+        }
+        Self::publish_stored(g, positions, events);
+        #[cfg(test)]
+        self.assert_board_rows(project, key, now_ms, pos, hub_seq);
         #[cfg(test)]
         self.assert_board_keeps_up(g, project);
         if runs.is_empty() {
@@ -442,6 +504,57 @@ impl Hub {
         remove: Option<&str>,
         now_ms: u64,
     ) -> Result<(), StoreError> {
+        let (events, payloads) = Self::hub_events(g, bodies, now_ms);
+        let positions = self.store.append_batch_with_setting_changes(
+            RESERVED_HUB_ID,
+            g.hub_seq + 1,
+            &payloads,
+            settings,
+            remove,
+        )?;
+        Self::publish_stored(g, positions, events);
+        Ok(())
+    }
+
+    /// A board's record of `bytes`, whole or its changes, was built and is let go of.
+    fn large_record(&self, bytes: usize) {
+        if bytes >= crate::spare_memory::LARGE {
+            self.spare_memory.used(std::time::Instant::now());
+        }
+    }
+
+    /// At most once an hour: a board whose rows the hub knew is written whole, which is slow on a large one. Something else writes them.
+    fn say_written_whole(g: &mut Inner, why: crate::board_cards::NotTaken, now_ms: u64) {
+        let said = g.board_whole_said_ms;
+        if said.is_some_and(|at| at.abs_diff(now_ms) < 60 * 60 * 1000) {
+            return;
+        }
+        g.board_whole_said_ms = Some(now_ms);
+        #[cfg(test)]
+        g.board_whole_logs.push(why);
+        crate::log_line!("store.board_written_whole[reason={why:?}]");
+    }
+
+    /// In every test of this crate: a board's rows, written card by card, are the very record the whole of it is (t-19419).
+    #[cfg(test)]
+    #[allow(clippy::unwrap_used)]
+    fn assert_board_rows(&self, project: &str, key: &str, now_ms: u64, pos: u64, hub_seq: u64) {
+        let rows = self.store.setting(key).unwrap().unwrap();
+        let whole = self
+            .boards
+            .snapshot_at(project, now_ms, pos, Some(hub_seq))
+            .unwrap();
+        assert!(
+            rows == whole,
+            "the rows of {project} are not its board:\n{}\n{}",
+            String::from_utf8_lossy(&rows),
+            String::from_utf8_lossy(&whole)
+        );
+    }
+
+    /// The hub's own next events with `bodies`, and each as it is stored.
+    #[allow(clippy::type_complexity)]
+    fn hub_events(g: &Inner, bodies: Vec<Body>, now_ms: u64) -> (Vec<Event>, Vec<(u64, Vec<u8>)>) {
         let first = g.hub_seq + 1;
         let events: Vec<Event> = bodies
             .into_iter()
@@ -455,13 +568,10 @@ impl Hub {
             .collect();
         let payloads: Vec<(u64, Vec<u8>)> =
             events.iter().map(|e| (now_ms, e.encode_to_vec())).collect();
-        let positions = self.store.append_batch_with_setting_changes(
-            RESERVED_HUB_ID,
-            first,
-            &payloads,
-            settings,
-            remove,
-        )?;
+        (events, payloads)
+    }
+
+    fn publish_stored(g: &mut Inner, positions: Vec<u64>, events: Vec<Event>) {
         g.hub_seq += events.len() as u64;
         for (pos, event) in positions.into_iter().zip(events) {
             Self::publish(
@@ -472,7 +582,6 @@ impl Hub {
                 },
             );
         }
-        Ok(())
     }
 
     /// ADR-0115: `req` as `node` should get it: a project it names in the spelling that node last reported for it (an older node

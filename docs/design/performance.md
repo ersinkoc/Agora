@@ -2686,6 +2686,32 @@ Every window that opens, and every other reader of the hub's whole view, gets a 
 with its copies in the same way. Five windows opened at once on 19,000 cards that are not archived held 191 MB and now hold 6.7 MB until
 their snapshots are sent, and the lock is taken for 1.2 to 1.7 ms instead of 10 to 18. What each window is then sent is built as before.
 
+### Only the cards that changed are stored (t-19419, 2027-01-02, Linux)
+
+A claim held the hub's lock for about 170 ms on a board of 19,000 cards: 62 to write the whole board as text and 100 to take that text
+apart again and compare each card with its row, for one row written. A key needs the same lock up to three times on its way (its audit
+target, its audit minute before and after), so it waited for one call in turn, and for three when calls came without a pause.
+
+The hub now keeps which cards the rows were written from. The board's cards are shared, and a change makes only its own card new, so a
+card that is still the same one is the same text. Header and changed cards go into the same transaction as before. Anything else that
+wrote the rows, a failed write and a start make the next write a whole one. Release build, made board, calls from 24 threads in turn,
+40 agents, runs before, after, after, before:
+
+| | Before | After |
+|---|---|---|
+| A board call, one a second, p50 and longest | 182 to 191, 236 to 243 ms | 7.2 to 7.7, 10.5 to 11.2 ms |
+| A board call, without a pause, p50 and longest | 167 to 172, 192 to 204 ms | 4.1 to 4.4, 6.6 to 7.3 ms |
+| A key beside calls one a second, p50 and longest | 180 to 191, 235 to 243 ms | 5.9, 10.9 to 11.2 ms |
+| A key beside calls without a pause, p50 and longest | 504 to 536, 821 to 897 ms | 6.2 to 9.2, 12.6 to 14.1 ms |
+| A key with no call, p50 | 0.4 ms | 0.5 ms |
+
+These two were measured on the first version of this change, before its last small steps. In 75 s of calls without a pause (223 claims
+before, 9,870 after) the longest key was 989 ms before and 61 after, its p99 853 and 43. The hub's memory after such a minute, two
+minutes later: 272 MB before and 170 after; without the call that gives memory back (t-13492 above) 566 and 379, of which 333 were
+there before the first of these claims, from filling and loading the board.
+
+The first claim after a start still takes 0.9 s: it loads the board under the same lock.
+
 ### Hub process memory under 19,000-card load (t-19183, 2027-01-01, Linux)
 
 A fresh scratch hub on Linux (release binary of round 93, `hub.db` 76.7 MiB, 19,000 shared-board cards of ~2,260 B each,

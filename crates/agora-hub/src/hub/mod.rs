@@ -286,13 +286,30 @@ enum PromotionRefusal {
     Other,
 }
 
+/// The cards a board's rows hold, and which write left them so.
+struct BoardRows {
+    stamp: crate::board_cards::Stamp,
+    cards: agora_mesh::broker::ProjectCards,
+}
+
 struct Inner {
+    /// Test only: how many boards were written whole, and how many by what changed (t-19419).
+    #[cfg(test)]
+    board_writes: (u32, u32),
+    /// Test only: each time the log said that a board's changes were not taken, and why.
+    #[cfg(test)]
+    board_whole_logs: Vec<crate::board_cards::NotTaken>,
     /// Test only: how many times the grant sweep said a team's end was not stored (t-3669).
     #[cfg(test)]
     grant_end_logs: u32,
     /// t-3669: each project whose expired grant's end the store refused since the hub last stored one, with that grant's team
     /// version, so the grant sweep says so once per grant, not every 5 s. Memory only, at most one entry per loaded board.
     grant_end_unstored: std::collections::BTreeMap<String, u64>,
+    /// t-19419: what each loaded board's rows in the store were written from, by the board's key, so the next write is of what changed
+    /// since. Set only by a write that was committed; a board without one is written whole.
+    board_rows: std::collections::BTreeMap<String, BoardRows>,
+    /// When the log last said that a board was written whole because its changes were not taken.
+    board_whole_said_ms: Option<u64>,
     /// ADR-0169 Amendment A: what each card of a shared project's flow showed of its run in the last stored change of that board
     /// (`Hub::store_board`), so a card whose run shows otherwise is stated again. Memory only, read from the view at a board's first
     /// store after a restart.
@@ -1265,6 +1282,12 @@ impl Hub {
                 #[cfg(test)]
                 grant_end_logs: 0,
                 grant_end_unstored: std::collections::BTreeMap::new(),
+                #[cfg(test)]
+                board_writes: (0, 0),
+                #[cfg(test)]
+                board_whole_logs: Vec::new(),
+                board_rows: std::collections::BTreeMap::new(),
+                board_whole_said_ms: None,
                 flow_runs: std::collections::BTreeMap::new(),
                 promotion_refusals: std::collections::BTreeMap::new(),
                 view,

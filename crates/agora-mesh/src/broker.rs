@@ -891,6 +891,25 @@ struct TaskRec {
     handed: Option<(u64, AgentId)>,
 }
 
+/// One project's cards as they were at one moment ([`Mesh::project_cards`]), to tell later which are others now.
+#[derive(Default)]
+pub struct ProjectCards(BTreeMap<TaskId, Arc<TaskRec>>);
+
+/// What became of some cards since a [`ProjectCards`]: the card as it is now, or that the project has it no more. In id order.
+pub struct CardChanges(Vec<(TaskId, Option<Arc<TaskRec>>)>);
+
+impl ProjectCards {
+    /// These are now as they were when `changes` was made from them.
+    pub fn bring_up(&mut self, changes: CardChanges) {
+        for (id, card) in changes.0 {
+            match card {
+                Some(card) => self.0.insert(id, card),
+                None => self.0.remove(&id),
+            };
+        }
+    }
+}
+
 /// A card of [`Mesh::listed`].
 pub(crate) struct Listed<'a> {
     pub(crate) id: &'a TaskId,
@@ -4326,6 +4345,45 @@ impl Mesh {
             self.next,
             self.tasks.iter().map(|(id, t)| self.entry(id, t)),
         )
+    }
+
+    /// `project`'s cards as they are now.
+    pub fn project_cards(&self, project: &str) -> ProjectCards {
+        let of_project = self.tasks.iter().filter(|(_, t)| t.project == project);
+        ProjectCards(
+            of_project
+                .map(|(id, t)| (id.clone(), Arc::clone(t)))
+                .collect(),
+        )
+    }
+
+    /// Which of `project`'s cards are others than in `before`, which came to it and which it has no more.
+    ///
+    /// A card is changed only through [`Arc::make_mut`] or by a new one in its place, and `before` holds the old one, so the same pointer
+    /// is the same card, letter for letter. One that went to another project is gone from this one.
+    pub fn cards_changed(&self, project: &str, before: &ProjectCards) -> CardChanges {
+        let mut changes = Vec::new();
+        let mut old = before.0.iter().peekable();
+        for (id, now) in self.tasks.iter().filter(|(_, t)| t.project == project) {
+            while let Some((gone, _)) = old.next_if(|(o, _)| *o < id) {
+                changes.push((gone.clone(), None));
+            }
+            let same = old.next_if(|(o, _)| *o == id);
+            if !same.is_some_and(|(_, was)| Arc::ptr_eq(was, now)) {
+                changes.push((id.clone(), Some(Arc::clone(now))));
+            }
+        }
+        changes.extend(old.map(|(gone, _)| (gone.clone(), None)));
+        CardChanges(changes)
+    }
+
+    /// Each card of `changes` as [`each_task`](Self::each_task) gives it, `None` for one that is gone.
+    pub fn changed_entries<'a>(
+        &'a self,
+        changes: &'a CardChanges,
+    ) -> impl Iterator<Item = (&'a TaskId, Option<TaskEntry>)> + 'a {
+        let all = changes.0.iter();
+        all.map(|(id, card)| (id, card.as_ref().map(|t| self.entry(id, t))))
     }
 
     /// Restores what [`export_tasks`](Self::export_tasks) wrote. Owners keep their claim until
@@ -10493,5 +10551,74 @@ mod tests {
         m.stand_changed(&a, false);
         m.stand_changed(&a, false);
         assert_eq!(m.reach(&a), REACH_WAKE, "back to the word it had");
+    }
+
+    /// t-19419: what the hub writes of a board is only what this says, so nothing may be missing from it, and no other project's card in it.
+    #[test]
+    fn the_cards_that_changed_are_told_and_no_others() {
+        let mut m = Mesh::new(Limits::default());
+        let card = |n: u32, project: &str| TaskEntry {
+            id: TaskId::new(format!("t-{n}")),
+            project: project.into(),
+            title: format!("card {n}"),
+            detail: String::new(),
+            depends_on: vec![],
+            parent_task_id: None,
+            status: TaskStatus::Open,
+            owner: None,
+            creator: None,
+            summary: None,
+            review: None,
+            fields: None,
+            reviews: None,
+            holders: Holders::default(),
+            authors: Holders::default(),
+        };
+        m.import_tasks(20, &[7, 8, 9, 10, 11].map(|n| card(n, "p")));
+        m.import_tasks(20, &[card(12, "other")]);
+        let mut seen = m.project_cards("p");
+        let told = |m: &Mesh, seen: &ProjectCards| -> Vec<(String, bool)> {
+            let changes = m.cards_changed("p", seen);
+            let told = m
+                .changed_entries(&changes)
+                .map(|(id, card)| (id.as_str().to_owned(), card.is_some()))
+                .collect();
+            told
+        };
+        assert_eq!(told(&m, &seen), []);
+        let id = |n: u32| TaskId::new(format!("t-{n}"));
+        let change = |m: &mut Mesh, n: u32, f: &dyn Fn(&mut TaskRec)| {
+            f(m.tasks.get_mut(&id(n)).map(Arc::make_mut).unwrap());
+        };
+        // One changed, one gone to another project, one removed and made anew just as it was, one that came, one removed.
+        change(&mut m, 9, &|t| t.detail = "more".into());
+        change(&mut m, 8, &|t| t.project = "other".into());
+        m.tasks.remove(&id(10));
+        m.import_tasks(20, &[card(10, "p"), card(13, "p")]);
+        m.tasks.remove(&id(7));
+        let expected = [
+            ("t-10", true),
+            ("t-13", true),
+            ("t-7", false),
+            ("t-8", false),
+            ("t-9", true),
+        ];
+        // In the order of the ids' letters, as the rows are: t-10 before t-9.
+        assert_eq!(told(&m, &seen), expected.map(|(id, is)| (id.into(), is)));
+        let changes = m.cards_changed("p", &seen);
+        seen.bring_up(changes);
+        assert_eq!(told(&m, &seen), []);
+        assert_eq!(
+            seen.0.keys().map(TaskId::as_str).collect::<Vec<_>>(),
+            ["t-10", "t-11", "t-13", "t-9"]
+        );
+        // A card that nothing else holds is changed where it stands, never under the hands of one who remembers it.
+        change(&mut m, 9, &|t| t.detail.push('!'));
+        assert_eq!(told(&m, &seen), [("t-9".to_string(), true)]);
+        // The last of them removed: nothing comes after it to show the gap.
+        m.tasks.remove(&id(9));
+        assert_eq!(told(&m, &seen), [("t-9".to_string(), false)]);
+        // The other project's cards: its own, and the one that came.
+        assert_eq!(m.project_cards("other").0.len(), 2);
     }
 }

@@ -10,7 +10,9 @@ use std::sync::Mutex;
 
 use agora_core::lease::{fold_path, normalize_acquire_path, paths_overlap};
 use agora_core::{AgentId, LeaseError, LeaseTable, TaskId};
-use agora_mesh::broker::{AgentInfo, Limits, LiveLeaseBatch, Mesh, ReviewReport, TaskEntry};
+use agora_mesh::broker::{
+    AgentInfo, CardChanges, Limits, LiveLeaseBatch, Mesh, ProjectCards, ReviewReport, TaskEntry,
+};
 use agora_mesh::mcp::{
     channel_text, protocol_error_result, send_message_args, team_board_tool, SendMessageArgs,
     BOARD_TOOLS, SUBTASK_TOOL, TEAM_ROLE_TOOL, TEAM_STATUS_TOOL,
@@ -288,6 +290,16 @@ fn write_record(head: &Value, tasks: impl Iterator<Item = TaskEntry>) -> Option<
     }
     out.push(b'}');
     Some(out)
+}
+
+/// What a stored board's record needs to become the board as it is now ([`Boards::record_changes`]).
+pub(crate) struct RecordChanges {
+    /// The record with no card in it.
+    pub(crate) head: Vec<u8>,
+    /// Each card that is another now, as the record would hold it, and each that is gone (`None`); in id order.
+    pub(crate) cards: Vec<(String, Option<Vec<u8>>)>,
+    /// The same, for the cards the caller keeps.
+    pub(crate) changes: CardChanges,
 }
 
 /// One card of a board's record.
@@ -1091,6 +1103,74 @@ impl Boards {
     ) -> Option<Vec<u8>> {
         let g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
         let mesh = g.get(project)?;
+        self.record(mesh, project, now_ms, through, hub_seq)
+    }
+
+    /// [`snapshot_at`](Self::snapshot_at) and the very cards it was written from, for a later [`record_changes`](Self::record_changes):
+    /// under one lock, since a card that changed between the two would stay unwritten until the next start.
+    pub(crate) fn snapshot_and_cards(
+        &self,
+        project: &str,
+        now_ms: u64,
+        through: u64,
+        hub_seq: Option<u64>,
+    ) -> Option<(Vec<u8>, ProjectCards)> {
+        let g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        let mesh = g.get(project)?;
+        let record = self.record(mesh, project, now_ms, through, hub_seq)?;
+        Some((record, mesh.project_cards(project)))
+    }
+
+    fn record(
+        &self,
+        mesh: &Mesh,
+        project: &str,
+        now_ms: u64,
+        through: u64,
+        hub_seq: Option<u64>,
+    ) -> Option<Vec<u8>> {
+        let head = self.record_head(mesh, project, now_ms, through, hub_seq);
+        let (_, tasks) = mesh.each_task();
+        write_record(&head, tasks.filter(|t| t.project == project))
+    }
+
+    /// t-19419: [`snapshot_at`](Self::snapshot_at) without the cards that are as they were in `before`: a board holds tens of thousands,
+    /// and one claim changes one. A card's text comes from the card alone ([`task_json`]), so the same card is the same text.
+    pub(crate) fn record_changes(
+        &self,
+        project: &str,
+        now_ms: u64,
+        through: u64,
+        hub_seq: Option<u64>,
+        before: &ProjectCards,
+    ) -> Option<RecordChanges> {
+        let g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        let mesh = g.get(project)?;
+        let head = self.record_head(mesh, project, now_ms, through, hub_seq);
+        let changes = mesh.cards_changed(project, before);
+        let cards = mesh
+            .changed_entries(&changes)
+            .map(|(id, card)| {
+                let text = card.map(|t| serde_json::to_vec(&task_json(&t)));
+                Some((id.as_str().to_owned(), text.transpose().ok()?))
+            })
+            .collect::<Option<_>>()?;
+        Some(RecordChanges {
+            head: write_record(&head, std::iter::empty())?,
+            cards,
+            changes,
+        })
+    }
+
+    /// Everything of a board's record but its cards, their place empty.
+    fn record_head(
+        &self,
+        mesh: &Mesh,
+        project: &str,
+        now_ms: u64,
+        through: u64,
+        hub_seq: Option<u64>,
+    ) -> Value {
         // Not synced since it was restored: its registrations still date from the position it was stored through (each holder's
         // own, for a merged board), and a later one written now would let a run begun in between pass for the old one at the next
         // restore.
@@ -1108,7 +1188,7 @@ impl Boards {
                     .collect()
             });
         let through = loaded.map_or(through, |l| through.min(l.through));
-        let (next, tasks) = mesh.each_task();
+        let (next, _) = mesh.each_task();
         // ADR-0040 decision 3 (t-3451): a lease keeps its id across a hub restart on every shared board, so its holder's release
         // (and its node's next renewal) still finds it; ids come from the board's own counter, below `next`.
         let mut lease_ids = BTreeMap::new();
@@ -1155,7 +1235,7 @@ impl Boards {
             }
             stored["team"] = team_json;
         }
-        write_record(&stored, tasks.filter(|t| t.project == project))
+        stored
     }
 
     /// ADR-0115: one stored board from several of one project's boards (an older hub kept one per spelling of a

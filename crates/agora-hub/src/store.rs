@@ -218,6 +218,20 @@ pub(crate) fn write_tx(conn: &mut Connection) -> rusqlite::Result<Transaction<'_
     conn.transaction_with_behavior(TransactionBehavior::Immediate)
 }
 
+/// A board's record for its rows: all of it, or what changed since the rows were written at `last`.
+#[derive(Clone, Copy)]
+pub(crate) enum BoardWrite<'a> {
+    Whole(&'a [u8]),
+    Changes {
+        last: crate::board_cards::Stamp,
+        head: &'a [u8],
+        cards: &'a [(String, Option<Vec<u8>>)],
+    },
+}
+
+/// What a stored batch answers: its events' positions, and the stamp of its board's rows when it held one.
+pub(crate) type Stored = (Vec<u64>, Option<crate::board_cards::Stamp>);
+
 /// How long a write of the hub waits for another process that writes.
 const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -257,6 +271,8 @@ pub struct SqliteStore {
     /// K18: which signed decisions the hub routed and how their commands ended, so a decision the machine reports without one gets
     /// its marked audit row. In memory only (`crate::late_decisions`).
     late_decisions: Mutex<crate::late_decisions::Tracker<crate::audit::ReportedDecision>>,
+    /// t-19419: which write of each board's rows was the last of this process.
+    board_writes: crate::board_cards::Writes,
     /// t-5140: what the hub's checkpoint thread says of the write-ahead log (`crate::checkpoint`); zeros without one.
     wal: std::sync::Arc<crate::checkpoint::WalStats>,
     /// The database's lock, held shared until the connection above is closed (fields drop in order), and by the checkpoint thread until
@@ -301,6 +317,10 @@ impl SqliteStore {
     /// t-5140: what the hub's checkpoint thread says of the write-ahead log, for `/api/metrics`.
     pub fn wal_stats(&self) -> std::sync::Arc<crate::checkpoint::WalStats> {
         std::sync::Arc::clone(&self.wal)
+    }
+
+    pub(crate) fn board_writes(&self) -> &crate::board_cards::Writes {
+        &self.board_writes
     }
 
     /// K18: the routed signed decisions (a poisoned lock still holds a consistent tracker: each change is one map operation).
@@ -1018,6 +1038,7 @@ impl SqliteStore {
             access_turn: tokio::sync::Semaphore::new(1),
             conn: std::sync::Arc::new(Mutex::new(conn)),
             late_decisions: Mutex::new(crate::late_decisions::Tracker::default()),
+            board_writes: crate::board_cards::Writes::default(),
             wal: std::sync::Arc::default(),
             _open: None,
         }
@@ -1263,7 +1284,7 @@ impl SqliteStore {
         let mut conn = self.lock()?;
         if crate::board_cards::is_board_key(key) {
             let tx = write_tx(&mut conn)?;
-            crate::board_cards::remove(&tx, key)?;
+            crate::board_cards::remove(&tx, &self.board_writes, key)?;
             tx.commit()?;
             return Ok(());
         }
@@ -1366,6 +1387,9 @@ impl SqliteStore {
         }
         let (changed, gone) = pick(rows);
         for (key, value) in &changed {
+            if crate::board_cards::is_board_key(key) {
+                self.board_writes.raise(key);
+            }
             tx.execute(
                 "UPDATE settings SET value = ?2 WHERE key = ?1",
                 rusqlite::params![key, value],
@@ -1373,7 +1397,7 @@ impl SqliteStore {
         }
         for key in &gone {
             if crate::board_cards::is_board_key(key) {
-                crate::board_cards::remove(&tx, key)?;
+                crate::board_cards::remove(&tx, &self.board_writes, key)?;
             } else {
                 tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
             }
@@ -1410,6 +1434,25 @@ impl SqliteStore {
         settings: &[(&str, &[u8])],
         remove: Option<&str>,
     ) -> Result<Vec<u64>, StoreError> {
+        let stored =
+            self.append_batch_with_board(producer, first_seq, events, None, settings, remove)?;
+        // Only a board's changes are ever not taken, and there is none here.
+        stored
+            .map(|(positions, _)| positions)
+            .map_err(|_| StoreError("a batch without a board was not stored".into()))
+    }
+
+    /// [`append_batch_with_settings`](Self::append_batch_with_settings) with a board, and the stamp of its rows after it. `NotTaken`, with
+    /// nothing stored, when the board's changes do not fit its rows ([`crate::board_cards::write_changes`]).
+    pub(crate) fn append_batch_with_board(
+        &self,
+        producer: &str,
+        first_seq: u64,
+        events: &[(u64, Vec<u8>)],
+        board: Option<(&str, BoardWrite<'_>)>,
+        settings: &[(&str, &[u8])],
+        remove: Option<&str>,
+    ) -> Result<Result<Stored, crate::board_cards::NotTaken>, StoreError> {
         let mut conn = self.lock()?;
         let tx = write_tx(&mut conn)?;
         let last: i64 = tx
@@ -1443,10 +1486,26 @@ impl SqliteStore {
                 params![producer, to_i64(seq - 1)?],
             )?;
         }
+        let stamp = match board {
+            None => None,
+            Some((key, BoardWrite::Whole(record))) => Some(crate::board_cards::write(
+                &tx,
+                &self.board_writes,
+                key,
+                record,
+            )?),
+            Some((key, BoardWrite::Changes { last, head, cards })) => {
+                let writes = &self.board_writes;
+                match crate::board_cards::write_changes(&tx, writes, key, last, head, cards)? {
+                    Err(why) => return Ok(Err(why)),
+                    Ok(stamp) => Some(stamp),
+                }
+            }
+        };
         for (key, value) in settings {
             // t-3461: a board's record goes by card, in this same transaction (ADR-0040: the board and its events together).
             if crate::board_cards::is_board_key(key) {
-                crate::board_cards::write(&tx, key, value)?;
+                crate::board_cards::write(&tx, &self.board_writes, key, value)?;
                 continue;
             }
             tx.execute(
@@ -1457,13 +1516,13 @@ impl SqliteStore {
         }
         if let Some(key) = remove {
             if crate::board_cards::is_board_key(key) {
-                crate::board_cards::remove(&tx, key)?;
+                crate::board_cards::remove(&tx, &self.board_writes, key)?;
             } else {
                 tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
             }
         }
         tx.commit()?;
-        Ok(positions)
+        Ok(Ok((positions, stamp)))
     }
 
     /// Online, consistent backup into a new file (`VACUUM INTO` takes a snapshot while writers keep working).
@@ -2699,7 +2758,7 @@ impl EventStore for SqliteStore {
         let mut conn = self.lock()?;
         if crate::board_cards::is_board_key(key) {
             let tx = write_tx(&mut conn)?;
-            crate::board_cards::write(&tx, key, value)?;
+            crate::board_cards::write(&tx, &self.board_writes, key, value)?;
             tx.commit()?;
             return Ok(());
         }

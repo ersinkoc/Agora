@@ -11,6 +11,9 @@
 //! answers the record's bytes, so everything above the store (loading a board, `board_recover`'s export, hash and set-aside copy)
 //! sees what it saw at version 26.
 
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// What every board record key begins with (`board.<project>`). A set-aside copy (`board-set-aside.`) or a merge marker
@@ -24,6 +27,42 @@ pub(crate) const HEADER_MARK: &[u8] = b"\0agora-board-by-card-v1\0";
 /// Whether `key` is a shared board's record key.
 pub(crate) fn is_board_key(key: &str) -> bool {
     key.starts_with(BOARD_PREFIX)
+}
+
+/// How often this process wrote or removed each board's rows ([`write`], [`write_changes`], [`remove`] raise it themselves, so no caller
+/// can forget it). Raised before the commit: a transaction that fails then costs one whole write, never a wrong one.
+#[derive(Default)]
+pub(crate) struct Writes(Mutex<BTreeMap<String, u64>>);
+
+impl Writes {
+    /// One more write of `key`'s rows; its number.
+    pub(crate) fn raise(&self, key: &str) -> u64 {
+        let mut writes = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let n = writes.entry(key.to_owned()).or_default();
+        *n += 1;
+        *n
+    }
+
+    fn now(&self, key: &str) -> u64 {
+        let writes = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        writes.get(key).copied().unwrap_or(0)
+    }
+}
+
+/// The moment after one write of a board's rows: while it is the last one, the rows are what that write left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Stamp {
+    /// This process's number of it ([`Writes`]).
+    write: u64,
+    /// `PRAGMA data_version`: another one once any other connection committed, as a hub command run by hand does.
+    others: i64,
+}
+
+impl Stamp {
+    fn new(conn: &Connection, write: u64) -> rusqlite::Result<Self> {
+        let others = conn.pragma_query_value(None, "data_version", |r| r.get(0))?;
+        Ok(Self { write, others })
+    }
 }
 
 /// The prefix of `project`'s card rows: its bytes in lowercase hex, so no project id (which may hold `.` or a glob character) reaches
@@ -298,7 +337,12 @@ fn kept_whole(record: &[u8]) {
 /// Keeps `record` at board key `key`, by card when it can be ([`split`]), whole otherwise; in the caller's transaction. Only a card
 /// whose bytes changed is written and only a card that went is deleted, so a change to one card is one row. A record that itself begins
 /// with [`HEADER_MARK`] is refused: it could not be told from a header.
-pub(crate) fn write(conn: &Connection, key: &str, record: &[u8]) -> rusqlite::Result<()> {
+pub(crate) fn write(
+    conn: &Connection,
+    writes: &Writes,
+    key: &str,
+    record: &[u8],
+) -> rusqlite::Result<Stamp> {
     if record.starts_with(HEADER_MARK) {
         return Err(rusqlite::Error::InvalidParameterName(format!(
             "{key}: a board record that begins with the header mark"
@@ -314,13 +358,80 @@ pub(crate) fn write(conn: &Connection, key: &str, record: &[u8]) -> rusqlite::Re
         }
     };
     let steps = steps(conn, &prefix, &cards)?;
-    // The header first: a write the hub cannot make (a full disk, a test's trigger on `board.<project>`) fails before any card moves. A
-    // row whose bytes stay is not written again, so the file and the feed move only for what changed.
+    let stamp = Stamp::new(conn, writes.raise(key))?;
+    put_rows(conn, key, &value, steps)?;
+    Ok(stamp)
+}
+
+/// Why a board's changes were not written ([`write_changes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NotTaken {
+    /// This process wrote the rows since.
+    WrittenHere,
+    /// Another connection wrote the database since.
+    WrittenByOther,
+    /// The record is not kept by card.
+    KeptWhole,
+}
+
+/// t-19419: [`write`] for a caller that knows which cards are others than in the rows: `head` is the record with no card in it, `cards`
+/// each changed card's text and each that is gone, in id order. [`NotTaken`], with nothing written, unless the rows are still what the write
+/// at `last` left and are kept by card; the caller then writes the record whole. In the caller's transaction, which must be one that
+/// writes: nobody else commits before it ends.
+///
+/// Nothing compares the two ways in a running hub, and nothing has to: the first write after each start is a whole one, and that mends
+/// any row that were ever wrong. The tests compare them after every write (`Hub::assert_board_rows`).
+pub(crate) fn write_changes(
+    conn: &Connection,
+    writes: &Writes,
+    key: &str,
+    last: Stamp,
+    head: &[u8],
+    cards: &[(String, Option<Vec<u8>>)],
+) -> rusqlite::Result<Result<Stamp, NotTaken>> {
+    let now = Stamp::new(conn, writes.now(key))?;
+    if now != last {
+        let here = now.write != last.write;
+        return Ok(Err(if here {
+            NotTaken::WrittenHere
+        } else {
+            NotTaken::WrittenByOther
+        }));
+    }
+    let by_card = conn
+        .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+            Ok(r.get_ref(0)?.as_blob()?.starts_with(HEADER_MARK))
+        })
+        .optional()?;
+    if by_card != Some(true) {
+        return Ok(Err(NotTaken::KeptWhole));
+    }
+    let prefix = card_prefix(&key[BOARD_PREFIX.len()..]);
+    let steps = cards.iter().map(|(id, card)| {
+        let row = format!("{prefix}{id}");
+        match card {
+            Some(card) => Step::Put(row, card),
+            None => Step::Gone(row),
+        }
+    });
+    let stamp = Stamp::new(conn, writes.raise(key))?;
+    put_rows(conn, key, &[HEADER_MARK, head].concat(), steps)?;
+    Ok(Ok(stamp))
+}
+
+/// The header first: a write the hub cannot make (a full disk, a test's trigger on `board.<project>`) fails before any card moves. A row
+/// whose bytes stay is not written again, so the file and the feed move only for what changed.
+fn put_rows<'a>(
+    conn: &Connection,
+    key: &str,
+    header: &[u8],
+    steps: impl IntoIterator<Item = Step<'a>>,
+) -> rusqlite::Result<()> {
     let mut put = conn.prepare_cached(
         "INSERT INTO settings (key, value) VALUES (?1, ?2)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value IS NOT excluded.value",
     )?;
-    put.execute(params![key, value])?;
+    put.execute(params![key, header])?;
     let mut gone = conn.prepare_cached("DELETE FROM settings WHERE key = ?1")?;
     for step in steps {
         match step {
@@ -369,7 +480,8 @@ fn steps<'a>(
 }
 
 /// Removes the record at board key `key` and its cards; in the caller's transaction.
-pub(crate) fn remove(conn: &Connection, key: &str) -> rusqlite::Result<()> {
+pub(crate) fn remove(conn: &Connection, writes: &Writes, key: &str) -> rusqlite::Result<()> {
+    writes.raise(key);
     let prefix = card_prefix(&key[BOARD_PREFIX.len()..]);
     conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
     conn.execute(
@@ -391,7 +503,8 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     };
     for (key, value) in rows {
         if !value.starts_with(HEADER_MARK) {
-            write(conn, &key, &value)?;
+            // No store has this connection yet, so no stamp of these rows is out.
+            write(conn, &Writes::default(), &key, &value)?;
         }
     }
     Ok(())
@@ -750,5 +863,140 @@ mod tests {
         assert!(largest < 8 * 1024, "{largest}");
         assert_eq!(fed.rows.len(), 601);
         assert_eq!(store.setting("board.big").unwrap(), Some(record));
+    }
+
+    /// A record's head (no card in it) and the changes for [`write_changes`].
+    type Changes = (Vec<u8>, Vec<(String, Option<Vec<u8>>)>);
+
+    /// What `store` answers a write of `changes` to the rows that `last` left.
+    fn by_change(
+        store: &SqliteStore,
+        seq: u64,
+        last: Stamp,
+        (head, cards): &Changes,
+    ) -> Result<Result<Stamp, NotTaken>, crate::store::StoreError> {
+        let board = crate::store::BoardWrite::Changes { last, head, cards };
+        let events = [(1, b"e".to_vec())];
+        store
+            .append_batch_with_board("hub", seq, &events, Some(("board.p", board)), &[], None)
+            .map(|stored| stored.map(|(_, stamp)| stamp.unwrap()))
+    }
+
+    fn whole(store: &SqliteStore, seq: u64, record: &[u8]) -> Stamp {
+        let board = crate::store::BoardWrite::Whole(record);
+        let events = [(1, b"e".to_vec())];
+        store
+            .append_batch_with_board("hub", seq, &events, Some(("board.p", board)), &[], None)
+            .unwrap()
+            .unwrap()
+            .1
+            .unwrap()
+    }
+
+    /// `record` with card `t-1001` renamed and `t-1000` gone, and the same as changes.
+    fn changed(record: &[u8], title: &str) -> (Vec<u8>, Changes) {
+        let mut v: Value = serde_json::from_slice(record).unwrap();
+        let tasks = v["tasks"].as_array_mut().unwrap();
+        tasks.retain(|t| t["id"] != "t-1000");
+        tasks[0]["title"] = json!(title);
+        let card = serde_json::to_vec(&tasks[0]).unwrap();
+        v["through"] = json!(8);
+        let all = v.to_string().into_bytes();
+        v["tasks"] = json!([]);
+        let cards = vec![("t-1000".into(), None), ("t-1001".into(), Some(card))];
+        (all, (v.to_string().into_bytes(), cards))
+    }
+
+    /// t-19419: the changes give the rows the whole record gives, and only after the write they were made from.
+    #[test]
+    fn changes_are_written_only_onto_the_rows_they_were_made_from() {
+        let dir = Scratch::new("board-changes");
+        let path = dir.0.join("hub.db");
+        let store = SqliteStore::open(&path).unwrap();
+        let other = SqliteStore::open_in_memory().unwrap();
+        let first = board(12, 20);
+        let one = whole(&store, 1, &first);
+        let (next, changes) = changed(&first, "one");
+        let before = self::changes(&store);
+        let two = by_change(&store, 2, one, &changes).unwrap().unwrap();
+        // The event, the number of its maker, the header, one card put and one gone.
+        assert_eq!(self::changes(&store) - before, 5);
+        other.set_setting("board.p", &next).unwrap();
+        let of_board = |s: &SqliteStore| -> Vec<_> {
+            let all = rows(s).into_iter();
+            all.filter(|(k, _)| k.starts_with("board")).collect()
+        };
+        assert_eq!(of_board(&store), of_board(&other));
+        assert_eq!(store.setting("board.p").unwrap(), Some(next.clone()));
+
+        // Each of these wrote after `two`, and the changes are refused with nothing stored, the event neither.
+        let refused = |why: &str, seq: u64, last: Stamp, reason: NotTaken| {
+            let before = rows(&store);
+            assert_eq!(
+                by_change(&store, seq, last, &changes).unwrap(),
+                Err(reason),
+                "{why}"
+            );
+            assert_eq!(rows(&store), before, "{why}");
+        };
+        refused("an older write's stamp", 3, one, NotTaken::WrittenHere);
+        store.set_setting("board.p", &next).unwrap();
+        refused("a write by set_setting", 3, two, NotTaken::WrittenHere);
+        let three = whole(&store, 3, &next);
+        store.remove_setting("board.p").unwrap();
+        refused("its removal", 4, three, NotTaken::WrittenHere);
+        let four = whole(&store, 4, &next);
+        let by_hand = rusqlite::Connection::open(&path).unwrap();
+        by_hand
+            .execute(
+                "DELETE FROM settings WHERE key LIKE 'board-card.%.t-1005'",
+                [],
+            )
+            .unwrap();
+        refused(
+            "another connection's write",
+            5,
+            four,
+            NotTaken::WrittenByOther,
+        );
+        let five = whole(&store, 5, &next);
+        assert_eq!(store.setting("board.p").unwrap(), Some(next.clone()));
+        // Another board's writes are not this one's.
+        store.set_setting("board.q", &board(2, 2)).unwrap();
+        let (_, again) = changed(&first, "two");
+        // A checkpoint by a connection of its own, as the hub's thread makes them, is no write: the changes are still taken.
+        by_hand
+            .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))
+            .unwrap();
+        let six = by_change(&store, 6, five, &again).unwrap().unwrap();
+
+        // A record kept whole has no rows to change.
+        let odd = [next.as_slice(), b" "].concat();
+        store
+            .set_setting("board.p", &[&b" "[..], &odd].concat())
+            .unwrap();
+        refused("a write that kept it whole", 7, six, NotTaken::WrittenHere);
+        let unlike = b"{\"tasks\":[{\"id\":\"b\"},{\"id\":\"a\"}]}";
+        let seven = whole(&store, 7, unlike);
+        refused("a record that is kept whole", 8, seven, NotTaken::KeptWhole);
+    }
+
+    /// A write that fails after a card moved leaves the rows as they were, and the next one is refused its changes.
+    #[test]
+    fn changes_that_fail_half_way_leave_the_rows_as_they_were() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let first = board(12, 20);
+        let one = whole(&store, 1, &first);
+        let fault = |sql: &str| store.lock().unwrap().execute_batch(sql).unwrap();
+        fault("CREATE TRIGGER late BEFORE UPDATE ON settings WHEN NEW.key LIKE 'board-card.%' BEGIN SELECT RAISE(FAIL, 'test'); END;");
+        let before = rows(&store);
+        let (next, changes) = changed(&first, "one");
+        by_change(&store, 2, one, &changes).unwrap_err();
+        assert_eq!(rows(&store), before);
+        fault("DROP TRIGGER late;");
+        let refused = Err(NotTaken::WrittenHere);
+        assert_eq!(by_change(&store, 2, one, &changes).unwrap(), refused);
+        whole(&store, 2, &next);
+        assert_eq!(store.setting("board.p").unwrap(), Some(next));
     }
 }
