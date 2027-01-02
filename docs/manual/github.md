@@ -40,8 +40,9 @@ action's), so two attempts with the same words are told apart. Choose **Draft re
 number to prepare a reopen request. The machine verifies the issue is closed during preparation.
 The node prunes expired
 prepared text periodically.
-The machine keeps up to 1,024 delivery attempts. Further sends are refused when the journal is
-full. The journal preserves the evidence used to prevent repeated sends.
+The machine keeps up to 1,024 delivery attempts, in at most 512 KiB. A delivered attempt goes after 30 days, and
+the oldest delivered ones go sooner when the journal is full. An attempt whose outcome is unknown is never dropped by itself: it is
+what prevents a repeated send. Further sends are refused only when the journal is full of those.
 
 ## Read with the machine's own GitHub login
 

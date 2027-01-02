@@ -34,7 +34,7 @@ Yorum veya inceleme için öğede hem uygulamanın gönderdiği hem de imzalı m
 Gizli satır varsa yalnızca aynı işlemin kaydı eşleşir. Böylece metni aynı olan iki deneme ayırt edilir.
 **Kapalı issue için yeniden açma taslağı oluştur** seçeneğini kullanıp issue numarasını girin. Makine hazırlık sırasında issue’nun kapalı olduğunu doğrular.
 Yerel hizmet süresi geçen hazırlık metinlerini düzenli olarak siler.
-Makine en fazla 1.024 gönderim denemesi saklar. Günlük dolduğunda yeni gönderimler reddedilir. Yinelenen gönderimleri önleyen kayıtlar günlükte korunur.
+Makine en fazla 1.024 gönderim denemesi saklar; bunlar toplam 512 KiB’ı geçmez. Teslim edilmiş bir deneme 30 gün sonra silinir; günlük dolarsa en eski teslim edilmiş olanlar daha önce silinir. Sonucu bilinmeyen deneme kendiliğinden silinmez: yinelenen gönderimi önleyen odur. Yeni gönderimler ancak günlük bunlarla dolduğunda reddedilir.
 
 ## Makinenin kendi GitHub oturumuyla okuma
 
