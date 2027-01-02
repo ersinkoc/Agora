@@ -1,0 +1,1 @@
+- In the terminal client, **Clean up workspaces** marks a size with `+` when it is a lower bound, on its row and in the total.

@@ -32,6 +32,16 @@ pub fn size_text(b: u64) -> String {
     }
 }
 
+/// [`size_text`], with `+` when `truncated` says the size is a lower bound.
+fn size_text_of(b: u64, truncated: bool) -> String {
+    let text = size_text(b);
+    if truncated {
+        format!("{text}+")
+    } else {
+        text
+    }
+}
+
 /// The locale key that says why a workspace stays.
 pub fn kept_key(state: &str, reason: &str) -> &'static str {
     if state == "in-use" {
@@ -79,6 +89,7 @@ fn plain(s: &str, max: usize) -> String {
 pub struct Offer {
     pub goes: Vec<String>,
     pub goes_bytes: u64,
+    pub goes_truncated: bool,
     pub builds: Vec<String>,
     pub build_bytes: u64,
 }
@@ -88,10 +99,11 @@ pub fn offer(list: &[WorkspaceEntry]) -> Offer {
     for w in list {
         if removable(w) {
             o.goes.push(w.path.clone());
-            o.goes_bytes += w.size_bytes;
+            o.goes_bytes = o.goes_bytes.saturating_add(w.size_bytes);
+            o.goes_truncated |= w.size_truncated;
         } else if build_output_only(w) {
             o.builds.push(w.path.clone());
-            o.build_bytes += w.build_output_bytes;
+            o.build_bytes = o.build_bytes.saturating_add(w.build_output_bytes);
         }
     }
     o
@@ -132,7 +144,7 @@ pub fn question(
                 "  {}  {}  {}",
                 plain(folder(&w.path), 40),
                 plain(&w.branch, 40),
-                size_text(w.size_bytes)
+                size_text_of(w.size_bytes, w.size_truncated)
             ));
         }
     }
@@ -158,7 +170,10 @@ pub fn question(
             key!("tui-workspaces-key-remove"),
             &[
                 ("count", count(o.goes.len())),
-                ("size", Arg::Str(size_text(o.goes_bytes))),
+                (
+                    "size",
+                    Arg::Str(size_text_of(o.goes_bytes, o.goes_truncated)),
+                ),
             ],
         ));
     }
@@ -366,6 +381,7 @@ mod tests {
             Offer {
                 goes: vec!["/w".into(), "/c".into()],
                 goes_bytes: 50,
+                goes_truncated: false,
                 builds: vec!["/z".into(), "/a".into()],
                 build_bytes: 7,
             }
@@ -429,5 +445,16 @@ mod tests {
             "tui-workspaces-done size=1 MB kept=2"
         );
         assert_eq!(done(&[], &describe), "tui-workspaces-done size=0 MB kept=0");
+    }
+
+    #[test]
+    fn a_truncated_workspace_size_is_marked_on_the_row_and_the_remove_total() {
+        let mut first = ws("/one/big", "cleanable", 2 << 20, 0);
+        first.size_truncated = true;
+        let second = ws("/two/small", "waiting", 1 << 20, 0);
+        let lines = question("desk", &[first, second], false, &describe);
+        assert_eq!(lines[3], "  big  agent/big  2 MB+");
+        assert_eq!(lines[4], "  small  agent/small  1 MB");
+        assert_eq!(lines[6], "tui-workspaces-key-remove count=2 size=3 MB+");
     }
 }
