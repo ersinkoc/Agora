@@ -249,6 +249,16 @@ mod tests {
         out
     }
 
+    /// Ends a shell line at ` || ` or ` && ` (a single ` | ` is kept, so a usage pattern with ` | ` is still refused).
+    fn trim_shell_list(line: &str) -> &str {
+        match (line.find(" || "), line.find(" && ")) {
+            (Some(a), Some(b)) => &line[..a.min(b)],
+            (Some(a), None) => &line[..a],
+            (None, Some(b)) => &line[..b],
+            (None, None) => line,
+        }
+    }
+
     /// Every `agora …` command line of a topic: in its shell blocks, and as inline code.
     fn command_lines(text: &str) -> Vec<String> {
         let from_blocks = blocks(text)
@@ -258,6 +268,7 @@ mod tests {
                 body.lines()
                     .map(str::trim)
                     .filter(|l| l.starts_with("agora "))
+                    .map(trim_shell_list)
                     .map(str::to_string)
                     .collect::<Vec<_>>()
             });
@@ -407,6 +418,15 @@ mod tests {
         // The extraction finds what is there: a change that hides every command line fails here, not silently.
         assert!(seen >= 40, "only {seen} command lines found");
         assert!(command_lines(topic("scripting")).len() >= 15);
+        assert_eq!(
+            trim_shell_list("agora agent prompt a hi --wait || rc=$?"),
+            "agora agent prompt a hi --wait"
+        );
+        assert_eq!(trim_shell_list("agora status && echo ok"), "agora status");
+        assert_eq!(
+            trim_shell_list("agora hub plugin add FILE | list"),
+            "agora hub plugin add FILE | list"
+        );
     }
 
     #[test]
