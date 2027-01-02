@@ -257,6 +257,26 @@ export function saveReloadDrafts(): 'busy' | 'images' | 'unavailable' | undefine
   } catch { return 'unavailable'; }
 }
 
+/** What the tab's record held before the window was first drawn, and how often drafts had been forgotten by then. */
+export interface DraftsAtStart { record: string | null; cleared: number }
+export function draftsAtStart(): DraftsAtStart | undefined {
+  try { return { record: sessionStorage.getItem(KEY), cleared }; } catch { return; }
+}
+/** t-19513: the window is about to be taken away by an error, with its composers. What they hold is stored for the reload the person is then
+ *  offered, as for a page that goes away. `start`: it was never drawn, so what it already took from the record is put back first. */
+export function keepForReload(start?: DraftsAtStart): void {
+  try {
+    const earlier = start && start.cleared === cleared ? JSON.parse(start.record ?? '{}') as object : {};
+    const next = Object.assign(Object.create(null), earlier, stored()) as Record<string, unknown>;
+    const { entries, budget } = collect(true);
+    for (const [key, value] of entries) if (value !== undefined && value !== draftBusy) putLast(next, key, value);
+    fitEarlierIn(next, new Set(entries.map(([key]) => key)), budget);
+    write(next);
+    // Put back when a hidden window is seen again: what is stored now.
+    if (before) before = { was: sessionStorage.getItem(KEY) };
+  } catch { /* Storage is unavailable. */ }
+}
+
 // A post whose answer was interrupted might already be in history. Keep it separate from editable drafts,
 // bounded and forgotten like the other left texts. Ignore this page's temporary copy while hidden.
 export function interruptedPosts(place: string): { key: string; to: string; body: string }[] {

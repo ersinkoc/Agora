@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type MouseEvent } from 'react';
 import type { agora } from '../gen/agora';
 import type { DialogReturnFocus } from './kit/dialogFocus';
 import { t } from '../i18n';
@@ -8,6 +8,7 @@ import { refusalSentence, type Outcome } from '../net/errorText';
 import type { MachineModel } from '../net/view';
 import { visible } from '../net/hidden';
 import { Button, ConfirmDialog, Pill, type Tone } from './kit';
+import { dialogPart } from './DialogPart';
 import { isolated } from './pairChoice';
 import { sameProject } from '../terminal/typingGrant';
 
@@ -122,8 +123,10 @@ export type PauseDialogProps = DialogReturnFocus & {
   project?: { id: string; name: string }; onClose: () => void;
 };
 // Asked for before a restart only, so it is not part of the window's first load.
-const Asked = lazy(() => import('./PauseAgentsDialog'));
-export const PauseAgentsDialog = (props: PauseDialogProps) => <Suspense fallback={null}><Asked {...props} /></Suspense>;
+export const PauseAgentsDialog = dialogPart(() => import('./PauseAgentsDialog'), ({ project, machine, onClose, returnFocus, fallbackFocus }: PauseDialogProps) => ({
+  title: project ? t('pause-dialog-title-project', { project: isolated(project.name), name: isolated(machine.name) }) : t('pause-dialog-title', { name: isolated(machine.name) }),
+  close: onClose, returnFocus, fallbackFocus, words: t('pause-not-asked'),
+}));
 
 /** A project's page: its open pauses, one for each machine, and pausing its agents on each machine where some run. */
 export function ProjectPauses({ project, name, agents, now }: { project: string; name: string; agents: readonly AgentTileModel[]; now: number }) {

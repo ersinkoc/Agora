@@ -23,6 +23,7 @@ import { preloadBoard } from './shell/DeferredBoard';
 import { opensBoard } from './shell/opensBoard';
 
 export { App } from './App';
+export { WindowNet } from './components/WindowNet';
 
 // Heard from the moment the kept packs are read, which is when this chunk runs: a browser at its sign-in may have it long before the window
 // starts, and another tab can keep a pack meanwhile. Not in the entry: a pack is read with the rules of layouts and keys (about 5.5 kB).

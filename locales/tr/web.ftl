@@ -6179,6 +6179,14 @@ machine-updates-page-unavailable = Bu pencerede ajan programlarına bakılamıyo
 
 # A part of the window could not load, without evidence of a replacement build. Retry keeps the window and drafts.
 part-unavailable = Bu bölüm yüklenemedi
+# What a dialog that did not come says: nothing of what it is for has happened. The last one: another try did not help.
+part-nothing-changed = Hiçbir şey değişmedi.
+part-reload-brings = Pencereyi yeniden yüklemeyi deneyin.
+pause-not-asked = Hiçbir ajan duraklatılmadı.
+
+# The whole window stopped on an error that nothing in it caught.
+window-lost = Bu pencerede bir şeyler ters gitti
+window-lost-hint = Ajanlarınız çalışmaya devam ediyor. Devam etmek için yeniden yükleyin.
 
 # Personal agent appearance, kept in this browser.
 agent-look-choose = Karakter seç…

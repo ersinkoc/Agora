@@ -199,6 +199,10 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   while disconnected. A part that cannot load still offers Reload in place. Both Reload buttons ask before losing
   a folder left in Add a project, or unsaved edits in flow setup, Plan limits or Import pack. **Keep editing** has focus.
   Escape keeps them. These edits stay in memory only; a task's words are kept over the reload, so it does not ask for them. The browser’s own reload does not ask.
+  A dialog whose code does not come says so in a small dialog: its name, that nothing was changed, and **Retry now**, which brings
+  the dialog itself without a reload. It closes with Escape. A QR code says it in its own square; the address stays beside it.
+  An error that no part of the window caught shows "Something in this window went wrong" with **Reload** in place of an empty page;
+  drafts are kept as for the other Reload buttons, and nothing reloads by itself (t-19513).
   When sending text in Agent Chat takes 1.5 seconds, the composer says it is waiting for delivery confirmation.
   The text stays editable and Send waits for the result. Image sends show their own progress.
   Reload keeps unsent Agent Chat and Team chat drafts in the

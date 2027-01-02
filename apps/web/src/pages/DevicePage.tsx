@@ -26,14 +26,14 @@ import { AgentsSettings } from '../components/AgentsSettings';
 import { ReadyAgentSettings } from '../components/ReadyAgentSettings';
 import { SharedSettings, type SharedProject } from '../components/SharedSettings';
 import type { SharedSource } from '../net/share';
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { TrustTerminal } from '../components/TrustHint';
 import { visible } from '../net/hidden';
 import { openAddress } from '../net/hubReach';
+import { QrAddress } from '../components/QrPart';
 import { t } from '../i18n';
 import type { SettingsSection } from '../shell/places/settings/sections';
 
-const QrAddress = lazy(() => import('../components/QrAddress'));
 
 // ADR-0061: one of the person's devices as "This device" lists it.
 export interface MyDevice { id: string; name: string; fingerprint: string; lastUsedMs: number; trustedOn: string[]; waiting: boolean; removed: boolean; signIns?: number; sameSignIn?: readonly string[] }
@@ -252,7 +252,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
             {addDeviceAddress && (
               <SettingsCard id="add-device" icon="globe" title={t('device-add-other-title')} description={t('device-add-other-desc')}>
                 <div className="set-item">
-                  <Suspense fallback={null}><QrAddress address={addDeviceAddress} label={t('reach-qr-label', { address: visible(addDeviceAddress) })} /></Suspense>
+                  <QrAddress address={addDeviceAddress} label={t('reach-qr-label', { address: visible(addDeviceAddress) })} />
                   <div className="set-item__main"><CopyChip text={addDeviceAddress} label={visible(addDeviceAddress)} /></div>
                 </div>
               </SettingsCard>

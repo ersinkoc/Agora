@@ -1,13 +1,14 @@
-import { lazy, Suspense, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { MACHINE_COLOURS, swatchColour, type MachineColour } from '../net/machineColour';
 import { isCustom, type Custom } from '../themes/custom';
 import type { MenuItem } from '../layout/Menu';
+import { dialogPart } from './DialogPart';
 import { Icon } from './Icon';
 
 // Choosing a colour for a machine, a project, a kind of agent or a state (ADR-0113, the amendment of 2026-12-26): the four named ones, a
 // custom one, and back to the automatic one. A row of swatches and a project's menu ask in the same dialog.
-const Dialog = lazy(() => import('./ColourDialog'));
+const Dialog = dialogPart(() => import('./ColourDialog'), ({ label, close }) => ({ title: label, close }));
 
 export interface ColourAsk { label: string; from?: Custom; choose: (c: Custom) => void }
 let asked: ColourAsk | undefined;
@@ -17,7 +18,7 @@ export function askColour(next: ColourAsk | undefined): void { asked = next; for
 /** The one dialog for a custom colour, drawn once by the app: a menu that asked is gone by then. */
 export function ColourDialogHost() {
   const ask = useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, () => asked, () => asked);
-  return ask ? <Suspense fallback={null}><Dialog {...ask} close={() => askColour(undefined)} /></Suspense> : null;
+  return ask ? <Dialog {...ask} close={() => askColour(undefined)} /> : null;
 }
 
 interface Choice {

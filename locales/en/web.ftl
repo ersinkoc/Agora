@@ -6691,6 +6691,14 @@ machine-updates-page-unavailable = Agent program checks and updates are unavaila
 
 # A part of the window could not load, without evidence of a replacement build. Retry keeps the window and drafts.
 part-unavailable = This part could not be loaded
+# What a dialog that did not come says: nothing of what it is for has happened. The last one: another try did not help.
+part-nothing-changed = Nothing was changed.
+part-reload-brings = Try reloading the window.
+pause-not-asked = No agent was paused.
+
+# The whole window stopped on an error that nothing in it caught.
+window-lost = Something in this window went wrong
+window-lost-hint = Your agents keep running. Reload to go on.
 
 # Personal agent appearance, kept in this browser.
 agent-look-choose = Choose character…

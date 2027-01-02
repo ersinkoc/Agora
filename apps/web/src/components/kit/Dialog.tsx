@@ -6,17 +6,20 @@ export { Close, Description, Overlay, Portal, Title, Trigger } from '@radix-ui/r
 
 // The menu restores its button before it runs a choice. Remember that button at open, before
 // the commit can remove it and before a field in the portal can take focus.
-function origin() {
+export function origin() {
   const button = typeof document === 'undefined' ? null : document.activeElement;
   if (!(button instanceof HTMLElement) || button === document.body) return;
   const region = button.parentElement?.closest<HTMLElement>('[role="dialog"], [role="alertdialog"], [data-pane], main, aside, nav');
   return { button, region };
 }
 const Origin = createContext<ReturnType<typeof origin>>(undefined);
+/** What opened a dialog whose code came late (`dialogPart`), by then no longer where the keyboard is. For the dialog itself, not for one it opens. */
+export const OpenedFrom = createContext<ReturnType<typeof origin>>(undefined);
 
 export function Root(props: Radix.DialogProps) {
-  const from = useMemo(() => props.open ? origin() : undefined, [props.open]);
-  return <Origin.Provider value={from}><Radix.Root {...props} /></Origin.Provider>;
+  const late = useContext(OpenedFrom);
+  const from = useMemo(() => props.open ? late ?? origin() : undefined, [props.open]);
+  return <OpenedFrom.Provider value={undefined}><Origin.Provider value={from}><Radix.Root {...props} /></Origin.Provider></OpenedFrom.Provider>;
 }
 
 export const Content = forwardRef<HTMLDivElement, Radix.DialogContentProps>(function Content(props, ref) {

@@ -14,6 +14,8 @@ it('opens the colour window over every other window', () => {
   // Both its window and what dims the page behind it.
   const own = layers(readFileSync(join(src, colour[0]!), 'utf8'));
   expect(own).toHaveLength(2);
-  const over = files.filter((f) => !colour.includes(f)).flatMap((f) => layers(readFileSync(join(src, f), 'utf8')).filter((z) => z >= Math.min(...own)).map((z) => `${f}: ${z}`));
+  // The small dialog that says a dialog did not come stands in that one's place, the colour window's too, never with it (t-19513).
+  const standIn = 'DialogPart.tsx';
+  const over = files.filter((f) => !colour.includes(f) && !f.endsWith(standIn)).flatMap((f) => layers(readFileSync(join(src, f), 'utf8')).filter((z) => z >= Math.min(...own)).map((z) => `${f}: ${z}`));
   expect(over).toEqual([]);
 });

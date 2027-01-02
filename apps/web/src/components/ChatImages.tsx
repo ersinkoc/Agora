@@ -2,7 +2,7 @@
 // sent shows as itself (net/sentImages.ts, t-16000), and a press opens it large; any other (another window, an older message) is a tile
 // with its size, and its type in its name. Where the agent's machine keeps the pictures (ADR-0199 Amendment C, net/chatPictures.ts), a tile
 // in view becomes its picture; one over 512 KB waits for a press. Its box has one size from the start, so a late picture moves nothing.
-import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import type { ChatImageLine, ChatImageType } from '../net/chat';
 import { askPicture, comesByItself, leavePicture, pictureOf, picturesVersion, subscribePictures, type PictureSource } from '../net/chatPictures';
@@ -10,12 +10,13 @@ import { sentImage, sentVersion, subscribeSent } from '../net/sentImages';
 import { bytesLabel } from '../net/view';
 import { visible } from '../net/hidden';
 import type { SentPicture } from '../net/viewImage';
+import { dialogPart } from './DialogPart';
 import { Icon } from './Icon';
 
 /** One picture stands in its own shape, at most 320 px on its longer side and never larger than it is. */
 const shape = ({ width, height }: SentPicture) => ({ inlineSize: `${Math.round(width * Math.min(1, 320 / Math.max(width, height)))}px`, blockSize: 'auto', aspectRatio: `${width} / ${height}` });
 
-const ImageView = lazy(() => import('./ImageView'));
+const ImageView = dialogPart(() => import('./ImageView'), ({ pictures, start, onClose }) => ({ title: pictures.find((p) => p.id === start)?.title, close: onClose, words: '' }));
 
 const IMAGE_TYPE: Record<ChatImageType, string> = { 'image/png': 'PNG', 'image/jpeg': 'JPEG', 'image/gif': 'GIF', 'image/webp': 'WebP' };
 
@@ -78,7 +79,7 @@ export function SentImages({ images }: { images: readonly ChatImageLine[] }) {
         })}
       </ul>
       {open !== undefined && pictures.some((p) => p.id === open) && (
-        <Suspense fallback={null}><ImageView pictures={pictures} start={open} onClose={() => setOpen(undefined)} /></Suspense>
+        <ImageView pictures={pictures} start={open} onClose={() => setOpen(undefined)} />
       )}
     </>
   );

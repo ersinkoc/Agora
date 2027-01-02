@@ -50,7 +50,7 @@ if (root) {
   // A window without a session also waits for the demo data it shows (t-10828; `prepareWindow`).
   const showWindow = () => void Promise.all([loadWindow().then((w) => w.prepareWindow(session).then(() => w)), languageReady()]).then(([w]) => {
     w.startWindow();
-    view.render(<StrictMode><w.App /></StrictMode>);
+    view.render(<StrictMode><w.WindowNet><w.App /></w.WindowNet></StrictMode>);
   }, (error: unknown) => {
     console.error('could not load the window', error);
     view.render(<StrictMode><WindowMissing /></StrictMode>);

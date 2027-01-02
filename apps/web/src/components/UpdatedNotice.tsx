@@ -1,4 +1,4 @@
-import { Component, createContext, lazy, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
+import { Component, createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ComponentType, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { t } from '../i18n';
 import { WindowCutOff } from '../net/agentLife';
@@ -28,9 +28,29 @@ export class PartMissing extends Error {
 }
 
 /** What `PartBoundary` puts around the words that stand in a part's place, for a part that says itself that it did not come. */
-const PartPlace = createContext<{ screen?: boolean; around?: (note: ReactNode) => ReactNode }>({});
+interface Place {
+  /** That part is all there is on the page: the words stand in its middle, clear of the window's own notice at the edge. */
+  screen?: boolean;
+  /** A small thing among others: one quiet line with these classes (its own size), so what is beside it does not move. */
+  small?: string;
+  around?: (note: ReactNode) => ReactNode;
+}
+const PartPlace = createContext<Place>({});
 
-/** `React.lazy` for a part whose file may not come. Another build on the hub: `PartMissing`, for `PartBoundary` to draw. The same build, or a
+/** The words and the button that stand in a part's place. */
+function PartNote({ mark, icon, title, action, children, more }: { mark: 'unavailable' | 'updated'; icon: 'info' | 'download'; title: string; action: ReactNode; children?: ReactNode; more: ReactNode }) {
+  const { screen, small } = useContext(PartPlace);
+  const marked = { [`data-part-${mark}`]: '', role: mark === 'unavailable' ? 'status' : undefined };
+  if (small !== undefined) return <div {...marked} className={`flex flex-wrap items-center gap-2 text-sm text-muted ${small}`}>
+    <span className="min-w-0 break-words">{title}</span>{children}{action}{more}
+  </div>;
+  return <div {...marked} className={screen ? 'part-updated part-updated--screen' : 'part-updated'}>
+    <Callout icon={icon} title={title} actions={action}>{children}</Callout>{more}
+  </div>;
+}
+
+/** `React.lazy` for a part whose file may not come, inside a boundary of its own (t-19513: a load that failed with none around it took the
+ *  whole window away). This is the one place of the window that calls `lazy` (latePartRule.test.ts). Another build on the hub: `PartMissing`, for `PartBoundary` to draw. The same build, or a
  *  hub that does not answer: one more try, then the part's place says so and tries again on the button, when the network is back and when
  *  the page returns; one that stays away after the button was pressed offers a reload of the window. React keeps what a lazy load ended in,
  *  so the part that comes late is drawn by `Recover`, not by a second load. A load that resolves to no module counts as failed too: Vite's
@@ -61,7 +81,7 @@ export function lazyPart<T extends ComponentType<any>>(load: () => Promise<{ def
   function Recover(props: any) {
     useSyncExternalStore(subscribe, read);
     const cutOff = useContext(WindowCutOff), wasCutOff = useRef(cutOff), Ready = ready;
-    const { screen, around } = useContext(PartPlace), { reload, problem, question } = useReload();
+    const { around } = useContext(PartPlace), { reload, problem, question } = useReload();
     useEffect(() => {
       if (Ready || changed || pageLeaving()) return;
       const generation = attempt; let current = true;
@@ -91,15 +111,14 @@ export function lazyPart<T extends ComponentType<any>>(load: () => Promise<{ def
     if (changed) throw new PartMissing(reason);
     if (Ready) return <Ready {...props} />;
     const away = cutOff || !navigator.onLine || unreachable, last = stuck && !away;
-    const note = <div className={screen ? 'part-updated part-updated--screen' : 'part-updated'} data-part-unavailable="" role="status">
-      <Callout icon="info" title={t(away ? 'link-offline' : 'part-unavailable')}
-        actions={<Button variant="primary" size="sm" disabled={!!pending} onClick={() => { if (last) { reload(); return; } pageRemains(); pressed = true; tryAgain(); }}>
-          {t(last ? 'app-updated-reload' : 'link-retry')}</Button>}>{problem && <span>{problem}</span>}</Callout>
-      {question}
-    </div>;
+    // `aria-disabled`, not `disabled`: a button that is pressed and waits keeps the keyboard.
+    const note = <PartNote mark="unavailable" icon="info" title={t(away ? 'link-offline' : 'part-unavailable')} more={question}
+      action={<Button variant="primary" size="sm" data-part-again="" aria-disabled={!!pending || undefined}
+        onClick={() => { if (pending) return; if (last) { reload(); return; } pageRemains(); pressed = true; tryAgain(); }}>
+        {t(last ? 'app-updated-reload' : 'link-retry')}</Button>}>{(problem || last) && <span>{problem || t('part-reload-brings')}</span>}</PartNote>;
     return around ? around(note) : note;
   }
-  return lazy(async () => {
+  const Later = lazy(async () => {
     try { return await fetchPart(); } catch (error) { reason = error; failure++; }
     if (!atOnce && !pageLeaving()) {
       const result = await verifyPartFiles();
@@ -111,10 +130,23 @@ export function lazyPart<T extends ComponentType<any>>(load: () => Promise<{ def
       }
     }
     return { default: Recover as unknown as T };
-  });
+  }) as ComponentType<any>;
+  // A boundary further out still says how the words look (`screen`, `small`, `around`).
+  return function LazyPart(props: ComponentProps<T>) {
+    return <PartBoundary {...useContext(PartPlace)}><Later {...props} /></PartBoundary>;
+  };
 }
 
-function useReload() {
+/** A late part that brings its `Suspense` too: for one that is drawn in the middle of other things, or over them (`dialogPart`). Nothing
+ *  shows while it is on its way. */
+export function latePart<T extends ComponentType<any>>(load: () => Promise<{ default: T }>, { small, around }: { small?: string; around?: (note: ReactNode, props: ComponentProps<T>) => ReactNode } = {}) {
+  const Later = lazyPart(load) as ComponentType<any>;
+  return function LatePart(props: ComponentProps<T>) {
+    return <PartBoundary small={small} around={around && ((note) => around(note, props))}><Suspense fallback={null}><Later {...props} /></Suspense></PartBoundary>;
+  };
+}
+
+export function useReload() {
   const [problem, setProblem] = useState<ReturnType<typeof saveReloadDrafts>>();
   const asking = useRef(false);
   const { requestClose: reload, question } = useDiscardChanges(hasUnsavedForm, () => {
@@ -132,28 +164,23 @@ function useReload() {
     : problem === 'images' ? 'app-updated-draft-images' : 'app-updated-draft-unavailable') };
 }
 
-/** The words and the button, in the place of the part that could not be loaded. `screen`: that part is all there is on the page, so they
- *  stand in its middle, clear of the window's own notice at the edge. */
-export function PartUpdated({ screen }: { screen?: boolean }) {
+/** The words and the button, in the place of the part that is gone with its build. */
+export function PartUpdated() {
   const { reload, problem, question } = useReload();
-  return (
-    <div className={screen ? 'part-updated part-updated--screen' : 'part-updated'} data-part-updated="">
-      <Callout icon="download" title={t('app-updated')} actions={<Button variant="primary" size="sm" onClick={reload}>{t('app-updated-reload')}</Button>}>{problem && <span role="status">{problem}</span>}</Callout>
-      {question}
-    </div>
-  );
+  return <PartNote mark="updated" icon="download" title={t('app-updated')} more={question}
+    action={<Button variant="primary" size="sm" data-part-again="" onClick={reload}>{t('app-updated-reload')}</Button>}>{problem && <span role="status">{problem}</span>}</PartNote>;
 }
 
 /** Around a lazy part's `Suspense`: a `PartMissing` is drawn as `PartUpdated`; any other error goes on to whatever caught it before. */
-export class PartBoundary extends Component<{ children: ReactNode; screen?: boolean; around?: (note: ReactNode) => ReactNode }, { error?: unknown }> {
+export class PartBoundary extends Component<Place & { children?: ReactNode }, { error?: unknown }> {
   state: { error?: unknown } = {};
   static getDerivedStateFromError(error: unknown) { return { error }; }
   render() {
     const { error } = this.state;
     if (error === undefined) return <PartPlace.Provider value={this.props}>{this.props.children}</PartPlace.Provider>;
     if (error instanceof PartMissing) {
-      const note = <PartUpdated screen={this.props.screen} />;
-      return this.props.around ? this.props.around(note) : note;
+      const note = <PartUpdated />;
+      return <PartPlace.Provider value={this.props}>{this.props.around ? this.props.around(note) : note}</PartPlace.Provider>;
     }
     // Not ours: thrown again from here, it reaches the boundary above (or the root) as it did before this one existed.
     throw error;

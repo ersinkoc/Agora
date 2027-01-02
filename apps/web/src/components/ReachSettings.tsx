@@ -1,16 +1,17 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { Reach } from '../net/hubReach';
 import { remoteAccessErrorKey } from '../net/remoteAccess';
 import { mayBeDone } from '../net/errorText';
 import { visible } from '../net/view';
 import { Button } from './kit';
+import { latePart } from './UpdatedNotice';
+import { QrAddress } from './QrPart';
 import { SettingsBlock, SettingsCard } from './SettingsCard';
 import type { SendProxy } from './ReachProxy';
 
-const QrAddress = lazy(() => import('./QrAddress'));
 // ADR-0067 Amendment B: the public-name form, with its own words, only where the machine takes it from the window.
-const ReachProxy = lazy(() => import('./ReachProxy'));
+const ReachProxy = latePart(() => import('./ReachProxy'));
 
 /** What a signed turn on or off came back with (`RemoteAccessResult`): the machine's own refusal and its one parameter, or the address. */
 export interface AccessResult { address?: string | null; refusal?: string | null; refusalParam?: string | null }
@@ -133,7 +134,7 @@ export function ReachSettings({ load, address, toggle, sendProxy, linkLive = tru
       )}
       {reach && address && (
         <div className="set-item" data-reach-open>
-          <Suspense fallback={null}><QrAddress address={address} label={t('reach-qr-label', { address: visible(address) })} /></Suspense>
+          <QrAddress address={address} label={t('reach-qr-label', { address: visible(address) })} />
           <span className="set-item__main">
             <span className="set-item__name">{t('reach-qr')}</span>
             <span className="set-item__meta mono"><bdi>{visible(address)}</bdi></span>
@@ -153,7 +154,7 @@ export function ReachSettings({ load, address, toggle, sendProxy, linkLive = tru
         </div>
       )}
       {/* Without the machine's yes (`proxyFromWindow`) or a signing device the card only says the commands, and sends nothing. */}
-      {reach && <Suspense fallback={null}><ReachProxy proxy={reach.proxy} listen={reach.listen} send={reach.proxyFromWindow ? sendProxy : undefined} reload={() => setFreshFrom(Date.now() + REACH_REUSE_MS)} linkLive={linkLive} /></Suspense>}
+      {reach && <ReachProxy proxy={reach.proxy} listen={reach.listen} send={reach.proxyFromWindow ? sendProxy : undefined} reload={() => setFreshFrom(Date.now() + REACH_REUSE_MS)} linkLive={linkLive} />}
       <SettingsBlock><p className="set-item__meta m-0">{t('reach-https-note')}</p></SettingsBlock>
     </SettingsCard>
   );

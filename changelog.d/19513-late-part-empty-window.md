@@ -1,0 +1,1 @@
+- One file of the window that did not come (Pause all agents, a custom colour, the group titles, Card designs, a picture, the sign-in settings) no longer empties the whole window: its place says so and offers another try, and an error nothing expected is said too, with what you typed kept for the reload.

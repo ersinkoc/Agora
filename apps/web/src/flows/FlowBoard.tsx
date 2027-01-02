@@ -1,7 +1,7 @@
 // t-6005 (ADR-0169 decision 7, docs/ux/flows.md): a flow on the board. The board's flow line over the columns, a card's run line under its
 // chips, a card's Flow section in its details, and Stop's confirmation. Everything here reads the window's flow source and draws nothing
 // without it. Words follow the UI vocabulary: Flow, Step, Went back, Stop.
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from '../components/Icon';
 import { Button, ConfirmDialog, Pill, type Tone } from '../components/kit';
 import type { DialogFocusTarget, DialogReturnFocus } from '../components/kit/dialogFocus';
@@ -14,6 +14,7 @@ import { hubNow } from '../net/hubClock';
 import { useMinute } from '../net/minute';
 import type { PlanWait } from '../net/flowPlan';
 import { blockedByFlow, firstSentence, inHand, handStatus, pausedAt, pauseExplanation, planLimitSentence, runPhrase, slotWord, stepSentence, type Distrust, type FlowCard, type TaskFlowRun } from './flow';
+import { latePart } from '../components/UpdatedNotice';
 import { SetupFlowButton } from './SetupFlowButton';
 import { STEP_ICON } from './FlowSteps';
 import { flowOfRun, useProjectFlow, type FlowSource, type FlowState, type ProjectFlow } from './flowSource';
@@ -21,7 +22,7 @@ import { holdersAt } from './flowPaths';
 import { flowReviewNotice } from './flowReview';
 import './flows.css';
 
-const SpecialistNotice = lazy(() => import('./SpecialistFlow').then(m => ({ default: m.SpecialistNotice })));
+const SpecialistNotice = latePart(() => import('./SpecialistFlow').then(m => ({ default: m.SpecialistNotice })), { small: 'rounded-s border border-line bg-surface-1 px-3 py-2' });
 
 const STATE_TONE: Record<FlowState, Tone> = { enabled: 'working', budget_spent: 'needs', stopped: 'plain', expired: 'plain', replaced: 'plain' };
 
@@ -268,7 +269,7 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
   const paused = flow.state === 'budget_spent' || !!still;
   return <>
     {running && flow.specialists && source.specialistsOffered?.(flow.key) &&
-      <Suspense fallback={null}><SpecialistNotice source={source} flow={flow} /></Suspense>}
+      <SpecialistNotice source={source} flow={flow} />}
     <div className={`flow-line ${paused ? 'flow-line--paused' : ''} ${still || distrust || hand ? 'flow-line--still' : ''}`} data-flow-line={flow.state} data-flow-paused={still ? '' : undefined} data-flow-untrusted={distrust ? '' : undefined}>
       <Icon name={paused ? 'warn' : 'flow'} className={`size-4 flex-none ${paused ? 'text-needs-you' : 'text-muted'}`} />
       <span className="flow-line__main">

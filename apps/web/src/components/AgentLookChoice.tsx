@@ -1,8 +1,10 @@
-import { lazy, Suspense, useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
+import { t } from '../i18n';
 import { agentKind, type AgentTileModel } from '../model';
+import { dialogPart } from './DialogPart';
 
 export interface AgentLookTarget { id: string; name: string; kind: string; accent: string; returnFocus?: () => HTMLElement | null }
-const Dialog = lazy(() => import('./AgentLookDialog'));
+const Dialog = dialogPart(() => import('./AgentLookDialog'), ({ target, close }) => ({ title: t('agent-look-choose'), close, returnFocus: target.returnFocus }));
 let asked: AgentLookTarget | undefined;
 const listeners = new Set<() => void>();
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
@@ -39,5 +41,5 @@ export function AgentLookDialogHost({ agents }: { agents: readonly AgentTileMode
   const present = !target || agents.some(agent => agent.id === target.id);
   useEffect(() => { if (!present) askAgentLook(); }, [present]);
   useEffect(() => () => askAgentLook(), []);
-  return target && present ? <Suspense fallback={null}><Dialog key={target.id} target={target} close={() => askAgentLook()} /></Suspense> : null;
+  return target && present ? <Dialog key={target.id} target={target} close={() => askAgentLook()} /> : null;
 }

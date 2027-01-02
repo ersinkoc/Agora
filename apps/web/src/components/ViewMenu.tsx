@@ -1,6 +1,6 @@
 // The Agents list's View button (docs/ux/agent-cards.md section 8): it says the view's name, and its menu has each view with a small picture of
 // it, the person's own design by its name, the way to all card designs, and how the groups' titles look (section 7).
-import { lazy, Suspense, useRef, useState, type CSSProperties } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import { t } from '../i18n';
 import { Menu, type MenuItem } from '../layout/Menu';
 import type { GroupBy } from '../net/fleet';
@@ -9,9 +9,10 @@ import { chooseListView, chooseWorkingDetail, useWorkingDetail, VIEWS, type List
 import { visible } from '../net/view';
 import { CardThemes, type PreviewSource } from './CardDesigns';
 import { THEME_DESIGN, type Preferences } from './cardLayouts';
+import { dialogPart } from './DialogPart';
 import { Icon } from './Icon';
 
-const GroupTitles = lazy(() => import('./GroupTitles'));
+const GroupTitles = dialogPart(() => import('./GroupTitles'), ({ close }) => ({ title: t('cards-titles'), close }));
 
 /** The chosen design's name: the person's own, a preset's, Classic or "Follow the theme". */
 export function designName(cards: Preferences): string {
@@ -65,6 +66,6 @@ export function ViewMenu({ view, cards, by, ...source }: PreviewSource & { view:
       <span className="view-menu__word" aria-hidden>{t('list-view-word')}</span><span className="min-w-0 truncate">{name}</span><Icon name="chevronDown" className="size-3.5 flex-none" />
     </Menu>
     <CardThemes {...source} open={designs} onClose={() => { setDesigns(false); place.current?.querySelector('button')?.focus(); }} from={place} />
-    {colours && <Suspense fallback={null}><GroupTitles agents={source.fleet} close={() => { setColours(false); place.current?.querySelector('button')?.focus(); }} /></Suspense>}
+    {colours && <GroupTitles agents={source.fleet} close={() => { setColours(false); place.current?.querySelector('button')?.focus(); }} />}
   </span>;
 }
