@@ -3,6 +3,8 @@
 //     slept looks to the hub. The window shows it offline with "offline · 25 sec" (the Agents list) or "last seen" within the hub's silence deadline (25 s). When it runs
 //     again (SIGCONT) it is online again by itself, and its agent is still running (nothing was reset).
 //  2. A frozen hub (SIGSTOP past the deadline): the window says "Cannot reach your Agora"; after SIGCONT the window and the machine are back.
+//  In both, a key typed into the agent's terminal is not lost without a word (t-19177): the terminal says so in a few seconds, and a
+//  key typed at a frozen hub also makes the window look at its link, so it need not wait for its next ping.
 //  3. A killed hub (SIGKILL), started again at once on the same data and port: the window and the machine are back.
 // The times are printed; the checks have generous limits (the deadline plus a backoff). Uses POSIX signals, so it runs on Linux
 // and macOS, with pgrep for process discovery. Windows runs the restart check only and reports the missing freeze checks with exit 77.
@@ -47,13 +49,25 @@ try {
   const agent = run(['agent', 'start', 'shell', '--cwd', proj]).match(/agent-\d+/)?.[0];
   check(!!agent, `an agent started on the laptop (${agent})`);
   const running = () => run(['agent', 'list']).split('\n').some(line => line.startsWith(`${agent}\t`) && line.includes('running'));
+  // Types one key into the agent's terminal and says after how long the terminal tells that it may be lost.
+  const typeLost = async () => {
+    await page.goto(`${origin}/#/agent/${encodeURIComponent(`laptop/${agent}`)}`);
+    await page.locator('.xterm-helper-textarea:visible').first().focus();
+    await page.keyboard.type('x');
+    return timed(page.locator('[data-typing-lost]').first().waitFor({ timeout: NOTICE_MS }).then(() => true, () => false));
+  };
   await page.goto(`${origin}/#/`);
   check(await online('true'), 'the window shows the laptop online');
 
   if (posix) {
     // 1. A frozen machine.
     const node = pidOf(`node run --project ${proj}`);
+    await page.goto(`${origin}/#/agent/${encodeURIComponent(`laptop/${agent}`)}`);
+    await page.locator('.xterm-rows:visible').first().getByText('$').first().waitFor();
     process.kill(node, 'SIGSTOP');
+    const toldMs = await typeLost();
+    check(toldMs > 0 && toldMs < 8000, `a key typed at the frozen laptop is told of as maybe lost (after ${toldMs} ms)`);
+    await page.goto(`${origin}/#/`);
     const offMs = await timed(page.waitForSelector(`${machine}[data-online="false"]`, { timeout: NOTICE_MS }).then(() => true, () => false));
     check(offMs > 0, `the window shows the frozen laptop offline (after ${offMs} ms)`);
     const seen = await page.locator(`${machine} [data-last-seen]`).first().innerText().catch(() => '');
@@ -67,7 +81,14 @@ try {
 
     // 2. A frozen hub.
     const hub = pidOf(`hub run --listen 127.0.0.1:${port} --hub-dir ${hubDir}`);
+    await page.goto(`${origin}/#/agent/${encodeURIComponent(`laptop/${agent}`)}`);
+    await page.locator('[data-typing-lost]').first().waitFor({ state: 'detached' });
     process.kill(hub, 'SIGSTOP');
+    const keyMs = await typeLost();
+    check(keyMs > 0 && keyMs < 8000, `a key typed at the frozen hub is told of as maybe lost (after ${keyMs} ms)`);
+    const awayMs = await timed(page.locator('[data-typing-lost="away"]').first().waitFor({ timeout: NOTICE_MS }).then(() => true, () => false));
+    check(awayMs > 0 && awayMs < 14_000, `and the window then notices the dead link (after ${awayMs} ms more)`);
+    await page.goto(`${origin}/#/`);
     const lostMs = await timed(page.getByText('Cannot reach your Agora').first().waitFor({ timeout: NOTICE_MS }).then(() => true, () => false));
     check(lostMs > 0, `the window notices the frozen hub (after ${lostMs} ms)`);
     await wait(Math.max(0, 40_000 - lostMs));

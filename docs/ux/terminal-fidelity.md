@@ -435,6 +435,8 @@ says so (F518222, `terminal/typingWatch.ts`, `terminal/TypingLost.tsx`):
 - With no link, once a key is typed: "Not connected. What you type is not sent."
 - With a link: "What you typed last may not have reached this machine. Look at the screen before you type it again." It stays for 6 s at
   least, until a later key is answered or it is closed.
+- The same words while a key has waited 3 s for its answer (t-19177). A link that died without a close, as when a laptop changes its
+  Wi-Fi, looks whole for up to 25 s. The late key also makes the window ping the hub at once. The line goes when the answer comes.
 
 A link that is back with every key answered says nothing. A refusal is an answer and keeps its own way of being told; keys that wait for
 the owner's OK wait on, and while that bar shows this line does not. The pointer's reports and the terminal's own replies do not count.

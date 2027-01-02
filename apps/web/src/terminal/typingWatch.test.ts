@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { isMouseReport, LOST_SHOWN_MS, nobodyKnows, TypingLostWatch } from './typingWatch';
+import { isMouseReport, LATE_MS, LOST_SHOWN_MS, nobodyKnows, TypingLostWatch } from './typingWatch';
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
@@ -54,6 +54,54 @@ it('a new loss while the last one is about to go starts over, and closing it is 
   w.link(false); w.link(true);
   expect(w.state()).toBe('none');
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('says so while a key waits long for its answer, and takes it back when the answer comes', () => {
+  let looks = 0;
+  const w = new TypingLostWatch(true, () => { looks += 1; });
+  const s = seen(w);
+  const first = w.sent();
+  vi.advanceTimersByTime(LATE_MS / 2);
+  const second = w.sent();
+  vi.advanceTimersByTime(LATE_MS / 2);
+  expect([w.state(), looks]).toEqual(['maybe', 1]);
+  w.answered(first); // late, but it arrived; the second is not late yet
+  expect(w.state()).toBe('none');
+  vi.advanceTimersByTime(LATE_MS / 2);
+  expect([w.state(), looks]).toEqual(['maybe', 2]);
+  w.settled(second); // a refusal is an answer
+  expect(s).toEqual(['maybe', 'none', 'maybe', 'none']);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('asks for one look at the link, not one for each key typed on into a dead one', () => {
+  let looks = 0;
+  const w = new TypingLostWatch(true, () => { looks += 1; });
+  for (let i = 0; i < 10; i++) { w.sent(); vi.advanceTimersByTime(LATE_MS / 5); }
+  vi.advanceTimersByTime(LATE_MS * 2);
+  expect([w.state(), looks]).toEqual(['maybe', 1]);
+});
+
+it('a closed line stays away for the keys it spoke of, not for later ones', () => {
+  const w = new TypingLostWatch(true);
+  w.sent();
+  vi.advanceTimersByTime(LATE_MS);
+  w.closed();
+  vi.advanceTimersByTime(LATE_MS * 5);
+  expect(w.state()).toBe('none');
+  w.sent();
+  vi.advanceTimersByTime(LATE_MS);
+  expect(w.state()).toBe('maybe');
+  w.close();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('a key answered in time is never spoken of', () => {
+  const w = new TypingLostWatch(true);
+  const s = seen(w);
+  for (let i = 0; i < 20; i++) { const k = w.sent(); vi.advanceTimersByTime(LATE_MS - 1); w.answered(k); }
+  vi.advanceTimersByTime(LATE_MS * 2);
+  expect(s).toEqual([]);
 });
 
 it('leaves out the pointer, and counts only the errors nobody can vouch for', () => {

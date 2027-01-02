@@ -194,6 +194,7 @@ export function connectLive(o: LiveOptions): Live {
   let crediting: ReturnType<typeof setTimeout> | undefined;
   let opening: ReturnType<typeof setTimeout> | undefined;
   let probing: ReturnType<typeof setTimeout> | undefined;
+  let probedAt = 0; // `received` when that ping went out
   // t-5406: the light ping that measures how far behind this window is, one out at a time, apart from the liveness ping.
   let lag: Lag = LAG_RESET;
   let lagNonce = 0;
@@ -454,7 +455,10 @@ export function connectLive(o: LiveOptions): Live {
     if (sock !== s || !isOpen) return;
     const mark = received;
     s.send(encodeFrame({ streamId: STREAM_CONTROL, kind: CONTROL_KIND.PING, payload: new Uint8Array() }));
+    // One still waiting keeps its own deadline: a focus, a late key or the next ping must not put the end of a dead link off (t-19177).
+    if (probing && probedAt === mark) return;
     if (probing) clearTimeout(probing);
+    probedAt = mark;
     probing = setTimeout(() => { probing = undefined; if (sock === s && received === mark) abandon(s); }, PONG_WITHIN_MS);
   };
 
@@ -704,7 +708,7 @@ export function connectLive(o: LiveOptions): Live {
         // t-3728: what the person types goes through the hold, so a key the machine refuses for want of the owner's OK waits for their
         // answer in the terminal's own bar (terminal/TypingBar.tsx) instead of being lost; the window-wide question is not raised.
         // F518222: a key that ends without the machine's answer is not sent again, and the terminal says so (terminal/TypingLost.tsx).
-        const lost = new TypingLostWatch(isOpen);
+        const lost = new TypingLostWatch(isOpen, () => { if (sock) probe(sock); });
         typed.set(stream, lost);
         const hold = new TypingHold((bytes, answered) => {
           if (!terminals.has(stream) || !mayChange(role)) { answered(false); return; }
@@ -714,7 +718,9 @@ export function connectLive(o: LiveOptions): Live {
             (e: unknown) => {
               const code = (e as { code?: string })?.code;
               answered(terminals.has(stream) && code === 'approval.grant_required');
-              if (seq !== undefined && nobodyKnows(code)) lost.unanswered();
+              if (seq === undefined) return;
+              if (nobodyKnows(code)) lost.unanswered();
+              else lost.settled(seq);
             },
           );
         });
@@ -759,7 +765,7 @@ export function connectLive(o: LiveOptions): Live {
             t.size = { cols, rows };
             if (isOpen) sendSize(node, terminalId, { cols, rows });
           },
-          lost: { state: () => lost.state(), subscribe: (l: () => void) => lost.subscribe(l), dismiss: () => lost.dismiss() },
+          lost: { state: () => lost.state(), subscribe: (l: () => void) => lost.subscribe(l), dismiss: () => lost.closed() },
           historyGiven: () => terminals.get(stream)?.historyReceived,
           close() {
             if (!forget(terminals, stream)) return;

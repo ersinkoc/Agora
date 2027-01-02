@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { CONTROL_KIND, decodeFrame, encodeFrame, EVENT_KIND, STREAM_CONTROL, STREAM_EVENTS } from './frame';
 import { connectLive, defaultBackoff, OPEN_WITHIN_MS, PING_EVERY_MS, PONG_WITHIN_MS, RETRY_CAP_MS, RETRY_FAST_ATTEMPTS, RETRY_SLOW_CAP_MS, shownLink, type LinkState, type Socket } from './live';
+import { LATE_MS } from '../terminal/typingWatch';
 
 class FakeSocket implements Socket {
   binaryType = '';
@@ -204,6 +205,33 @@ describe('coming back quickly', () => {
     expect(t.last().pings()).toBe(2); // the first when it opened
     vi.advanceTimersByTime(PONG_WITHIN_MS);
     expect(t.states.at(-1)).toBe('offline');
+    t.live.close();
+  });
+
+  it('a ping that already waits keeps its own deadline, however often the window is looked at (t-19177)', () => {
+    const t = setup();
+    t.goLive();
+    t.poke();
+    for (let i = 0; i < 4; i++) { vi.advanceTimersByTime(PONG_WITHIN_MS / 5); t.poke(); }
+    expect(t.states.at(-1)).toBe('live');
+    vi.advanceTimersByTime(PONG_WITHIN_MS / 5);
+    expect(t.states.at(-1)).toBe('offline');
+    t.live.close();
+  });
+
+  it('a key with no answer is told of and checks the link, instead of waiting for the next ping (t-19177)', () => {
+    const t = setup();
+    t.goLive();
+    const term = t.live.terminal('laptop', 't-agent-1').connect(() => {});
+    vi.advanceTimersByTime(1000);
+    const pings = t.last().pings();
+    term.sendInput(new TextEncoder().encode('a'));
+    vi.advanceTimersByTime(LATE_MS - 1);
+    expect([term.lost?.state(), t.last().pings()]).toEqual(['none', pings]);
+    vi.advanceTimersByTime(1);
+    expect([term.lost?.state(), t.last().pings()]).toEqual(['maybe', pings + 1]);
+    vi.advanceTimersByTime(PONG_WITHIN_MS);
+    expect([term.lost?.state(), t.states.at(-1)]).toEqual(['away', 'offline']);
     t.live.close();
   });
 
