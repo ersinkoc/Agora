@@ -221,7 +221,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
                 {removed && onStartAgain && again === 'failed' && <SettingsBlock><p role="alert" className="m-0 text-danger">{t('device-start-again-failed')}</p></SettingsBlock>}
                 {!removed && onAsk && missing.length > 0 && (
                   <SettingRow label={t('device-add-title')} hint={t('device-add-intro', { fingerprint: fingerprint ?? '' })}>
-                    {() => <Button variant="primary" disabled={askBusy} onClick={() => {
+                    {() => <Button variant="primary" className="h-auto min-h-8 max-w-full py-1 whitespace-normal wrap-anywhere" disabled={askBusy} onClick={() => {
                       if (askBusyRef.current) return;
                       askBusyRef.current = true;
                       const gen = ++askGen.current;
