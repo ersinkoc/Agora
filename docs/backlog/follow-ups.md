@@ -1034,6 +1034,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   about 2,900). The patch is T17982-ICONS (sha256 3ebe8ae6fdb2, tree c916c3398f9e), 111 lines that rewrite the icons' paths in the build.
   Looked at on 2026-12-31 and left: three's VR support (3,110 bytes; the renderer asks it in every frame), methods of three that nothing
   names (3,440) and xterm's (870).
+  In reserve since 2027-01-01 (t-19007): terser over the finished files takes about 7,400 bytes more, for one more build package and about
+  40 s of build time. Measured then and left: `build.target` esnext (752), the styles' `color-mix` fallbacks (296), the icon PNGs (0).
+  Tried and dropped then: each message id of the built words without the beginning it shares with the one before, 7,185 bytes. Reading
+  the list takes about 3 ms more at every start; in Chromium on gmktec, slowed 6 times, all eight medians to the first picture came 4 to
+  28 ms later (15 loads each, each within its spread), slowed 4 times they went both ways.
   Tried and dropped on 2026-12-29: writing what all encoders and decoders share only once saves 2,478 bytes, about 1.2 KB of it by calls that
   make an almost empty message about 10 ns slower to read. Fields the window never names stay too (about 4 KB, estimated): a message that
   the window reads and sends on would lose them without a word. Release builds are packed about 4 % smaller than the check counts.
