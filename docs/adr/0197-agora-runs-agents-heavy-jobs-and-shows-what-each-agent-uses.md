@@ -318,6 +318,10 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   scope cannot be seen without it.
   Windows needed nothing: an agent's job counts what ended in it (0.3.115, 32 CPUs, 29 programs of 1.5 s one after another: 30 permille of
   the machine used, 26 to 32 read above the quiet value).
+- **Section 1, a figure is also said when the agent begins or ceases to be busy** (t-19505, 2027-01-02): 5 points of the whole machine are
+  more than one core from 21 cores up (one full core of 32 is 31 permille), so a window heard of a build there only with the minute's word.
+  The CPU share is now said too when it reaches 0.15 of one core, the window's own line between waiting and working, and when it falls below
+  0.12 again. Two lines, so an agent near the first is not said at every reading. Jobs, which are read the same way, follow it as well.
 - **Section 1 on Windows: each agent is read from its own job, held agents too** (t-11529; agent-224 and agent-249 agreed this on
   2026-12-19). Section 1 says Windows reads the job object "which Agora already makes for each agent it runs itself". For a held agent
   (ADR-0079, the default since 0.3.45) the holder makes that job, so the node has no handle to it. Keeping a copy in the node would

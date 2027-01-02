@@ -1,0 +1,1 @@
+- On a machine with many cores, the window now hears within seconds that an idle agent's programs are working, not up to a minute later.

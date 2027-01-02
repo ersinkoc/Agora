@@ -76,7 +76,7 @@ pub struct Sampler {
 impl Sampler {
     /// Takes one reading of `agent` at `now_ms` on a machine of `cpus` logical CPUs, and returns what to say when it should be said: the
     /// first figures once a CPU share can be told (the second reading), then whenever a figure moved past its step
-    /// ([`moved`]). Nothing is said within [`READ_EVERY_MS`] of the last time.
+    /// ([`moved`]) or the agent began or ceased to be busy ([`crossed`]). Nothing is said within [`READ_EVERY_MS`] of the last time.
     pub fn read(
         &mut self,
         agent: &str,
@@ -111,7 +111,9 @@ impl Sampler {
             None => true,
             Some(said) => {
                 let since = now_ms.saturating_sub(said.at_ms);
-                (since >= READ_EVERY_MS && moved(said, &now)) || since >= SAY_AGAIN_MS
+                (since >= READ_EVERY_MS
+                    && (moved(said, &now) || crossed(said.cpu_permille, now.cpu_permille, cpus)))
+                    || since >= SAY_AGAIN_MS
             }
         };
         due.then(|| {
@@ -384,6 +386,25 @@ pub fn moved(said: &v1::AgentResources, now: &v1::AgentResources) -> bool {
         || said.outliving != now.outliving
 }
 
+/// From this much of one core (thousandths) an agent counts as busy for a window (`busyCpu` in the web client's `net/agentLife.ts`, the
+/// same line), and below [`QUIET_CORE`] as quiet again: two lines, so one that stands near the first is not said again at every reading.
+const BUSY_CORE: u32 = 150;
+const QUIET_CORE: u32 = 120;
+
+/// t-19505: whether the agent passed the line between quiet and busy since its figures were last said. On a machine of many cores the
+/// steps of [`moved`] are far above it (one full core of 32 is 31 permille), and a window heard of the work only with the minute's word.
+/// A share is a whole number of permille and the least that is busy is 2, so quiet stays below that there.
+fn crossed(said: u32, now: u32, cpus: u32) -> bool {
+    let cpus = cpus.max(1);
+    let busy = BUSY_CORE.div_ceil(cpus).max(2);
+    let quiet = QUIET_CORE.div_ceil(cpus).min(busy - 1);
+    if said >= busy {
+        now < quiet
+    } else {
+        now >= busy
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)] // unwrap is allowed in tests
 mod tests {
@@ -467,6 +488,43 @@ mod tests {
         // An agent that stopped is forgotten with its children.
         s.keep_only(&[]);
         assert_eq!(s.oldest_children("a", [12], 30_000), [12]);
+    }
+
+    /// t-19505: one busy core is said at once on a machine of any size, as is its end; what swings about the line is not said at each reading.
+    #[test]
+    fn an_agent_that_begins_or_ceases_to_be_busy_is_said_at_once() {
+        // The times of the words in ten minutes of readings, each with that share of one core (thousandths).
+        let words = |cpus: u32, core: &dyn Fn(u64) -> u64| {
+            let (mut s, mut cpu_ms, mut said) = (Sampler::default(), 0, Vec::new());
+            for round in 0..=60 {
+                cpu_ms += core(round) * READ_EVERY_MS / 1000;
+                let at = round * READ_EVERY_MS;
+                if s.read("a", cpus, reading(cpu_ms, GIB, 3), Vec::new(), at)
+                    .is_some()
+                {
+                    said.push(round);
+                }
+            }
+            said
+        };
+        // The first figures, then the minute's word and nothing else.
+        let minutes = [1, 7, 13, 19, 25, 31, 37, 43, 49, 55];
+        for cpus in [1, 2, 8, 16, 32, 64, 128, 256] {
+            assert_eq!(words(cpus, &|_| 5), minutes, "{cpus}: quiet");
+            // One core from the 9th to the 13th reading: its end falls on no minute's word.
+            let work = words(cpus, &|r| if (9..14).contains(&r) { 1000 } else { 5 });
+            assert!(work.contains(&9) && work.contains(&14), "{cpus}: {work:?}");
+            assert_eq!(work.len(), minutes.len() + 1, "{cpus}: {work:?}");
+        }
+        // Between 0.13 and 0.17 of a core in turn: the minute's word may say the lower one, and then the next says the upper.
+        let near = words(10, &|r| if r % 2 == 0 { 170 } else { 130 });
+        assert!(near.len() <= 2 * minutes.len(), "{near:?}");
+        // The lines themselves, with the window's least of 2 permille.
+        assert!(!crossed(0, 4, 32) && crossed(0, 5, 32));
+        assert!(!crossed(5, 4, 32) && crossed(5, 3, 32));
+        assert!(!crossed(0, 1, 256) && crossed(0, 2, 256) && crossed(2, 0, 256));
+        assert!(!crossed(0, 149, 1) && crossed(0, 150, 1) && !crossed(150, 120, 1));
+        assert!(crossed(150, 119, 0));
     }
 
     /// t-11929 (agent-249's heavy case): the cost of choosing the children of one agent with 2,000 processes (a build that forked
