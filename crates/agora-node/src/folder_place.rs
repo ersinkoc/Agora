@@ -141,13 +141,13 @@ impl Places {
         self.look_within(folder, project, PATIENCE, ASK_AGAIN)
     }
 
-    /// [`Self::look`] for the node's own watchers: never waits for Git, and asks it again less often.
-    pub(crate) fn watch(&self, folder: &Path, project: &str) -> Place {
-        self.look_within(folder, project, Duration::ZERO, WATCH_AGAIN)
+    #[cfg(test)]
+    fn watch(&self, folder: &Path, project: &str) -> Place {
+        self.watch_for(folder, [project], QUICK)
     }
 
-    /// [`Self::watch`] with a longer wait for the system ([`SlowTurns::wait`]), for a folder with agents of these projects: it is one of
-    /// theirs as soon as it is that of one.
+    /// A watcher gives the system up to [`SlowTurns::wait`] and never waits for Git.
+    /// The folder belongs to the group as soon as it belongs to one project in it.
     pub(crate) fn watch_for<'a>(
         &self,
         folder: &Path,
@@ -172,9 +172,27 @@ impl Places {
         self.0.numbers.slow(folder)
     }
 
-    /// Whether the system answers for `folder` at all, asked as [`Self::watch`] asks: a watcher goes into no folder that does not.
-    pub(crate) fn answers(&self, folder: &Path) -> bool {
-        self.0.numbers.of(folder, QUICK, false).is_some()
+    /// One fresh read for everyone sharing the folder. None means the drive did not answer.
+    /// A drive that answered but whose new project is still unknown warrants no report to the old agents.
+    pub(crate) fn held_projects<'a>(
+        &self,
+        folder: &Path,
+        projects: impl Iterator<Item = &'a str>,
+        wait: Duration,
+    ) -> Option<Vec<bool>> {
+        let numbers = self.0.numbers.of(folder, wait, false)?;
+        Some(
+            projects
+                .map(|project| match &numbers {
+                    Ok(now) => {
+                        self.identify(folder, project, now, Instant::now(), WATCH_AGAIN)
+                            == Place::Its
+                    }
+                    // As in look_waiting, let the Git read report missing or unreadable folders.
+                    Err(_) => true,
+                })
+                .collect(),
+        )
     }
 
     fn look_within(
@@ -204,6 +222,17 @@ impl Places {
             Some(Err(_)) => return Place::Its,
             None => return Place::NoAnswer,
         };
+        self.identify(folder, project, &now, until, again)
+    }
+
+    fn identify(
+        &self,
+        folder: &Path,
+        project: &str,
+        now: &str,
+        until: Instant,
+        again: Duration,
+    ) -> Place {
         let key = (folder.to_path_buf(), project.to_string());
         let mut seen = self.0.lock();
         if !seen.contains_key(&key) {
@@ -213,7 +242,7 @@ impl Places {
                 .ledger
                 .as_ref()
                 .and_then(|l| l.folder_numbers(folder, project))
-                .unwrap_or_else(|| now.clone());
+                .unwrap_or_else(|| now.to_owned());
             seen = self.0.lock();
             seen.entry(key.clone()).or_insert_with(|| Seen {
                 its: kept,
@@ -229,18 +258,18 @@ impl Places {
                 }
                 drop(seen);
                 if let (true, Some(ledger)) = (tell, &self.0.ledger) {
-                    ledger.set_folder_numbers(folder, project, &now);
+                    ledger.set_folder_numbers(folder, project, now);
                 }
                 return Place::Its;
             }
             if let Some((of, at, place)) = &entry.other {
-                if *of == now && at.elapsed() < again {
+                if of == now && at.elapsed() < again {
                     return *place;
                 }
             }
             if !entry.asking {
                 entry.asking = true;
-                if !self.0.begin(&key, &now) {
+                if !self.0.begin(&key, now) {
                     entry.asking = false;
                     return Place::NoAnswer;
                 }
@@ -454,6 +483,12 @@ mod tests {
         made_again(&dir);
         let began = Instant::now();
         assert_eq!(places.watch(&dir, "p"), Place::NoAnswer);
+        // A fresh system answer, but Git has not yet identified the replacement for p.
+        // Another project just started in it can use the same read.
+        assert_eq!(
+            places.held_projects(&dir, ["p", "new"].into_iter(), QUICK),
+            Some(vec![false, true])
+        );
         assert!(began.elapsed() < Duration::from_secs(2), "it never waits");
         let short = Duration::from_millis(200);
         for _ in 0..3 {
@@ -495,7 +530,13 @@ mod tests {
             assert_eq!(places.watch(&dir, "p"), Place::NoAnswer);
             assert_eq!(places.watch(&other, "p"), Place::Its);
         }
-        assert!(!places.answers(&dir) && places.answers(&other));
+        assert!(places
+            .held_projects(&dir, ["p"].into_iter(), QUICK)
+            .is_none());
+        assert_eq!(
+            places.held_projects(&other, ["p"].into_iter(), QUICK),
+            Some(vec![true])
+        );
         let took = began.elapsed();
         assert!(took < Duration::from_secs(5), "waited for once: {took:?}");
         assert_eq!(READ.load(SeqCst), 2, "one thread waits");

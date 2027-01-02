@@ -202,9 +202,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the hub's time 123 to 120 ms; 24 agents 13.6 a second, 610 to 373, 317 to 254 ms, about 0.14 % of one core saved. No Git or file event came
   without a window open. Look again if a hub with hundreds of busy agents, or a slow disk, shows the commits. The changes of a board, the
   busiest stream measured, need a read of their own.
-- **Where a slow drive still counts as one that does not answer** (t-13863, t-16080, by reading). The watcher that counts changed files waits
-  up to 3 s for a drive that was slow before; one that needs longer for each plain question gets no Git status. The watcher that says work
-  has lain uncommitted for long waits half a second as before, so it says nothing about a folder on such a drive.
+- **A drive that takes more than three seconds to answer can still miss a check** (t-13863, t-16080, t-19194).
+  The changed-file count and the reminder about uncommitted work each give known slow folders up to three seconds
+  in total per round. Folders take turns. A drive that always takes longer for one question gets neither check.
 - **A configured project on a silent drive can still delay startup** (t-13820, t-18818). The complete project identity lookup, including
   `.agent-project.json`, retains its shared 40 s opportunity. The first automatic resume round runs on the final worker after startup;
   it no longer adds a serial 10 s wait before the control socket. The 2026-12-26 held-system-call measurement was 50 s (40 s for the

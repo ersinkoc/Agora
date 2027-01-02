@@ -412,13 +412,17 @@ struct HeldWorld<'a> {
     mesh: &'a crate::mesh_server::MeshServer,
     node: &'a str,
     stop: &'a AtomicBool,
-    places: crate::folder_place::Places,
+    ready: std::collections::HashSet<PathBuf>,
 }
 
 impl crate::held_watch::World for HeldWorld<'_> {
+    fn ready(&self, folder: &Path) -> bool {
+        self.ready.contains(folder)
+    }
+
     fn look(&mut self, folder: &Path, prefix: Option<&str>) -> Option<(git::HeldLook, String)> {
         // One folder on a drive that is gone would end the looks at every other one.
-        if self.stop.load(Ordering::Acquire) || !self.places.answers(folder) {
+        if self.stop.load(Ordering::Acquire) {
             return None;
         }
         let limit = REFRESH_GIT_TIME + LOOK_BEYOND_GIT;
@@ -471,35 +475,25 @@ pub(super) fn watch_held(
 ) {
     use crate::held_watch::{HeldWatch, Out, Running, NOTICE_FROM};
     let mut watch = HeldWatch::new(threshold_ms);
-    let mut world = {
-        let places = sup.lock().unwrap_or_else(|e| e.into_inner()).places();
-        HeldWorld {
-            looks: Looks::new("held", held_look),
-            mesh,
-            node,
-            stop,
-            places,
-        }
+    let mut turns = crate::folder_place::SlowTurns::default();
+    let mut world = HeldWorld {
+        looks: Looks::new("held", held_look),
+        mesh,
+        node,
+        stop,
+        ready: Default::default(),
     };
     while !stop.load(Ordering::Acquire) {
         let (views, places) = {
             let sup = sup.lock().unwrap_or_else(|e| e.into_inner());
             (sup.list(), sup.places())
         };
-        world.places = places.clone();
         world
             .looks
             .retain(|path| views.iter().any(|v| v.running && v.worktree == path));
-        let running: Vec<Running> = views
+        let mut running: Vec<Running> = views
             .into_iter()
             .filter(|v| v.running)
-            // t-13863: what another project's folder holds is not said to these agents. One the system says nothing about is looked at
-            // no more until it does, and what was said of it stands.
-            .filter(|v| match places.watch(&v.worktree, &v.project) {
-                Place::Its | Place::Gone => true,
-                Place::Another => false,
-                Place::NoAnswer => !places.answers(&v.worktree),
-            })
             .map(|v| Running {
                 id: v.id,
                 folder: v.worktree,
@@ -507,6 +501,10 @@ pub(super) fn watch_held(
                 directory: v.directory,
             })
             .collect();
+        world.ready = watch.held_folders(&places, &mut running, &mut turns, stop);
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
         for out in watch.tick(
             crate::held_watch::now_ms(),
             &running,
@@ -4246,6 +4244,45 @@ mod idle_memory_tests {
 mod look_tests {
     use super::*;
     use std::sync::atomic::AtomicU32;
+
+    #[test]
+    fn held_work_on_a_slow_drive_gets_one_fresh_answer_for_both_agents() {
+        static READS: AtomicU32 = AtomicU32::new(0);
+        fn read(path: &Path) -> std::io::Result<String> {
+            if path.ends_with("slow") {
+                READS.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(700));
+            }
+            Ok("same".into())
+        }
+        let places = crate::folder_place::Places::asking("n", None, |_, _, _| Place::Another, read);
+        let mut turns = crate::folder_place::SlowTurns::default();
+        let mut agents = ["slow", "slow", "quick"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, f)| crate::held_watch::Running {
+                id: AgentId::new(format!("a{i}")),
+                folder: f.into(),
+                project: "p".into(),
+                directory: true,
+            })
+            .collect::<Vec<_>>();
+        let slow = Path::new("slow");
+        let watch = crate::held_watch::HeldWatch::new(1);
+        let first = watch.held_folders(&places, &mut agents, &mut turns, &AtomicBool::new(false));
+        assert!(first.contains(Path::new("quick")));
+        assert!(!first.contains(slow));
+        assert_eq!(agents.len(), 3);
+        let end = Instant::now() + Duration::from_secs(5);
+        while places.slow(slow).is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let before = READS.load(Ordering::SeqCst);
+        let next = watch.held_folders(&places, &mut agents, &mut turns, &AtomicBool::new(false));
+        assert!(next.contains(slow), "the drive answered in 700 ms");
+        assert_eq!(READS.load(Ordering::SeqCst), before + 1);
+        assert_eq!(agents.len(), 3);
+    }
 
     /// t-15975: a drive that goes away inside a look (the stand-in hangs in `gone`) keeps the round from no other folder: the last counts of
     /// that one stand, it rests like a slow one, no second look goes into it meanwhile, and it is counted again once it answers.

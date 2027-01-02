@@ -17,7 +17,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use agora_core::held::{FolderClocks, Held, LeaseCover, NoticeTracker, SharedFolders};
 use agora_core::AgentId;
@@ -104,6 +105,11 @@ pub enum Out {
 
 /// What the watch reads from the node: git, the leases, the leader.
 pub trait World {
+    /// A drive still waiting for its turn has not used its five-minute Git look.
+    fn ready(&self, _folder: &Path) -> bool {
+        true
+    }
+
     /// One look at `folder` ([`crate::git::held_look_until`]); `None` when it could not be made in time or failed.
     fn look(&mut self, folder: &Path, prefix: Option<&str>) -> Option<(HeldLook, String)>;
     /// The live lease paths of `project` asked as `asker` that may cover `changed` (every live lease for a project of this machine),
@@ -142,6 +148,56 @@ pub struct HeldWatch {
 }
 
 impl HeldWatch {
+    /// Keep the agents of a silent drive in the watch so their clocks survive. Only a fresh
+    /// answer lets Git read the folder this round. Check each project sharing it separately.
+    pub(crate) fn held_folders(
+        &self,
+        places: &crate::folder_place::Places,
+        running: &mut Vec<Running>,
+        turns: &mut crate::folder_place::SlowTurns,
+        stop: &AtomicBool,
+    ) -> std::collections::HashSet<PathBuf> {
+        let mut groups = BTreeMap::<&Path, Vec<usize>>::new();
+        for (i, agent) in running.iter().enumerate() {
+            groups.entry(&agent.folder).or_default().push(i);
+        }
+        // The folder stays shared for two hours after its last pair left. An agent
+        // elsewhere in the project can still ask for its leases and see a commit.
+        for folder in self.folders.keys() {
+            groups.entry(Path::new(folder)).or_default();
+        }
+        let mut paths: Vec<_> = groups.into_iter().collect();
+        turns.round(&mut paths, |path| places.slow(path));
+        let mut ready = std::collections::HashSet::new();
+        let mut keep = vec![true; running.len()];
+        for (path, agents) in paths {
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            let slow = places.slow(path);
+            let Some(wait) = turns.wait(slow) else {
+                continue;
+            };
+            let began = Instant::now();
+            let projects = agents.iter().map(|&i| running[i].project.as_str());
+            let answer = places.held_projects(path, projects, wait);
+            if slow.is_some() {
+                turns.had(path, began.elapsed());
+            }
+            if let Some(ours) = answer {
+                if agents.is_empty() || ours.iter().any(|&yes| yes) {
+                    ready.insert(path.to_owned());
+                }
+                for (i, yes) in agents.into_iter().zip(ours) {
+                    keep[i] = yes;
+                }
+            }
+        }
+        let mut keep = keep.into_iter();
+        running.retain(|_| keep.next() == Some(true));
+        ready
+    }
+
     pub fn new(threshold_ms: u64) -> Self {
         Self {
             threshold_ms,
@@ -223,6 +279,7 @@ impl HeldWatch {
             }
             if f.last_look
                 .is_none_or(|at| now_ms.saturating_sub(at) >= LOOK_EVERY_MS)
+                && world.ready(Path::new(folder))
             {
                 f.last_look = Some(now_ms);
                 look(f, Path::new(folder), now_ms, running, world);
@@ -349,6 +406,7 @@ mod tests {
 
     #[derive(Default)]
     struct Fake {
+        deferred: bool,
         paths: Vec<String>,
         ahead: u32,
         leases: Vec<String>,
@@ -361,6 +419,9 @@ mod tests {
     }
 
     impl World for Fake {
+        fn ready(&self, _: &Path) -> bool {
+            !self.deferred
+        }
         fn look(&mut self, _: &Path, prefix: Option<&str>) -> Option<(HeldLook, String)> {
             self.looks += 1;
             Some((
@@ -431,6 +492,60 @@ mod tests {
             assert!(w.tick(i * 10 * MIN, &one, 1, &mut fake).is_empty());
         }
         assert_eq!(fake.looks, 0);
+    }
+
+    #[test]
+    fn a_commit_after_both_agents_left_clears_the_held_count() {
+        let places = crate::folder_place::Places::asking(
+            "n",
+            None,
+            |_, _, _| crate::folder_place::Place::Another,
+            |_| Ok("same".into()),
+        );
+        let mut turns = crate::folder_place::SlowTurns::default();
+        let mut w = HeldWatch::new(T);
+        let mut fake = Fake {
+            paths: vec!["a".into()],
+            leader: Some("lead".into()),
+            ..Fake::default()
+        };
+        let mut agents = vec![
+            agent("a1", "/w"),
+            agent("a2", "/w"),
+            agent("lead", "/elsewhere"),
+        ];
+        let folder = Path::new("/w");
+        assert!(w
+            .held_folders(&places, &mut agents, &mut turns, &AtomicBool::new(false))
+            .contains(folder));
+        w.tick(0, &agents, 1, &mut fake);
+        assert_eq!(events(&w.tick(T, &agents, 1, &mut fake))[0].held_paths, 1);
+
+        agents.drain(..2);
+        fake.paths.clear();
+        fake.deferred = !w
+            .held_folders(&places, &mut agents, &mut turns, &AtomicBool::new(false))
+            .contains(folder);
+        let out = w.tick(T + LOOK_EVERY_MS, &agents, 1, &mut fake);
+        assert_eq!(fake.asked_as.last().map(String::as_str), Some("lead"));
+        assert_eq!(events(&out).first().map(|e| e.held_paths), Some(0));
+        assert!(notices(&out).is_empty());
+    }
+
+    #[test]
+    fn a_deferred_drive_is_due_as_soon_as_it_answers() {
+        let mut w = HeldWatch::new(T);
+        let mut fake = Fake {
+            deferred: true,
+            ..Fake::default()
+        };
+        let two = [agent("a1", "/w"), agent("a2", "/w")];
+        w.tick(0, &two, 1, &mut fake);
+        assert_eq!(fake.looks, 0);
+        fake.deferred = false;
+        w.tick(MIN, &two, 1, &mut fake);
+        w.tick(2 * MIN, &two, 1, &mut fake);
+        assert_eq!(fake.looks, 1);
     }
 
     #[test]
