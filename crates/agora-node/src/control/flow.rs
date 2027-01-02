@@ -9666,47 +9666,64 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
 
     /// t-18749: a flow's give whose Enter was held back stands at that very give again: nobody gave the card back, and no way drawn for
     /// that is followed.
+    /// t-19467: the leader hears of the text in that box, also when the flow has given the card as often as it may.
     #[test]
     fn a_flows_give_held_back_stands_at_its_give_again() {
-        let w = with_agent("flow-give-held-back");
-        let (n, ctx) = (&w.n, &w.n.ctx);
-        n.mesh
-            .give_back_untyped_of_last_run(&n.dir.join("data"), |_| None);
-        let (_, sent) = super::super::actions::submit_to_adapter_inner(
-            ctx,
-            ctx.sup(),
-            &w.agent,
-            "hold:busy",
-            Vec::new(),
-            Vec::new(),
-            |_| (),
-        );
-        assert_eq!(sent.map_err(|e| e.code), Ok((false, 0)));
-        let task = agent_task(n, "work");
-        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
-        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
-        assert_eq!(holder(n, &task).as_deref(), Some(w.agent.as_str()));
-        let (_, given) = n.mesh.dispatches().queued_flow_gives().remove(0);
-        let held = crate::task_dispatch::Held {
-            prompt: "work".into(),
-            given,
-        };
-        let back = Ok(crate::task_dispatch::PasteOutcome::HeldBack);
-        assert!(!n.mesh.paste_given_outcome(&held, back, None));
-        assert_eq!(holder(n, &task), None);
-        let run = stored_flow(n)["run"].clone();
-        assert_eq!(
-            (&run["phase"]["kind"], &run["loop_count"]),
-            (&"at".into(), &0.into()),
-            "{run}"
-        );
-        let card = n.mesh.read_own_board(P, &task).unwrap();
-        let missed = card
-            .history
-            .iter()
-            .filter(|e| e.text == "give · not_delivered · went back 0");
-        assert_eq!(missed.count(), 1, "{:?}", card.history);
-        assert!(!n.mesh.dispatches().kept.has(&held.given));
+        for used_up in [false, true] {
+            let w = with_agent(&format!("flow-give-held-back-{used_up}"));
+            let (n, ctx) = (&w.n, &w.n.ctx);
+            n.mesh
+                .give_back_untyped_of_last_run(&n.dir.join("data"), |_| None);
+            let (_, sent) = super::super::actions::submit_to_adapter_inner(
+                ctx,
+                ctx.sup(),
+                &w.agent,
+                "hold:busy",
+                Vec::new(),
+                Vec::new(),
+                |_| (),
+            );
+            assert_eq!(sent.map_err(|e| e.code), Ok((false, 0)));
+            let task = agent_task(n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            assert_eq!(holder(n, &task).as_deref(), Some(w.agent.as_str()));
+            let (_, given) = n.mesh.dispatches().queued_flow_gives().remove(0);
+            let held = crate::task_dispatch::Held {
+                prompt: "work".into(),
+                given,
+            };
+            if used_up {
+                // The flow gave this card again as often as it may, so this time it is given back as any other.
+                let sha = held.given.leader.as_ref().unwrap().flow.unwrap();
+                while n.mesh.dispatches().kept.once_more(&sha, &task) {}
+            }
+            let back = Ok(crate::task_dispatch::PasteOutcome::HeldBack);
+            assert!(!n.mesh.paste_given_outcome(&held, back, None));
+            assert_eq!(holder(n, &task), None);
+            if !used_up {
+                let run = stored_flow(n)["run"].clone();
+                assert_eq!(
+                    (&run["phase"]["kind"], &run["loop_count"]),
+                    (&"at".into(), &0.into()),
+                    "{run}"
+                );
+                let card = n.mesh.read_own_board(P, &task).unwrap();
+                let missed = card
+                    .history
+                    .iter()
+                    .filter(|e| e.text == "give · not_delivered · went back 0");
+                assert_eq!(missed.count(), 1, "{:?}", card.history);
+            }
+            assert!(!n.mesh.dispatches().kept.has(&held.given));
+            // t-19467: the leader hears whose box holds the text, once, and is not asked to give the card again.
+            let said = task_notices(n, "a");
+            assert_eq!(said.len(), 1, "{used_up}: {said:?}");
+            for word in [&*task, w.agent.as_str(), "someone was typing", "flow gave"] {
+                assert!(said[0].contains(word), "{word}: {said:?}");
+            }
+            assert!(!said[0].contains("Give it again"), "{said:?}");
+        }
     }
 
     /// t-18075 part 2 (a-held): with a real person's draft on screen, a held give waits; once the person empties the box, it goes once.

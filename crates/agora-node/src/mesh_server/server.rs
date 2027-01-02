@@ -3550,7 +3550,7 @@ impl MeshServer {
     /// t-18749: someone typed behind `given`'s text before its Enter, so none was pressed: the agent was not told, and its box holds the
     /// text with their letters. The card is open again at once, and no other task is pasted there until the box let them go
     /// ([`crate::supervisor::Supervisor::box_left_behind`]). Nobody said no to the card: a flow's run stands at that very give again.
-    /// Any other card of this node's own board is told to the leader; a shared board's history says it.
+    /// The leader is told of the text in that box for every card of this node's own board; a shared board's history says it.
     fn give_back_held_back(&self, given: &crate::task_dispatch::Given) {
         crate::log_line!(
             "task {}: someone typed in the input box of {} before its Enter; not sent, its text stays there",
@@ -3558,11 +3558,17 @@ impl MeshServer {
             given.agent.as_str()
         );
         self.dispatches().kept.left_in_box(given);
-        if self.put_back_at_its_give(given, "someone typed behind it", true) {
+        if !self.put_back_at_its_give(given, "someone typed behind it", true) {
+            self.give_back_with_reason(given, agora_protocol::v1::DispatchFailureReason::Refused);
+        }
+        if given.shared {
             return;
         }
-        self.give_back_with_reason(given, agora_protocol::v1::DispatchFailureReason::Refused);
-        if !given.shared && given.leader.as_ref().is_none_or(|tag| tag.flow.is_none()) {
+        if given.leader.as_ref().is_some_and(|tag| tag.flow.is_some()) {
+            self.tell_leader(given, |mesh, to, task_id, now| {
+                mesh.flow_task_held_back_notice(to, task_id, &given.agent, now)
+            });
+        } else {
             self.tell_leader(given, agora_mesh::broker::Mesh::task_held_back_notice);
         }
     }

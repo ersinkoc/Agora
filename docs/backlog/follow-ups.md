@@ -1145,11 +1145,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   gives check the box and wait while a draft stands (`box_holds_task` in `crates/agora-node/src/supervisor/left_prompt.rs`), and
   `deliver_held` rechecks `is_running` and `given_claim_is_current` before pasting; closing the last millisecond gap between look and paste
   needs a different give lifecycle. For a give held by a draft the window still says "It waits until the agent's current turn ends".
-- **A flow's card does not say that its text was left in a box** (t-18749, by reading). When someone types behind a given task's text, its
-  Enter is kept back and the card goes back to its give. The leader is told of the leftover text only for a card no flow gave; for a flow's,
-  the history says "Did not reach the agent". If the person later presses Enter there, that agent reads a task another one may have by then.
-  For a program whose box the node cannot read, two small ways stay open: a turn the program begins by itself ends the watch, so the next
-  give is joined to the text left there; and a window prompt typed in the 150 ms before the Enter takes the task's text along.
+- **A text left in a box the node cannot read has two small ways out** (t-18749, by reading). A turn the program begins by itself ends the
+  watch, so the next give is joined to the text left there; and a window prompt typed in the 150 ms before the Enter takes the task's text
+  along.
 - **A first message in the start command looks at no box** (t-18238, agent-335, by reading). In `control/execute.rs:1071-1079` and
   `task_dispatch.rs:127-130`, a person who types into an agent that is just starting can have both joined; rare.
 - **Shift-F3 pressed while the node types a prompt does not keep its Enter back** (t-17908, agent-335). In a terminal that key and the

@@ -4975,6 +4975,23 @@ impl Mesh {
         })
     }
 
+    /// t-19467: [`Self::task_held_back_notice`] for a card a flow gave. The leader did not choose `agent`, so the notice names it, and it
+    /// asks for no new give: what becomes of the card is the flow's. What the leader can look after is the text left in that box.
+    pub fn flow_task_held_back_notice(
+        &mut self,
+        to: &AgentId,
+        task_id: &str,
+        agent: &AgentId,
+        now_ms: u64,
+    ) -> bool {
+        self.claim_ended_notice(to, task_id, now_ms, |task_id| {
+            format!(
+                "Task {task_id}, which a flow gave to {}, was not sent: someone was typing in that agent's input box. Its text still stands in that box, with what they typed. If Enter is pressed there, that agent reads the task, also when another agent has it by then.",
+                agent.as_str()
+            )
+        })
+    }
+
     /// One fixed notice of kind `task` to `to` that its claim on `task_id` ended, its body `body` of the board's own task id.
     fn claim_ended_notice(
         &mut self,
