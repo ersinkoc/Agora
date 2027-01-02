@@ -63,8 +63,8 @@ describe('the seen height of an agent\'s screen changes', () => {
   beforeEach(() => { view.height = 308; vi.stubGlobal('visualViewport', view); });
   afterEach(() => { vi.unstubAllGlobals(); });
   const allow = () => [...host.querySelectorAll<HTMLButtonElement>('.phone-dock button')].find((b) => b.textContent === 'Allow') as HTMLButtonElement;
-  const draw = (sent: string[]) => act(() => root.render(<AnswerHoldsProvider listed={['r1']}>
-    <PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={[plain('r1', 'a.rs')]} onResolve={(x) => { sent.push(x.id); }} link="live" onOpen={() => {}} onBack={() => {}} /></AnswerHoldsProvider>));
+  const draw = (sent: string[], went: () => unknown = () => undefined) => act(() => root.render(<AnswerHoldsProvider listed={['r1']}>
+    <PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={[plain('r1', 'a.rs')]} onResolve={(x) => { sent.push(x.id); return went(); }} link="live" onOpen={() => {}} onBack={() => {}} /></AnswerHoldsProvider>));
   it.each([['the keyboard goes', 568], ['the keyboard comes', 200]])('%s: the answers of the bar wait out their pause again', (_what, height) => {
     const sent: string[] = [];
     draw(sent);
@@ -72,12 +72,33 @@ describe('the seen height of an agent\'s screen changes', () => {
     expect(allow().hasAttribute('aria-disabled')).toBe(false);
     act(() => { view.height = height; view.dispatchEvent(new Event('resize')); });
     expect(host.querySelector<HTMLElement>('.phone')?.style.getPropertyValue('--phone-height')).toBe(`${height}px`);
+    expect(allow().getAttribute('aria-disabled')).toBe('true');
     act(() => allow().click());
     dwell(ATTENTION_DWELL_MS - 1);
     act(() => allow().click());
     expect(sent).toEqual([]);
     dwell(1);
     act(() => allow().click());
+    expect(sent).toEqual(['r1']);
+  });
+  it('a height that moves by a pixel (an address bar that folds) holds Allow back only while it moves, and an answer on its way is kept', async () => {
+    const sent: string[] = [];
+    let done: (v: boolean) => void = () => {};
+    draw(sent, () => new Promise<boolean>((r) => { done = r; }));
+    dwell();
+    for (let px = 309; px < 312; px++) { act(() => { view.height = px; view.dispatchEvent(new Event('resize')); }); dwell(16); }
+    act(() => allow().click());
+    expect(sent).toEqual([]);
+    dwell();
+    act(() => allow().click());
+    expect(sent).toEqual(['r1']);
+    act(() => { view.height = 568; view.dispatchEvent(new Event('resize')); });
+    dwell();
+    act(() => allow()?.click());
+    expect(sent).toEqual(['r1']);
+    await act(async () => { done(true); await Promise.resolve(); });
+    dwell();
+    act(() => allow()?.click());
     expect(sent).toEqual(['r1']);
   });
   it('a scroll of the seen part that leaves its height as it was holds nothing back', () => {
