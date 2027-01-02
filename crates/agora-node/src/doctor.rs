@@ -3097,7 +3097,11 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let open = std::fs::Permissions::from_mode(0o755);
             std::fs::set_permissions(&data, open).unwrap();
-            assert_eq!(named(), vec![("folder-open", data.clone())]);
+            // Nobody reaches it where a folder above it is closed, as a Mac's own temporary folder is.
+            let reached = agora_platform::folder_access(&data).unwrap()
+                == agora_platform::FolderAccess::OpenToOthers;
+            let expected = reached.then(|| ("folder-open", data.clone()));
+            assert_eq!(named(), Vec::from_iter(expected));
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
