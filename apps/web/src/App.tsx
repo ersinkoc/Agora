@@ -2130,7 +2130,7 @@ export function App() {
     draw: (section) => {
       const to = settingsTarget(section);
       if (!to || !('section' in to)) return;
-      if (to.section === 'audit') return hub && role === 'owner' ? <AuditPage load={(who) => loadAudit(hub.token, who)} /> : null;
+      if (to.section === 'audit') return hub && role === 'owner' ? <AuditPage load={(who) => loadAudit(hub.token, who)} machines={live ? machines(live) : undefined} /> : null;
       return <DevicePage {...deviceProps} only={to.section} />;
     },
   };

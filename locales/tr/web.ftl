@@ -740,6 +740,7 @@ give-grant-declined = Makinenin izni verilmedi, bu yüzden hiçbir şey gönderi
 give-replaced = Bu görevi yeniden verdiniz, bu yüzden bu istek gönderilmedi. Ne olduğunu yenisi gösterir.
 # ADR-0095 adım 3: Listedeki bir görev için yeni bir ajan başlatıp görevi ona vermek.
 give-start-new = Bu görev için yeni bir ajan başlat
+give-start-new-line = Ajanı ve ayarlarını siz seçersiniz.
 give-none-start = { $project } projesinde, görev alabilen bağlı bir makinede çalışan ajan yok. Bu görev için bir ajan başlatın.
 give-start-waiting = Ajan başladı. Burada görünür görünmez sonraki adım açılır.
 give-start-unnamed = Ajan başladı, ancak makinesi hangisi olduğunu bildirmedi. Listede göründüğünde onu seçin.
@@ -4259,7 +4260,7 @@ ready-first-unknown = İlk mesajın ulaşıp ulaşmadığı bilinmiyor. Yeni bir
 palette-start-helper = Yardımcı başlat
 palette-start-ready = { $name } başlat
 give-helper-start = Bu görev için { $name } başlat
-give-helper-line = Bu görev için yeni bir ajan. Görev gönderilmeden önce ajanı ve görevi kontrol edersiniz.
+give-helper-line = Ayarları ve ilk mesajı hazır ajanlarınızdan biri. Görev gönderilmeden önce ajanı ve görevi kontrol edersiniz.
 give-helper-none = Bu görevi alabilecek bağlı makinelerin hiçbirinde { $name } için kullanılabilecek kurulu bir ajan yok. Bir ajan ekleyin, sonra yeniden deneyin.
 give-pick-hint-helper = Ya da { $project } projesinde çalışan bir ajana verin.
 ready-settings-title = Yardımcılar

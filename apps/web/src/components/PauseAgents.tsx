@@ -147,7 +147,7 @@ export function ProjectPauses({ project, name, agents, now }: { project: string;
       <PausePanel machine={m} pause={p} agents={agents} now={now} actions={actions} live={live} />
     </div>)}
     {there.length > 0 && <div className="flex flex-wrap gap-2">
-      {there.map(({ m, id }) => <Button key={m.id} size="sm" className="max-w-full whitespace-normal wrap-anywhere" data-pause-project={m.id}
+      {there.map(({ m, id }) => <Button key={m.id} size="sm" className="h-auto min-h-7 max-w-full py-1 whitespace-normal wrap-anywhere" data-pause-project={m.id}
         onClick={(e) => setAsking({ machine: m.id, project: id, opener: e.currentTarget })}>{t('pause-project-menu', { name: isolated(m.name) })}</Button>)}
     </div>}
     {asking && chosen && actions && <PauseAgentsDialog machine={chosen} agents={agents} actions={actions} project={{ id: asking.project, name }}

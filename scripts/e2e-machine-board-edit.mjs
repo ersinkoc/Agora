@@ -231,7 +231,7 @@ try {
   await give.locator('button').filter({ hasText: 'desk' }).first().click();
   await shoot('give');
   await give.getByRole('button', { name: 'Give the task', exact: true }).click();
-  await give.getByRole('button', { name: 'Done', exact: true }).click();
+  await give.getByRole('button', { name: 'Done', exact: true }).click({ timeout: 5000 }).catch(() => {}); // or it went by itself (t-19127)
   const given = await until(async () => { const row = (await ma.tool('task_list', { task_id: sixth }))?.[0]; return row?.status === 'claimed' ? row : false; });
   check(!!given && String(given.owner).endsWith(a), `the agent holds the given card on desk's own board (${JSON.stringify(given).slice(0, 160)})`);
   check(await until(async () => (await columnOf(sixth)) === 'doing'), 'the card is in Doing on that board');

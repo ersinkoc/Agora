@@ -9,7 +9,9 @@ import { SettingsCard } from '../components/SettingsCard';
 import { browserName, originParts } from '../components/SignedIn';
 
 // Who did what on this hub, newest first. The hub shows it to its owner only.
-export function AuditPage({ load }: { load: (who: string) => Promise<AuditResult> }) {
+export function AuditPage({ load, machines = [] }: { load: (who: string) => Promise<AuditResult>; machines?: readonly { id: string; name: string }[] }) {
+  // A machine is called by its name, as on every other page; one that is gone keeps its id.
+  const named = (node: string) => visible(machines.find((m) => m.id === node)?.name.trim() || node);
   const [who, setWho] = useState('');
   const [result, setResult] = useState<AuditResult | undefined>();
   // F519064: the person the shown result was asked for, so an empty one says it of them (not of the field while it is being typed).
@@ -59,10 +61,10 @@ export function AuditPage({ load }: { load: (who: string) => Promise<AuditResult
                 <span className="min-w-0 flex-1 basis-36 wrap-anywhere">{decision && r.agentId
                   ? t('audit-approval-from-agent', { kind: action, agent: visible(r.agentId) })
                   : action}</span>
-                {r.node ? <span className={decision ? 'muted mono min-w-0 max-w-24 wrap-anywhere' : r.action === 'settings.set' || signInWay(r.action, r.node) ? 'muted' : 'muted mono'}>{visible(targetLabel(r.action, r.node))}</span> : null}
+                {r.node ? <span className={decision ? 'muted mono min-w-0 max-w-24 wrap-anywhere' : r.action === 'settings.set' || signInWay(r.action, r.node) ? 'muted' : 'muted mono'} title={isMachine(r) && named(r.node) !== visible(r.node) ? visible(r.node) : undefined}>{isMachine(r) ? named(r.node) : visible(targetLabel(r.action, r.node))}</span> : null}
                 {role ? <span className="muted">{role}</span> : outcome === 'problem' ? (
                   <span className="min-w-0 wrap-anywhere">
-                    {problem(r) ?? t('audit-outcome-problem')} <CodeDetails code={r.outcome} />
+                    {problem(r, named) ?? t('audit-outcome-problem')} <CodeDetails code={r.outcome} />
                   </span>
                 ) : (
                   <span className={decision ? 'muted shrink-0 whitespace-nowrap md:min-w-24 md:text-end' : 'muted'}>
@@ -93,7 +95,10 @@ function roleLabel(r: AuditRow): string | undefined {
 }
 
 // Activity keeps the machine and agent but no other error parameters.
-const problem = (r: AuditRow): string | undefined => errorText(r.outcome, { ...(r.node ? { node_id: r.node } : {}), ...(r.agentId ? { agent_id: r.agentId } : {}) });
+const problem = (r: AuditRow, named: (node: string) => string): string | undefined => errorText(r.outcome, { ...(r.node ? { node_id: isMachine(r) ? named(r.node) : r.node } : {}), ...(r.agentId ? { agent_id: r.agentId } : {}) });
+
+// A setting's row holds its key there and a sign-in's how it was done.
+const isMachine = (r: AuditRow): boolean => r.action !== 'settings.set' && r.action !== 'sign_in';
 
 // Only a sign-in's row: another action may carry a free name there (a plugin's folder called `code x`).
 const signInWay = (action: string, node: string): string | undefined => action === 'sign_in' ? /^(code|passkey) \S/.exec(node)?.[1] : undefined;

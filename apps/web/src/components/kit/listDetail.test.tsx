@@ -96,6 +96,20 @@ describe('detail tabs', () => {
         link.blur();
       }
     });
+    it('has an arrow at each edge that hides tabs, for a mouse only', () => {
+      const arrows = () => all('[data-tabs-more]').map((x) => x.getAttribute('data-tabs-more'));
+      const scrollBy = vi.fn(); row().scrollBy = scrollBy; vi.stubGlobal('matchMedia', () => ({ matches: true }));
+      const at = (left: number) => act(() => { row().scrollLeft = left; row().dispatchEvent(new Event('scroll', { bubbles: true })); });
+      wide = 400; at(0); expect(arrows()).toEqual(['end']);
+      act(() => host.querySelector<HTMLElement>('[data-tabs-more]')!.click());
+      expect(scrollBy).toHaveBeenCalledWith({ left: 70, behavior: 'auto' });
+      at(100); expect(arrows()).toEqual(['start', 'end']);
+      act(() => host.querySelector<HTMLElement>('[data-tabs-more="start"]')!.click());
+      expect(scrollBy).toHaveBeenLastCalledWith({ left: -70, behavior: 'auto' });
+      at(300); expect(arrows()).toEqual(['start']);
+      for (const x of all('[data-tabs-more]')) expect([x.getAttribute('aria-hidden'), x.tabIndex]).toEqual(['true', -1]);
+      wide = 100; at(0); expect(arrows()).toEqual([]);
+    });
     it('watches the row and every tab, and brings the current tab back into sight', () => {
       expect(watched).toEqual([row(), ...all('nav > a')]);
       expect(row().scrollLeft).toBe(60);

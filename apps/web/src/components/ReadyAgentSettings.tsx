@@ -190,9 +190,9 @@ export function ReadyAgentSettings({ machines = [], loadKinds }: { machines?: re
             <span className="set-item__main">
               <span className="set-item__name"><bdi>{readyName(p)}</bdi>{p.bundled && <> <Tag>{t('ready-built-in')}</Tag></>}</span>
               <span className="flex min-w-0 flex-wrap gap-x-1.5 text-caption text-muted">
-                {p.kinds.map((k, i) => <span key={k} className="wrap-anywhere">{i > 0 && ' → '}<bdi>{labels.get(k) ?? k}</bdi></span>)}
-                <span>· {t(p.folder === 'workspace' ? 'ready-folder-workspace' : 'ready-folder-project')}</span>
-                {p.settings.length > 0 && <span className="wrap-anywhere" dir="ltr">· {p.settings.map(([k, v]) => `${k}: ${v}`).join(', ')}</span>}
+                {p.kinds.map((k, i) => <span key={k} className="wrap-anywhere">{i > 0 && ' → '}<bdi>{labels.get(k) ?? k}</bdi>{i === p.kinds.length - 1 && ' ·'}</span>)}
+                <span>{t(p.folder === 'workspace' ? 'ready-folder-workspace' : 'ready-folder-project')}{p.settings.length > 0 && ' ·'}</span>
+                {p.settings.length > 0 && <span className="wrap-anywhere" dir="ltr">{p.settings.map(([k, v]) => `${k}: ${v}`).join(', ')}</span>}
               </span>
             </span>
             <span className="set-item__end">

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
@@ -13,7 +13,7 @@ import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardColumns } from './BoardBody';
 import { StartAgent } from './StartAgent';
 import { BoardView } from './BoardView';
-import { APPEAR_WAIT_MS, GiveContext, GiveDialog, type GiveApi, type StartForTask } from './GiveTask';
+import { APPEAR_WAIT_MS, GiveContext, GiveDialog, type GiveApi, type StartForTask, GiveOutcome, SENT_SHOWN_MS } from './GiveTask';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -155,6 +155,39 @@ describe('Give to an agent on the board', () => {
   });
   it('says it waits for the turn to end when it was queued', async () => {
     expect(await sendWith({ ok: true, queued: true })).toContain('It waits until the agent is free, with no unsent words in its terminal.');
+  });
+  // t-19127: nothing is left to do after "sent", so its window goes; what waits or was refused stays until the person has read it.
+  it.each([['sent', { ok: true, queued: false }, 1], ['queued', { ok: true, queued: true }, 0], ['refused', { ok: false, key: 'give-failed' }, 0]] as [string, GiveResult, number][])(
+    'after "%s" the window goes by itself only when nothing is left to read', (_what, result, closed) => {
+      vi.useFakeTimers();
+      const onClose = vi.fn();
+      render(<GiveOutcome result={result} agent={agent('n1/a-1')} onClose={onClose} onBack={() => {}} />);
+      act(() => void vi.advanceTimersByTime(SENT_SHOWN_MS - 1));
+      expect(onClose).not.toHaveBeenCalled();
+      act(() => void vi.advanceTimersByTime(60_000));
+      expect(onClose).toHaveBeenCalledTimes(closed);
+      vi.useRealTimers();
+    });
+  it('waits while the person moves in it, is said with the button that has the focus, and gives the focus back', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const opener = document.body.appendChild(document.createElement('button')); opener.focus();
+    const Window = () => { const [open, setOpen] = useState(true); return open ? <GiveDialog task={theTask} give={api([agent('n1/a-1')], async () => ({ ok: true, queued: false }))} onClose={() => setOpen(false)} /> : null; };
+    render(<Window />);
+    click(dialog().querySelector('[data-agent-id] button'));
+    click(button('Give the task', dialog()));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const focused = document.activeElement!;
+    expect(document.getElementById(focused.getAttribute('aria-describedby')!)?.textContent).toBe('Sent to claude · a-1.');
+    act(() => void vi.advanceTimersByTime(SENT_SHOWN_MS - 1));
+    act(() => void dialog().dispatchEvent(new Event('pointermove', { bubbles: true })));
+    act(() => void vi.advanceTimersByTime(SENT_SHOWN_MS - 1));
+    expect(document.querySelector('[data-give-dialog]')).not.toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(document.querySelector('[data-give-dialog]')).toBeNull();
+    act(() => void vi.advanceTimersByTime(100));
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+    vi.useRealTimers();
   });
   it('shows the refusal sentence, and lets the person choose another agent', async () => {
     const text = await sendWith({ ok: false, ...giveRefusal('task.not_open') });
@@ -441,7 +474,10 @@ describe('start a new agent for the task', () => {
     expect(helper.textContent).toContain('Start Helper for this task');
     expect(helper.className).toContain('min-h-11');
     const main = dialog().querySelector('[data-give-start]') as HTMLButtonElement;
-    expect(main.textContent).toBe('Start a new agent for this task');
+    // The two ways say how they differ; the name stays the button's own.
+    expect(helper.textContent).toContain('with its settings and first message set');
+    expect(document.getElementById(main.getAttribute('aria-labelledby')!)?.textContent).toBe('Start a new agent for this task');
+    expect(document.getElementById(main.getAttribute('aria-describedby')!)?.textContent).toBe('You choose the agent and its settings yourself.');
     expect(main.className).not.toContain('kit-btn--primary');
     expect(main.className).toContain('min-h-11');
     expect(helper.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -449,7 +485,7 @@ describe('start a new agent for the task', () => {
     root = createRoot(host);
     render(<GiveDialog task={theTask} give={withStart([agent('n1/a-1')], vi.fn())} onClose={() => {}} />);
     const entry = dialog().querySelector('[data-give-start]') as HTMLButtonElement;
-    expect(entry.textContent).toBe('Start a new agent for this task');
+    expect(entry.textContent).toContain('Start a new agent for this task');
     expect(entry.className).not.toContain('kit-btn--primary');
     expect(entry.className).toContain('min-h-11');
     // Under the list of agents, not instead of it.

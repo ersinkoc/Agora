@@ -115,7 +115,7 @@ try {
   const answer = await give.locator('[role=status]').innerText();
   assert.match(answer, /^Sent to .+\.( It waits until the agent is free, with no unsent words in its terminal\.)?$/);
   await shoot('sent');
-  await give.getByRole('button', { name: 'Done', exact: true }).click();
+  await give.getByRole('button', { name: 'Done', exact: true }).click({ timeout: 5000 }).catch(() => {}); // or it went by itself (t-19127)
   await give.waitFor({ state: 'detached' });
   // The node took the task for that agent: it moves to Doing.
   await col('doing').getByText('Write the release notes', { exact: true }).waitFor({ timeout: 20000 });

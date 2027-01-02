@@ -4,7 +4,7 @@ import { SIGN_IN_CARD } from '../net/signIn';
 import { matchesModelPick, modelPicks } from '../net/fleet';
 import { modelWords } from './ModelChip';
 import { ModelPick } from './ModelPick';
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { sharesName, type AgentTileModel } from '../model';
 import { actsFreelyNow, canStartFor, canTake, cannotTakeKey, giveAsk, giveCandidates, offersGive, useGiveSupport, type GiveResult, type GiveTask } from '../net/give';
@@ -138,13 +138,30 @@ export function GiveConfirm({ task, agent, machines, busy, onSend, onBack }: { t
   );
 }
 
+/** How long "Sent to …" stands before the window goes. */
+export const SENT_SHOWN_MS = 2500;
+
 /** What happened: given now, given and waiting for the turn to end, or why it was not. While the machine waits for the owner's permission
  *  (`grant`) it says so and shows the answer of the command the grant dialog sends again; choosing another agent is not offered then,
  *  since that would be another try while this one may still go through; nor when nobody answered (`give-uncertain`): the agent and the
  *  board say first whether it has the task. */
 export function GiveOutcome({ result, agent, fresh, onClose, onBack, onSettled }: { result: GiveResult; agent: AgentTileModel; fresh?: boolean; onClose: () => void; onBack: () => void; onSettled?: (r: GiveResult) => void }) {
   const done = useRef<HTMLButtonElement>(null);
+  const said = useId();
   useEffect(() => { done.current?.focus(); }, []);
+  // Given, and nothing more to read or decide: it goes by itself (t-19127). One that waits for the agent says so and stays.
+  const over = result.ok && !result.queued;
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    if (!over) return;
+    let id = setTimeout(() => close.current(), SENT_SHOWN_MS);
+    // A person who moves in the window is not done with it: the time begins anew. (The pointer that pressed the button rests here anyway.)
+    const again = () => { clearTimeout(id); id = setTimeout(() => close.current(), SENT_SHOWN_MS); };
+    const box = done.current?.closest('[data-give-dialog]');
+    box?.addEventListener('pointermove', again);
+    return () => { clearTimeout(id); box?.removeEventListener('pointermove', again); };
+  }, [over]);
   const grant = !result.ok ? result.grant : undefined;
   useEffect(() => {
     if (!grant) return;
@@ -155,11 +172,11 @@ export function GiveOutcome({ result, agent, fresh, onClose, onBack, onSettled }
   return (
     <div className="grid gap-3" data-give-step="result">
       {result.ok
-        ? <p role="status" className="m-0 text-sm text-ink">{t(result.queued ? (fresh ? 'give-queued-new' : 'give-queued') : 'give-sent', { agent: plain(agent.name, FULL) })}</p>
+        ? <p id={said} role="status" className="m-0 text-sm text-ink">{t(result.queued ? (fresh ? 'give-queued-new' : 'give-queued') : 'give-sent', { agent: plain(agent.name, FULL) })}</p>
         : <p role={grant ? 'status' : 'alert'} className="m-0 text-sm text-ink">{t(result.key, result.args)}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         {!result.ok && !grant && result.key !== 'give-uncertain' && <button type="button" className="kit-btn min-h-11" onClick={onBack}>{t('give-other-agent')}</button>}
-        <button ref={done} type="button" className="kit-btn kit-btn--primary min-h-11" onClick={onClose}>{t('give-done')}</button>
+        <button ref={done} type="button" aria-describedby={result.ok ? said : undefined} className="kit-btn kit-btn--primary min-h-11" onClick={onClose}>{t('give-done')}</button>
       </div>
     </div>
   );
@@ -193,10 +210,12 @@ function WaitingForAgent({ onBack, helper }: { onBack: () => void; helper?: Agen
 
 /** "Start a new agent for this task": the picker's main action when no agent can take the task, else a quieter one under the list. */
 function StartForTaskButton({ main, onClick }: { main: boolean; onClick: () => void }) {
+  const id = useId();
   return (
-    <button type="button" data-give-start="" onClick={onClick}
-      className={main ? 'kit-btn kit-btn--primary min-h-11 justify-self-start' : 'kit-btn min-h-11 w-full justify-start border-dashed'}>
-      <Icon name="plus" className="size-4" />{t('give-start-new')}
+    <button type="button" data-give-start="" onClick={onClick} {...(main ? {} : { 'aria-labelledby': id, 'aria-describedby': `${id}-line` })}
+      className={main ? 'kit-btn kit-btn--primary min-h-11 justify-self-start' : 'kit-btn h-auto min-h-11 w-full justify-start border-dashed py-2 text-start whitespace-normal'}>
+      <Icon name="plus" className="size-4 shrink-0" />
+      {main ? t('give-start-new') : <span className="grid min-w-0 gap-0.5"><span id={id}>{t('give-start-new')}</span><span id={`${id}-line`} className="text-xs font-normal text-muted">{t('give-start-new-line')}</span></span>}
     </button>
   );
 }

@@ -97,7 +97,7 @@ try {
   const picked = give.locator('button').filter({ hasText: a });
   if (!(await give.getByRole('button', { name: 'Give the task', exact: true }).count())) await picked.first().click();
   await give.getByRole('button', { name: 'Give the task', exact: true }).click();
-  await give.getByRole('button', { name: 'Done', exact: true }).click();
+  await give.getByRole('button', { name: 'Done', exact: true }).click({ timeout: 5000 }).catch(() => {}); // or it went by itself (t-19127)
   await view.getByText('Show the total with tax in the basket').waitFor();
   await page.waitForFunction(() => document.querySelector('[data-pane-view-count]')?.textContent === '1');
   assert.equal(await group('offers').count(), 0, 'with a card open nothing is offered');

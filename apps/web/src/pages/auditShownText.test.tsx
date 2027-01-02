@@ -34,3 +34,16 @@ it('a machine-named device, agent and machine are shown without hidden character
   expect(items[0]?.textContent).toContain('m\\u{202e}1');
   expect(items[1]?.textContent).toContain('rm\\u{202e}two');
 });
+
+// t-19127: every other page calls a machine by its name.
+it('a machine is shown by its name, its id beside it on hover; one that is gone keeps its id, and a sign-in or a setting is no machine', async () => {
+  const row = (id: number, action: string, node: string): AuditRow => ({ id, atMs: 1, who: 'owner', session: '', action, node, agentId: '', outcome: 'ok' });
+  const rows = [row(1, 'DirectoryInspect', 'n1'), row(2, 'DirectoryInspect', 'gone'), row(3, 'sign_in', 'n1'), row(4, 'settings.set', 'n1')];
+  await act(async () => { root.render(<AuditPage load={async () => ({ ok: true, rows, older: false })} machines={[{ id: 'n1', name: `Lap${RLO}top` }]} />); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+  const items = [...host.querySelectorAll('li')];
+  expect(items[0]?.textContent).toContain('Lap\\u{202e}top');
+  expect(items[0]?.querySelector('[title="n1"]')).not.toBeNull();
+  expect(items[1]?.textContent).toContain('gone');
+  for (const item of items.slice(2)) { expect(item.textContent).toContain('n1'); expect(item.textContent).not.toContain('Lap'); }
+});

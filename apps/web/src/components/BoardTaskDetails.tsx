@@ -228,7 +228,7 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
     }
   };
   const inputStyle = 'min-h-11 w-full rounded-s border border-input-line bg-input px-2 py-1 text-body';
-  const labelStyle = 'grid min-w-0 gap-1 text-sm font-medium';
+  const labelStyle = 'grid min-w-0 content-start gap-1 text-sm font-medium';
   return <form className="grid gap-3" onSubmit={event => void submit(event)}>
     {restored && <div data-task-draft="" className="flex flex-wrap items-center gap-2 text-sm text-muted">
       <span role="status">{t(changed ? 'board-draft-changed' : uncertain.current ? 'board-draft-uncertain' : 'board-draft-unsaved')}</span>

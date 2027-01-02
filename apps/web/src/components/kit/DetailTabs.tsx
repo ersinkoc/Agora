@@ -6,7 +6,7 @@ import { useSelectionSlide } from './useSelectionSlide';
 // last, pushed to the row's end. Each section has its own address (rule 5), so a tab is a link to it (`href`) and the current one is
 // `aria-current="page"`: Back and a new tab work as for any link, and a screen reader hears a navigation, not a tab panel. Without `href`
 // a tab is a button (`onSelect`), for a detail whose sections have no address yet. The row never folds a tab into a More menu: it scrolls
-// sideways, with a fade at the edge that has more, and the current tab is scrolled into view and kept there until the person scrolls the row. The accent underline slides from the old
+// sideways, with a fade at the edge that has more (and there, for a mouse, an arrow that scrolls it: t-19127), and the current tab is scrolled into view and kept there until the person scrolls the row. The accent underline slides from the old
 // tab to the new one (the selection slide). `attrs` gives each tab the data attributes a place's tests already find it by.
 export interface DetailTab<T extends string = string> {
   id: T;
@@ -81,9 +81,18 @@ export function DetailTabs<T extends string>({ tabs, current, label, onSelect, a
     for (const tab of el.querySelectorAll('.kit-tabs__tab')) watch.observe(tab);
     return () => watch.disconnect();
   }, [ids]); // eslint-disable-line react-hooks/exhaustive-deps -- one observer for a set of tabs
+  // For a mouse only: a finger swipes, and the keyboard and a screen reader go from tab to tab, which brings each into sight.
+  const arrow = (to: 'start' | 'end') => <button key={`more-${to}`} type="button" tabIndex={-1} aria-hidden className={`kit-tabs__more kit-tabs__more--${to}`}
+    data-tabs-more={to} onMouseDown={(event) => event.preventDefault()} onClick={() => {
+      const el = row.current;
+      if (!el) return;
+      const ahead = (to === 'end') === (getComputedStyle(el).direction !== 'rtl') ? 1 : -1;
+      el.scrollBy({ left: ahead * el.clientWidth * 0.7, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    }}><Icon name="chevron" className={`size-4 ${to === 'end' ? 'rtl:-scale-x-100' : '-scale-x-100 rtl:scale-x-100'}`} /></button>;
   return (
     <nav ref={row} className="kit-tabs" aria-label={label} onScroll={measure}
       onFocus={(event) => { if (event.target.matches(':focus-visible')) reveal(event.currentTarget, event.target); }} data-fade-start={edges.start || undefined} data-fade-end={edges.end || undefined}>
+      {edges.start && arrow('start')}
       {shown.map((tab) => {
         const on = tab.id === current;
         const inner = <>{tab.icon && <Icon name={tab.icon} />}{tab.label}{tab.count ? <span className="kit-tabs__count">{tab.count}</span> : null}</>;
@@ -97,6 +106,7 @@ export function DetailTabs<T extends string>({ tabs, current, label, onSelect, a
           ? <a key={tab.id} {...common} href={tab.href} onClick={onSelect ? () => onSelect(tab.id) : undefined}>{inner}</a>
           : <button key={tab.id} {...common} type="button" onClick={() => onSelect?.(tab.id)}>{inner}</button>;
       })}
+      {edges.end && arrow('end')}
     </nav>
   );
 }

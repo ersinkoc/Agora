@@ -172,7 +172,7 @@ try {
   assert.doesNotMatch(confirm, /\b(claim|lease|mesh|dispatch|ready agent|preset)/i);
   await give.getByRole('button', { name: 'Give the task', exact: true }).click();
   await give.locator('[data-give-step="result"]').waitFor();
-  await give.getByRole('button', { name: 'Done', exact: true }).click();
+  await give.getByRole('button', { name: 'Done', exact: true }).click({ timeout: 5000 }).catch(() => {}); // or it went by itself (t-19127)
   await give.waitFor({ state: 'detached' });
   await col('doing').getByText('Write the release notes', { exact: true }).waitFor({ timeout: 20000 });
 

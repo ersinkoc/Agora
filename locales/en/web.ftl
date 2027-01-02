@@ -780,6 +780,7 @@ give-grant-declined = The machine's permission was not given, so nothing was sen
 give-replaced = You gave this task again, so this request was not sent. The newer one shows what happened.
 # ADR-0095 step 3: starting a new agent for a board task, then giving it the task.
 give-start-new = Start a new agent for this task
+give-start-new-line = You choose the agent and its settings yourself.
 give-none-start = No agent of { $project } is running on a connected machine that can take tasks. Start one for this task.
 give-start-waiting = The agent has started. The next step shows as soon as it appears here.
 give-start-unnamed = The agent started, but its machine did not say which one it is. Choose it from the list once it appears.
@@ -4540,7 +4541,7 @@ ready-first-unknown = Delivery of the first message is uncertain. Check the conv
 palette-start-helper = Start Helper
 palette-start-ready = Start { $name }
 give-helper-start = Start { $name } for this task
-give-helper-line = A new agent for this task. You check the agent and the task before it is sent.
+give-helper-line = One of your ready agents, with its settings and first message set. You check it and the task before the task is sent.
 give-helper-none = No connected machine that can take this task has an agent installed that { $name } can use. Add one, then try again.
 give-pick-hint-helper = Or give it to a running agent of { $project }.
 ready-settings-title = Helpers
