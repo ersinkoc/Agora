@@ -171,7 +171,10 @@ try {
       await styled(v.p, TERMINAL, `terminal, ${why}`, 20000);
       const its = await shape(v.p);
       quiet ??= its;
-      assert.deepEqual(its, quiet, `terminal, ${why}`);
+      // Places to half a pixel: WebKit can measure a letter 1/32 px narrower with a late stylesheet (agent-69).
+      const places = ({ box, screen, cursor }) => [...box, ...screen, ...cursor], now = places(its), then = places(quiet);
+      assert.deepEqual([its.cols, its.rows, its.line], [quiet.cols, quiet.rows, quiet.line], `terminal, ${why}`);
+      assert.ok(now.every((n, i) => Math.abs(n - then[i]) <= 0.5), `terminal, ${why}: ${JSON.stringify(its)}, without trouble ${JSON.stringify(quiet)}`);
       assert.equal(v.asked, times + 1, `terminal, ${why}: requests`);
       assert.equal(await said(v.p), 0, `terminal, ${why}: nothing is said`);
       await shot(v.p, `terminal-${why.replace(/\W+/g, '-')}`);
