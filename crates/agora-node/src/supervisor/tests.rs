@@ -4045,6 +4045,32 @@ mod split_start_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-19509: the Mesh connection of a structured agent's own run may sleep, as a plain terminal's; one of another run, or once the
+    /// agent is stopped, may not.
+    #[test]
+    fn a_structured_agents_own_run_lets_its_mesh_connection_sleep() {
+        let (root, repo, mut sup) = rig("plain-run");
+        let command = serde_json::to_string(&[fake_agent_bin::path(), "--adapter".into()]).unwrap();
+        sup.register(
+            Manifest::parse(&format!(
+                "kind = \"adp\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {command}\n"
+            ))
+            .unwrap(),
+        );
+        let id = sup
+            .start(&req(&repo, &root, "adp", "one"), Instant::now())
+            .unwrap();
+        let run = sup.live_run_id(&id).unwrap();
+        assert!(sup.plain_mesh_run(&id, run));
+        let mut other = run;
+        other[0] ^= 1;
+        assert!(!sup.plain_mesh_run(&id, other));
+        assert!(!sup.plain_mesh_run(&AgentId::new("agent-none"), run));
+        let _ = sup.stop(&id);
+        assert!(!sup.plain_mesh_run(&id, run));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// ADR-0200 layer 1 (t-12291 step 3): the binding minted for a launch is what the hooks file's permission entry carries, and only
     /// that entry: it runs `agent ask --hook <binding>` with the kind's `ask_max_s` and 10 s as its timeout, every other entry reports
     /// as before. A kind with no `permission` event writes no ask at all.

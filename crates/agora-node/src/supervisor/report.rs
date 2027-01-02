@@ -214,10 +214,15 @@ impl Supervisor {
         }
     }
 
-    /// Only a known terminal of a known non-host kind in this exact run.
+    /// Only this exact run of a known terminal of a known non-host kind, or of a structured agent (t-19509): an adapter's run is never
+    /// in host mode ([`Self::host_protocol`]), so nothing is ever written to its connection unasked.
     /// The launch (spawn_plan) or take-up (taken_up_mode) fixes the terminal's
     /// host protocol. A later probe cannot enable it on a running terminal.
     pub(crate) fn plain_mesh_run(&self, id: &AgentId, run: [u8; 16]) -> bool {
+        let structured = self.adapters.get(id);
+        if structured.is_some_and(|entry| entry.running && entry.run_id == Some(run)) {
+            return true;
+        }
         self.agents.get(id).is_some_and(|entry| {
             entry.run_id == Some(run)
                 && entry.terminal.is_some()

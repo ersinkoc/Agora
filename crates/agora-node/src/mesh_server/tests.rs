@@ -4860,6 +4860,97 @@ mod server_tests {
         done(server, dir);
     }
 
+    /// t-19509: the connection of a real structured agent sleeps too, and a mail, a person's prompt and the end of its run are seen at
+    /// once: without a wake it would sleep a minute here ([`inbox_wakes::NET`]).
+    #[test]
+    fn a_structured_agents_connection_sleeps_until_something_wakes_it() {
+        use crate::supervisor::{
+            NodeLimits, RestartPolicy, StartRequest, Supervisor, SupervisorConfig,
+        };
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        struct Real(Mutex<Supervisor>);
+        impl TakeNextGate for Real {
+            fn run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
+                let sup = self.0.lock().unwrap();
+                sup.live_run_id(agent).ok_or("unknown_run")
+            }
+            fn plain_mesh_run(&self, agent: &AgentId, run: [u8; 16]) -> bool {
+                self.0.lock().unwrap().plain_mesh_run(agent, run)
+            }
+        }
+        const SOON: Duration = Duration::from_secs(5);
+        let (server, dir, _, b) = two_agents("structured");
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: agora_core::NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: crate::terminal::TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        let cmd = [
+            crate::supervisor::fake_agent_bin::path(),
+            "--adapter".to_string(),
+        ];
+        sup.register(
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"fa\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {}\n",
+                serde_json::to_string(&cmd).unwrap()
+            ))
+            .unwrap(),
+        );
+        let work = dir.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let request = StartRequest {
+            kind: "fa".into(),
+            checkout: work.clone(),
+            worktree_root: work,
+            name: "one".into(),
+            base: None,
+        };
+        let project = agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap();
+        let id = sup
+            .start_in_directory(&request, project, Instant::now())
+            .unwrap();
+        let gate = Arc::new(Real(Mutex::new(sup)));
+        server.set_take_next_gate(gate.clone());
+        let sock = server
+            .register(AgentInfo {
+                id: id.clone(),
+                kind: "fa".into(),
+                node: "n".into(),
+                project: "p".into(),
+                label: "one".into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            })
+            .unwrap();
+        let mut c = Wire::open(&sock);
+        c.initialize("2025-06-18");
+        let mut cb = Wire::open(&b);
+        cb.initialize("2025-06-18");
+        wait_asleep(&server, &mut c, 100, json!({"timeout_s": 60}));
+        cb.send(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"send_message","arguments":{"to": id.as_str(), "body": "x"}}}).to_string());
+        assert_eq!(cb.answer()["id"], 3);
+        let got = within(&mut c, SOON, "woken by the mail");
+        assert_eq!(got["id"], 100);
+        let items = agora_mesh::mcp::tool_result_value(&got["result"]).unwrap();
+        let since = items.as_array().unwrap().last().unwrap()["message_id"].clone();
+        let args = json!({"timeout_s": 60, "since": since});
+        wait_asleep(&server, &mut c, 101, args.clone());
+        server.person_input(&id);
+        let got = within(&mut c, SOON, "woken by the person");
+        assert_eq!(got["id"], 101);
+        // Its run ends: nothing waits for the sleeping connection.
+        wait_asleep(&server, &mut c, 102, args);
+        let _ = gate.0.lock().unwrap().stop(&id);
+        let start = Instant::now();
+        server.unregister(&id);
+        assert!(start.elapsed() < SOON);
+        assert_eq!(server.inbox_wakes.waiting(), 0);
+        done(server, dir);
+    }
+
     /// t-19198: an `ask` that waits alone sleeps like `inbox_wait`, and its answer, its own end and another request wake it.
     #[test]
     fn an_agent_that_waits_for_an_answer_sleeps_until_it_comes() {

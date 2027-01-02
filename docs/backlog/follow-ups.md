@@ -308,10 +308,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   such an agent is without them until it is started anew; its cards, which others can take while it may still work on the same files.
   Taking them up in the same run is not built, as no real case is known. Should one show up, the cheap way is a node that starts itself
   again once the keeper answers and nothing runs in the node itself; that is the maintainer's to decide.
-- **A few Mesh waits still look ten times a second** (t-13368, t-19198). Asleep now are a quiet connection and one that waits in
-  `inbox_wait` or for the answer to an `ask`, a run that stands by in its `Stop` hook and a permission hook that waits for the person. Left: a connection
-  with a job or helper wait, a version 3 host's held prompt, a host-mode run's connection, and on Windows a quiet connection. Once the look a second behind
-  the wakes has found nothing for some weeks, it can be rarer. See [the measurements](../design/performance.md#other-waits-t-19198).
+- **A few Mesh waits still look ten times a second** (t-13368, t-19198, t-19509). Left: a connection with a job or helper wait, a version 3
+  host's held prompt, a host-mode run's connection, and on Windows a quiet connection. Each costs about 10 wake-ups a second on a Mac; a
+  helper wait also lists the node's agents each time (0.05% of a core with 8 agents, 0.11% with 40, release build). All but the host-mode
+  connection last only while a helper, a job or a question does, so they stay. A host-mode run's lasts as long as its agent (WrongStack
+  only). Once the look a second behind the wakes has found nothing for some weeks, it can be rarer. See
+  [the measurements](../design/performance.md#structured-agents-and-the-waits-that-are-left-t-19509).
 - **Start and remove on a login service that macOS loaded itself at login: not tried** (t-13285, agent-36). Agora now knows such a job
   as its own (`path = (submitted by smd.<pid>)`), so `agora service remove` reaches `launchctl bootout` and a start `kickstart`. Only a
   real login makes such a job; try both on a test account's own entry after logging out and in.

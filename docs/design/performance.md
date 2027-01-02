@@ -294,6 +294,31 @@ settle, 30 seconds each, two runs each; B was built and run after A. With the 10
 
 What is left is the one look a second of each. Linux and Windows are not measured.
 
+#### Structured agents and the waits that are left (t-19509)
+
+Only a terminal agent's connection slept: one of a structured agent looked every 100 ms, also with nothing open. It now sleeps the same way.
+Measured on macOS 27.2.1 (Apple silicon), release build without link-time optimisation, hub, node and keeper in an own home, 8 quiet fake
+structured agents, 80 seconds to settle, 50 seconds, one run each; each agent's connection stands in `inbox_wait`.
+
+| The node with 8 structured agents | Wake-ups a second | CPU of one core |
+| --- | ---: | ---: |
+| No connection | 54.4 and 54.5 | 0.61 and 0.65 |
+| 8 connections, before | 133.0 | 0.83 |
+| 8 connections, now | 62.5 | 0.65 |
+
+The waits that still look every 100 ms, as the table above (debug test build, 10 agents, two stretches of 20 seconds):
+
+| 10 agents | Wake-ups a second | CPU of one core |
+| --- | ---: | ---: |
+| Nothing open | 6.4 | 0.03 |
+| `agent_wait` | 102.3 to 102.9 | 0.37 to 0.38 |
+| `agent_output` from another machine | 102.4 to 102.9 | 0.31 to 0.32 |
+| A host-mode run's connection | 102.4 to 102.9 | 0.29 to 0.30 |
+| A version 3 host's held prompt | 104.5 to 104.9 | 0.21 |
+
+`agent_wait` there asks a stand-in. In the node each look lists its agents: ten such looks at once, release build, took the node from 0.54% to
+1.00% of a core with 8 agents and from 1.63% to 2.73% with 40. A job's wait was not measured; it goes through the same loop.
+
 #### What does Agora cost on a Mac laptop while nothing happens? (t-13731, 2026-12-23)
 
 Release builds of `0e21d0b38` on macOS 27.2.1 (Apple silicon, 10 cores, on mains power), in an own home. Hub, node and keeper ran on the same
