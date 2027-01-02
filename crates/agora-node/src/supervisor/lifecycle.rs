@@ -2433,12 +2433,26 @@ pub(super) const SCOPE_GRACE: Duration = Duration::from_secs(2);
 
 /// Only the extra Linux scope cleanup is optional. The process group or Windows job
 /// still ends through the normal terminal or adapter stop.
-fn scope_to_end(
+///
+/// t-19510: the name alone does not make a scope the agent's. A node that an agent runs has an agent of the same id too, and where that one
+/// got no scope it stands in the outer agent's: ending that would end the outer agent and all it runs. But so do that node and what
+/// started the agent, so a scope either of them stands in is never ended, nor one where that cannot be told.
+pub(super) fn scope_to_end(
     id: &AgentId,
     pid: u32,
     kind: Option<&KindEntry>,
 ) -> Option<(AgentId, agora_platform::AgentScope)> {
     let scope = agora_platform::agent_scope_named(pid, id.as_str())?;
+    let apart = agora_platform::stands_in_scope(std::process::id(), &scope.unit) == Some(false)
+        && agora_platform::starter_stands_in_scope(pid, &scope.unit) == Some(false);
+    if !apart {
+        crate::log_line!(
+            "agent stop: {} skipped scope cleanup: {} is not known to be its own",
+            id.as_str(),
+            scope.unit
+        );
+        return None;
+    }
     if kind.and_then(|k| k.manifest.process.end_own_scope) == Some(false) {
         crate::log_line!(
             "agent stop: {} skipped scope cleanup for shared helpers (end_own_scope=false)",

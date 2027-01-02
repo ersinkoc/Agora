@@ -4935,6 +4935,115 @@ mail = "stop"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-19510: this test runs itself again inside a scope named for an `agent-1`, as a node that agent runs, whose own `agent-1` got no
+    /// scope and stands in the outer one. Its stop ends that agent and leaves the outer scope alive. Of two more in such a scope, the one
+    /// this node did not start but the keeper held has it ended by a stop, and the one started by a process in it has not.
+    #[test]
+    fn a_stop_never_ends_the_scope_of_an_agent_around_it() {
+        use super::super::lifecycle::{scope_to_end, SCOPE_GRACE};
+        const UNIT: &str = "AGORA_TEST_OUTER_SCOPE";
+        let agent = AgentId::new("agent-1");
+        if let Ok(unit) = std::env::var(UNIT) {
+            let (root, repo, mut sup) = rig("t19510-inner");
+            sup.register(
+                agora_adapters::Manifest::parse(
+                    "kind = \"still\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sleep\", \"600\"]\n",
+                )
+                .unwrap(),
+            );
+            let id = sup
+                .start(&req(&repo, &root, "still", "s"), Instant::now())
+                .unwrap();
+            let pid = sup.terminal(&id).unwrap().pid();
+            assert_eq!(id, agent);
+            assert_eq!(agora_platform::stands_in_scope(pid, &unit), Some(true));
+            // This process was started from outside the scope, but is the node itself.
+            assert_eq!(scope_to_end(&agent, std::process::id(), None), None);
+            sup.stop(&id).unwrap();
+            std::thread::sleep(SCOPE_GRACE + Duration::from_secs(1));
+            assert!(
+                agora_platform::process_start_time(pid).is_none(),
+                "the agent ended"
+            );
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+        let manager = std::env::consts::OS == "linux"
+            && std::process::Command::new("systemctl")
+                .args(["--user", "is-system-running"])
+                .output()
+                .is_ok_and(|o| !o.stdout.is_empty());
+        if !manager {
+            return;
+        }
+        let scoped = |n: u32| {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            // No process has this id: the node that named the scope is gone.
+            let unit = format!("agora-agent-1-{nanos}-4194999-{n}.scope");
+            let mut run = std::process::Command::new("systemd-run");
+            run.args(["--user", "--scope", "--quiet", "--collect"])
+                .arg(format!("--unit={unit}"));
+            (unit, run)
+        };
+        let (unit, mut run) = scoped(1);
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let out = run
+            .args([
+                "env",
+                "-u",
+                "XDG_RUNTIME_DIR",
+                "-u",
+                "DBUS_SESSION_BUS_ADDRESS",
+            ])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", "--nocapture"])
+            .arg(format!(
+                "{module}::a_stop_never_ends_the_scope_of_an_agent_around_it"
+            ))
+            .env(UNIT, &unit)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && said.contains("1 passed"),
+            "{:?} {said} {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let (unit, mut run) = scoped(2);
+        let mut kept = run
+            .args(["sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $!; wait"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        std::io::BufRead::read_line(
+            &mut std::io::BufReader::new(kept.stdout.take().unwrap()),
+            &mut line,
+        )
+        .unwrap();
+        let within: u32 = line.trim().parse().unwrap();
+        let named = agora_platform::agent_scope_named(within, "agent-1").map(|s| s.unit);
+        let (own, inner) = (
+            scope_to_end(&agent, kept.id(), None).map(|(_, s)| s.unit),
+            scope_to_end(&agent, within, None),
+        );
+        let _ = std::process::Command::new("systemctl")
+            .args(["--user", "stop", &unit])
+            .status();
+        let _ = kept.wait();
+        assert_eq!(named.as_deref(), Some(unit.as_str()));
+        assert_eq!(
+            own.as_deref(),
+            Some(unit.as_str()),
+            "a kept agent's helpers end"
+        );
+        assert_eq!(inner, None);
+    }
+
     /// A starts a helper in its scope but outside its process group. B uses the same helper
     /// before A stops and asks it for another reply after the scope grace period.
     #[test]

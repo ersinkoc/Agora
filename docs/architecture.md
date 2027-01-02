@@ -288,6 +288,7 @@ scopes no longer work tries that start once more outside a scope in the same cal
 environment sets `XDG_RUNTIME_DIR` or `DBUS_SESSION_BUS_ADDRESS` is never put in one, since that check goes the node's way to the
 manager, t-11894; a terminal agent's scope is decided last in its launch, once its environment is made).
 By default a stop ends what is left in the agent's Linux scope after two seconds (t-11702 for terminal agents, t-11732 for adapters).
+A scope in which this node itself or what started the agent stands is another agent's, whose node this is, and is left alone (t-19510).
 A kind with `[process] end_own_scope = false` skips this final cleanup (t-11976). Shared helpers are meant to run outside the agent's scope.
 Windows still ends the entire job.
 
