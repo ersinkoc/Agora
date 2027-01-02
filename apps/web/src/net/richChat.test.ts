@@ -277,6 +277,25 @@ describe('the order a person reads, and turns that are over (#908)', () => {
     expect([...endedGroups(items, true)]).toEqual([first]);
     expect(new Set(endedGroups(items, false))).toEqual(new Set([first, second]));
   });
+  it('keeps immediate replies below their queued prompts even when both replies arrive before the send updates', () => {
+    const sent = (id: number, atMs: number) => L(id, { role: 'user', atMs });
+    const first = sent(2, 20), second = sent(3, 30);
+    const start = sent(1, 10);
+    const held = [start, { ...first, queued: true, atMs: 11 }, { ...second, queued: true, atMs: 12 }];
+    const done = L(4, { text: 'tool-done', atMs: 19 });
+    const a = L(5, { text: 'FIRST answer', atMs: 21 }), b = L(6, { text: 'SECOND answer', atMs: 31 });
+    const snapshot = [start, first, second, done, a, b];
+    for (const live of [mergeLines(held, [done, a, first, b, second]), mergeLines(mergeLines(held, [done, a, b]), [first, second])]) {
+      expect(ids(live)).toEqual([1, 4, 2, 5, 3, 6]);
+      expect(transcript(live)).toEqual(transcript(snapshot));
+      expect(mergeLines(live, [first, second])).toBe(live);
+    }
+  });
+  it('keeps the observed order when a node does not timestamp a send', () => {
+    const prompt = L(1, { role: 'user', atMs: 0 });
+    const live = mergeLines([{ ...prompt, queued: true }, L(2)], [prompt]);
+    expect(ids(live)).toEqual([2, 1]);
+  });
   it('a prompt this window saw sent goes after the entry it followed, even when the times tie within a millisecond', () => {
     // The answer to the turn before (5) and the send of 4 happened in the same millisecond: by time and id, 4 would come first.
     const lines = [L(1, { role: 'user', atMs: 10 }), L(3, { role: 'user', atMs: 20 }), L(4, { role: 'user', atMs: 20 }), L(5, { atMs: 20 }), L(6, { atMs: 21 })];

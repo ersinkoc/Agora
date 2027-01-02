@@ -26,7 +26,7 @@ export interface ChatLine {
   images?: ChatImageLine[]; // ADR-0199 Amendment A: only on a person's text entry, at most 6, each a 16-byte id and one of the four types
   always?: boolean; // ADR-0101: `permission_always`, the approved answer was one the agent remembers
   // #908, the window's own (never from the node): a queued prompt seen to be sent while this window followed the stream; the id of the
-  // newest entry of the agent's held then. It went after that entry, whatever the times say (they tie within a millisecond).
+  // newest agent entry held then, unless its time already puts it after the send. Breaks ties within a millisecond.
   sentAfter?: number;
 }
 export interface EarlierChatPage {
@@ -179,8 +179,8 @@ export function mergeLines(held: readonly ChatLine[], incoming: readonly ChatLin
     const { at, found } = find(cur, l.id);
     if (found) {
       const old = cur[at] as ChatLine;
-      // #908: a queued prompt that was sent went after everything the agent had said by then (the newest non-user entry held now).
-      const sentAfter = old.queued && !l.queued && l.role === 'user' ? newestAgentId(cur) : old.sentAfter;
+      // A fast reply can reach the window before the update that says its prompt was sent.
+      const sentAfter = old.queued && !l.queued && l.role === 'user' ? sentAfterId(cur, l.atMs) : old.sentAfter;
       const next = sentAfter !== undefined && l.sentAfter === undefined ? { ...l, sentAfter } : l;
       if (same(old, next)) continue;
       out ??= [...held];
@@ -203,8 +203,14 @@ export function rejoin(held: readonly ChatLine[], snapshot: readonly ChatLine[])
   return found && at > 0 && (held[at] as ChatLine).atMs === first.atMs ? [...held.slice(0, at), ...snapshot] : [...snapshot];
 }
 
-function newestAgentId(list: readonly ChatLine[]): number {
-  for (let i = list.length - 1; i >= 0; i--) if ((list[i] as ChatLine).role !== 'user') return (list[i] as ChatLine).id;
+function sentAfterId(list: readonly ChatLine[], sentAt: number): number | undefined {
+  for (let i = list.length - 1; i >= 0; i--) {
+    const line = list[i] as ChatLine;
+    if (line.role === 'user') continue;
+    // If the stream is already past the send, use the same time ordering as a reload (ordered in transcript.ts).
+    // For a tie or a missing time, keep the order witnessed by this window (#908).
+    return sentAt > 0 && line.atMs > sentAt ? undefined : line.id;
+  }
   return 0;
 }
 
