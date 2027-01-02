@@ -2294,9 +2294,46 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
 /// How long a command waits for the node to answer at all before it is sent (F518977).
 pub(crate) const NODE_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
+fn connect_starting<T>(
+    path: &std::path::Path,
+    wait: std::time::Duration,
+    mut open: impl FnMut(std::time::Duration) -> std::io::Result<T>,
+    waiting: impl FnOnce(),
+) -> std::io::Result<T> {
+    use std::io::ErrorKind;
+    use std::time::{Duration, Instant};
+    let began = Instant::now();
+    let mut notice = Some(waiting);
+    loop {
+        // Only the connection is retried. The command itself is sent once, after this returns.
+        let error = match open(NODE_ANSWER_WAIT.saturating_sub(began.elapsed())) {
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => e,
+            other => return other,
+        };
+        if began.elapsed() >= wait || !node_runs_beside(path) {
+            return Err(error);
+        }
+        if began.elapsed() >= Duration::from_millis(500) {
+            if let Some(tell) = notice.take() {
+                tell();
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100).min(wait.saturating_sub(began.elapsed())));
+        if began.elapsed() >= wait {
+            return Err(error);
+        }
+    }
+}
+
 fn connect(say: &Say, o: &Opts) -> Result<Client, ExitCode> {
     let path = socket_path(o);
-    Client::connect_within(&path, NODE_ANSWER_WAIT).map_err(|e| {
+    connect_starting(
+        &path,
+        std::time::Duration::from_secs(5),
+        |left| Client::connect_within(&path, left),
+        || say.err(key!("cli-node-starting"), &[]),
+    )
+    .map_err(|e| {
         say_unreachable(say, &path, &e);
         ExitCode::from(1)
     })
@@ -3149,6 +3186,81 @@ mod unreachable_tests {
             assert!(std::time::Instant::now() < until, "the lock stays held");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn t19217_waits_for_a_starting_service_but_not_for_a_stopped_or_refusing_one() {
+        use std::time::{Duration, Instant};
+        let home = std::env::temp_dir().join(format!("ag-join-{}", std::process::id()));
+        std::fs::create_dir(&home).unwrap();
+        let data = home.join("data");
+        let socket = home.join("node.sock");
+        std::fs::create_dir_all(&data).unwrap();
+        let lock =
+            agora_platform::open_lock_private(&data.join(agora_node::daemon::HOME_LOCK_FILE))
+                .unwrap();
+        let wait = Duration::from_secs(3);
+        // No service holds the folder. Looking once is enough.
+        let mut tries = 0;
+        let result = connect_starting(
+            &socket,
+            wait,
+            |_| {
+                tries += 1;
+                agora_platform::local_connect(&socket)
+            },
+            || panic!("no service to wait for"),
+        );
+        assert!(result.is_err());
+        assert_eq!(tries, 1);
+
+        lock.try_lock().unwrap();
+        let refused = connect_starting(
+            &socket,
+            wait,
+            |_| Err::<(), _>(Error::from(ErrorKind::PermissionDenied)),
+            || panic!("refusal is final"),
+        );
+        assert_eq!(refused.unwrap_err().kind(), ErrorKind::PermissionDenied);
+
+        // The socket becomes available just after the first failed attempt, while the same service holds data.
+        let mut listener = None;
+        let mut waits = 0;
+        let connected = connect_starting(
+            &socket,
+            wait,
+            |_| {
+                let result = agora_platform::local_connect(&socket);
+                if listener.is_none() {
+                    assert!(result.is_err());
+                    listener = Some(agora_platform::local_listen(&socket).unwrap());
+                }
+                result
+            },
+            || waits += 1,
+        );
+        assert!(connected.is_ok());
+        assert_eq!(waits, 0);
+        drop(connected);
+        drop(listener);
+
+        // A service holding its folder but not opening its socket must not keep the command waiting forever.
+        let limit = Duration::from_millis(750);
+        let began = Instant::now();
+        let mut notices = 0;
+        let result = connect_starting(
+            &socket,
+            limit,
+            |_| Err::<(), _>(Error::from(ErrorKind::ConnectionRefused)),
+            || notices += 1,
+        );
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::ConnectionRefused);
+        assert_eq!(notices, 1);
+        assert!(began.elapsed() >= limit);
+        assert!(began.elapsed() < wait);
+
+        drop(lock);
+        let _ = std::fs::remove_dir_all(home);
     }
 
     /// The data folder's lock tells a running node from none; looking makes no file and leaves the lock free.

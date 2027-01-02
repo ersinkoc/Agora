@@ -185,6 +185,7 @@ cli-agent-kinds-empty = Bu makinede ajan tanımı yok.
 cli-terminal-detached = { $agent_id } ajanından ayrıldınız.
 cli-attach-needs-terminal = Bağlanmak için etkileşimli bir terminal gerekir.
 cli-node-not-running = { $socket } adresinde dinleyen bir yerel hizmet yok. "agora" ile başlatın.
+cli-node-starting = Yerel hizmet henüz yanıt vermedi. Birkaç saniye beklenecek…
 cli-node-not-answering = Yerel hizmet çalışıyor ama { $socket } adresinde yanıt vermiyor. Yeni başlıyor ya da duruyor olabilir; birazdan yeniden deneyin. Bu durum sürerse nedenini görmek için "agora doctor" çalıştırın. İkinci bir yerel hizmet başlatmayın.
 cli-node-closed = Yerel hizmet yanıt vermeden bağlantıyı kapattı; bu yüzden isteğin yerine getirilip getirilmediği bilinmiyor. Hizmet duruyor ya da çok fazla dosya açmış olabilir. Birazdan yeniden bakın; bu durum sürerse "agora doctor" çalıştırın.
 cli-node-refused = { $socket } adresindeki yerel hizmet bu süreci reddetti. Yerel hizmet yalnızca kendi kullanıcısını kabul eder, sınırlandırılmış bir ajanı asla; komutu yerel hizmeti başlatan kullanıcıyla çalıştırın.

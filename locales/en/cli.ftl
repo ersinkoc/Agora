@@ -200,6 +200,7 @@ cli-agent-kinds-empty = No agent descriptions on this machine.
 cli-terminal-detached = Detached from { $agent_id }.
 cli-attach-needs-terminal = Attaching needs an interactive terminal.
 cli-node-not-running = No local service is listening at { $socket }. Start it with "agora".
+cli-node-starting = The local service has not answered yet. Waiting a few seconds…
 cli-node-not-answering = The local service is running, but it does not answer at { $socket }. It may be just starting or stopping; try again in a moment. If this stays, run "agora doctor" to see why. Do not start a second one.
 cli-node-closed = The local service closed the connection before it answered, so it is not known whether it did this. It may be stopping, or it may have too many files open. Look again in a moment; if this stays, run "agora doctor".
 cli-node-refused = The local service at { $socket } refused this process. The local service accepts only its own user, and never a confined agent; run the command as the user who started the local service.

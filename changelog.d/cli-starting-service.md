@@ -1,0 +1,1 @@
+- Commands wait briefly for a starting local service to open its connection. They still fail immediately when no service holds the data folder.
