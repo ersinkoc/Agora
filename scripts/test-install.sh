@@ -858,6 +858,70 @@ MV
         sed 's/^/     /' "$T/out"
         failures=$((failures + 1))
     fi
+    # t-19486: a run killed between its two renames leaves the older app under a name of its own and none in its place. The next run puts it
+    # back before anything else, so it is there still when there is no room for the new one; a second such folder is not removed then.
+    app_of() { # where, version: an app there that says so
+        mkdir -p "$1/Contents"
+        sed "s|<string>0.3.61</string>|<string>$2</string>|" "$T/dmg/Agora.app/Contents/Info.plist" > "$1/Contents/Info.plist"
+    }
+    # Numbers of no process, short as macOS's are: a Linux one may have seven digits, which the script takes for somebody's own name.
+    gone=99999
+    while ps -p "$gone" > /dev/null 2>&1; do gone=$((gone - 1)); done
+    gone2=$((gone - 1))
+    while ps -p "$gone2" > /dev/null 2>&1; do gone2=$((gone2 - 1)); done
+    mv "$T/fake/ditto" "$T/fake/ditto-works"
+    printf '#!/bin/sh\nexit 1\n' > "$T/fake/ditto"
+    chmod 755 "$T/fake/ditto"
+    rm -rf "${T:?}/home" "${T:?}/dir"
+    mkdir -p "$T/dir"
+    app_of "$T/home/Applications/.Agora.app.old.$gone" 0.3.50
+    touch -t 202601010000 "$T/home/Applications/.Agora.app.old.$gone"
+    app_of "$T/home/Applications/.Agora.app.old.$gone2" 0.3.59
+    PATH="$T/fake:$PATH" HOME="$T/home" AGORA_HOME="$T/home/.agora" AGORA_INSTALL_DIR="$T/dir" \
+        sh "$T/install.sh" --no-modify-path --no-service --version 0.3.61 > "$T/out" 2>&1
+    left=$(cd "$T/home/Applications" && echo .Agora.app.*)
+    mv -f "$T/fake/ditto-works" "$T/fake/ditto"
+    if [ "$(installed_app)" = "app 0.3.59" ] && [ "$left" = ".Agora.app.old.$gone" ] && grep -q 'Put your earlier desktop app back' "$T/out"; then
+        echo "ok   macOS: an app a killed run had moved aside goes back to its place, the newest one, before anything else"
+    else
+        echo "FAIL macOS: an app a killed run had moved aside: app $(installed_app), left: $left"
+        sed 's/^/     /' "$T/out"
+        failures=$((failures + 1))
+    fi
+    # With an app in its place, what killed runs left goes; what a living run works on, and any other name, stays.
+    app_of "$T/home/Applications/.Agora.app.new.$gone" 0.3.60
+    app_of "$T/home/Applications/.Agora.app.new.$$" 0.3.60
+    app_of "$T/home/Applications/.Agora.app.old.mine" 0.3.60
+    PATH="$T/fake:$PATH" HOME="$T/home" AGORA_HOME="$T/home/.agora" AGORA_INSTALL_DIR="$T/dir" \
+        sh "$T/install.sh" --no-modify-path --no-service --version 0.3.61 > "$T/out" 2>&1
+    left=$(cd "$T/home/Applications" && echo .Agora.app.*)
+    if [ "$(installed_app)" = "app 0.3.61" ] && [ "$left" = ".Agora.app.new.$$ .Agora.app.old.mine" ]; then
+        echo "ok   macOS: what killed runs left beside the app is cleared, a living run's is not"
+    else
+        echo "FAIL macOS: what killed runs left beside the app: app $(installed_app), left: $left"
+        sed 's/^/     /' "$T/out"
+        failures=$((failures + 1))
+    fi
+    # Where ps answers nothing at all, no run is taken for dead; nor is a number no process can have.
+    printf '#!/bin/sh\nexit 1\n' > "$T/fake/ps"
+    chmod 755 "$T/fake/ps"
+    app_of "$T/home/Applications/.Agora.app.new.$gone" 0.3.60
+    app_of "$T/home/Applications/.Agora.app.old.20260101" 0.3.60
+    for ps in none real; do
+        PATH="$T/fake:$PATH" HOME="$T/home" AGORA_HOME="$T/home/.agora" AGORA_INSTALL_DIR="$T/dir" \
+            sh "$T/install.sh" --no-modify-path --no-service --version 0.3.61 > "$T/out" 2>&1
+        rm -f "$T/fake/ps"
+        want=""
+        [ "$ps" = real ] || want=".Agora.app.new.$gone"
+        left=$(cd "$T/home/Applications" && for app in ".Agora.app.new.$gone" .Agora.app.old.20260101; do [ ! -e "$app" ] || printf '%s ' "$app"; done)
+        if [ "$(installed_app)" = "app 0.3.61" ] && [ "$left" = "${want:+$want }.Agora.app.old.20260101 " ]; then
+            echo "ok   macOS: with ps $ps, only what a run known to be dead left is cleared"
+        else
+            echo "FAIL macOS: with ps $ps: app $(installed_app), left: $left"
+            sed 's/^/     /' "$T/out"
+            failures=$((failures + 1))
+        fi
+    done
     # A running app is left as it is: the program still installs, the app is not replaced.
     publish_desktop 0.3.61 0.3.61
     rm -rf "${T:?}/home" "${T:?}/dir"

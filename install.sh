@@ -141,8 +141,11 @@ install_main() {
     tmp=$(mktemp -d 2>/dev/null || mktemp -d -t "$BIN-install")
     mounted=""
     pending_copy=""
-    trap 'detach_image; rm -rf "$tmp"; if [ -n "$pending_copy" ]; then rm -rf "$pending_copy"; fi' EXIT
-    trap 'exit 130' INT TERM
+    pending_old=""
+    pending_bundle=""
+    # The app aside goes back first: it is one rename, and a second Ctrl-C in the slower steps must not leave the person without it.
+    trap 'put_app_back; detach_image; rm -rf "$tmp"; if [ -n "$pending_copy" ]; then rm -rf "$pending_copy"; fi' EXIT
+    trap 'exit 130' HUP INT TERM
 
     # Which address the files come from, and (when none was named) the newest release: see pick_base.
     pick_base
@@ -433,6 +436,7 @@ install_desktop_app() {
         *.dmg)
             if [ -w /Applications ]; then apps=/Applications; else apps="$HOME/Applications"; mkdir -p "$apps" || return 1; fi
             bundle="$apps/$APP_NAME.app"
+            sweep_dead_app_scratch "$apps" "$bundle"
             staged="$apps/.$APP_NAME.app.new.$$"
             old="$apps/.$APP_NAME.app.old.$$"
             rm -rf "$staged"
@@ -450,19 +454,68 @@ install_desktop_app() {
                 return 0
             fi
             if [ -e "$bundle" ]; then
-                mv "$bundle" "$old" || return 1
+                pending_bundle="$bundle"
+                pending_old="$old"
+                if ! mv "$bundle" "$old"; then
+                    pending_old=""
+                    pending_bundle=""
+                    return 1
+                fi
             fi
             if ! mv "$staged" "$bundle"; then
-                if [ -e "$old" ] && ! mv "$old" "$bundle"; then
-                    say "warning: your earlier desktop app could not be put back; it is in $old: move it to $bundle"
+                if [ -e "$old" ]; then
+                    # Whatever comes of it, the exit trap has nothing left to do: what the warning names must stay there.
+                    pending_old=""
+                    pending_bundle=""
+                    if ! mv "$old" "$bundle"; then
+                        say "warning: your earlier desktop app could not be put back; it is in $old: move it to $bundle"
+                    fi
                 fi
                 return 1
             fi
             pending_copy=""
+            pending_old=""
+            pending_bundle=""
             rm -rf "$old"
             say "Installed the desktop app $bundle ($version); '$BIN desktop' opens it"
             ;;
     esac
+}
+
+# Clears what a killed run left in `$1`: `.$APP_NAME.app.{new,old}.<pid>` whose process is gone (t-13756, t-18579). Where the app `$2` itself
+# is missing, that run was ended between its two renames and the `old` one is the only copy there is: the newest goes back into place first,
+# and no other `old` one is removed in this run. Any other name, and a run that still lives, is left alone.
+sweep_dead_app_scratch() {
+    spare_old=""
+    if [ ! -e "$2" ]; then
+        spare_old=1
+        newest=""
+        for entry in "$1/.$APP_NAME.app.old."*; do
+            dead_app_scratch "$entry" || continue
+            if [ -z "$newest" ] || [ -n "$(find "$entry" -prune -newer "$newest")" ]; then newest="$entry"; fi
+        done
+        if [ -n "$newest" ] && mv "$newest" "$2"; then say "Put your earlier desktop app back: $2"; fi
+    fi
+    for entry in "$1/.$APP_NAME.app.new."* "$1/.$APP_NAME.app.old."*; do
+        dead_app_scratch "$entry" || continue
+        case "$entry" in "$1/.$APP_NAME.app.old."*) [ -z "$spare_old" ] || continue ;; esac
+        rm -rf "$entry" || true
+    done
+}
+
+# Whether `$1` is there and its name ends in the number of a process that is gone: at most five digits, as macOS gives them. `ps` also sees
+# another user's, which `kill -0` may not ask; where it does not even find this shell, nothing is taken for gone.
+dead_app_scratch() {
+    [ -e "$1" ] || return 1
+    case "${1##*.}" in '' | *[!0-9]* | ??????*) return 1 ;; esac
+    ps -p "$$" > /dev/null 2>&1 || return 1
+    ! ps -p "${1##*.}" > /dev/null 2>&1
+}
+
+# For the exit trap: this run ended between the app's two renames. The older one goes back, or goes when the new one stands there already.
+put_app_back() {
+    if [ -z "$pending_old" ] || [ ! -e "$pending_old" ]; then return 0; fi
+    if [ -e "$pending_bundle" ]; then rm -rf "$pending_old"; else mv "$pending_old" "$pending_bundle" 2> /dev/null || true; fi
 }
 
 # Whether a program inside the app bundle `$1` runs. ps's list is read first: a grep given the path would find itself in it.

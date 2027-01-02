@@ -195,8 +195,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - `install.ps1` (Windows): move `$probeDir` and `$tmp` into a per-user `install-work` dir under an exclusive
     `FileStream` lock and sweep only under it; guard the `$Dir` `.new-*`/`.old-*` sweeps with a lock so concurrent
     runs cannot delete each other's live files.
-  - `install.sh` (Linux/macOS): stage under a per-user `0700` dir (`install-work`) with a lock, track macOS
-    `.app.old.<pid>` in the `EXIT` trap after `mv`, and sweep `.app.{new,old}.<pid>` only when `<pid>` is dead.
+  - `install.sh` (Linux/macOS): stage under a per-user `0700` dir (`install-work`) with a lock. The app's own copies beside it
+    on macOS are done (t-19486), but only such a lock keeps two runs at once apart: when one puts its app in place while the other has the
+    older one aside, the other's rename moves its new app into the first one's and says "installed".
 - **Who may read an ended chat agent's conversation after its node restarted** (t-13973). A limited device and a grant for one project
   are refused (the node finds an agent's project among the agents it runs, and an ended one is not there), and
   `chat.earlier_history`, the conversation before a "Start again", still answers `agent.not_found` for it. Widening either needs a
