@@ -3,7 +3,7 @@
 //   (field: approval_id)", and the words stay behind when they go to another place.
 //   What was looked at on the phone is not new on the computer.
 //   ADR-0203: removing the phone ends its sign-in. The computer stays signed in.
-//   F518663: the explanation of a refused answer stays, also when the window hears of the lost trust only after the refusal.
+//   t-19125: signed in again, the removed phone offers no answer and says why, for as long as the request waits.
 // Only agora-fake-agent. See browser-harness.mjs for prerequisites; E2E_ENGINE=webkit runs it as an iPhone's engine.
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -122,14 +122,18 @@ try {
   await signInPhone();
   await go(phone, chat);
   await phone.waitForSelector('form textarea');
-  await asked();
-  const told = () => says(phone).then((x) => /doesn.t trust this browser yet/.test(x));
-  await pressAnswer(allow(phone), 'tap');
-  await wait(2000);
-  check(await told(), 'refused an answer, the removed phone says why');
+  // The machine is known to refuse this phone (t-19125): its card says so and offers no answer, while the computer's does.
+  await tell('ask');
+  await allow(desk).waitFor();
+  const told = /does not trust this device yet, so it will refuse an answer from here/;
+  check(await seen(phone, told), 'the removed phone, signed in again, says why it cannot answer');
+  await wait(SETTLED_MS);
+  check(await allow(desk).isVisible() && await allow(phone).count() + await deny(phone).count() === 0, 'it offers no Allow and no Deny, while the computer does');
   if (shots) for (const scheme of ['light', 'dark']) { await phone.emulateMedia({ colorScheme: scheme }); await wait(300); await phone.screenshot({ path: join(shots, `two-windows-removed-${scheme}.png`) }); }
   await checkA11y(phone, { include: '.phone', label: 'a request on a removed phone', themes: ['dark', 'light'] });
+  check(told.test(await says(phone)), 'and the words stay while the request waits');
   await pressAnswer(allow(desk));
+  check(await phone.waitForFunction((t) => !new RegExp(t).test(document.body.innerText.replace(/\s+/g, ' ')), told.source, { timeout: 15000 }).then(() => true, () => false), 'answered on the computer, the phone asks for nothing more');
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ''}`);
 } catch (e) {
   check(false, e.message.split('\n')[0]);

@@ -64,22 +64,27 @@ try {
     await p.locator(hash === '#/' ? '.shell' : '.xterm').first().waitFor();
     return v;
   };
-  // After the project's pages are fetched ahead: else their stylesheet stands now before the Office's and now after it.
+  // After the project's pages and the terminal are fetched ahead: else their stylesheets stand now before the Office's and now after it.
   const openOffice = async (p) => {
-    await styled(p, PROJECT, 'the fetch ahead');
+    for (const file of [PROJECT, TERMINAL]) await styled(p, file, 'the fetch ahead');
     await p.keyboard.press('Control+k');
     await p.locator('.palette input').fill('office');
     await p.locator('#palette-place-office').first().click();
+  };
+  /** What stands before the Office's stylesheet and what after it. Two that are fetched ahead come in either order, so each side is sorted. */
+  const around = (files) => {
+    const at = files.findIndex((f) => OFFICE.test(f));
+    return { before: files.slice(0, at).sort(), after: files.slice(at + 1).sort() };
   };
   const mailto = (p) => p.evaluate(() => { const a = document.createElement('a'); a.href = 'mailto:nobody@example.invalid'; document.body.append(a); a.click(); a.remove(); });
   // While the Office stands without its styles its parts change size in the middle of a frame: the engine's note on that is no fault.
   const faults = (v) => v.errors.filter((e) => e !== 'ResizeObserver loop completed with undelivered notifications.');
   const shot = (p, name) => (shots ? p.screenshot({ path: join(shots, `${name}.png`), animations: 'disabled' }) : undefined);
 
-  // The order a visit without any trouble has.
+  // The place the Office's stylesheet has in a visit without any trouble.
   const calm = await visit(OFFICE, 0);
   await openOffice(calm.p);
-  const order = await styled(calm.p, OFFICE, 'no trouble');
+  const place = around(await styled(calm.p, OFFICE, 'no trouble'));
   assert.equal(calm.asked, 1, 'no trouble: asked once');
   await calm.own.close();
 
@@ -93,7 +98,7 @@ try {
       if (!webkit) assert.ok(await v.p.evaluate(() => window.__began), `${why}: the page did not begin to leave, so this proves nothing`);
     }
     await openOffice(v.p);
-    assert.deepEqual(await styled(v.p, OFFICE, why), order, `${why}: the order of the styles`);
+    assert.deepEqual(around(await styled(v.p, OFFICE, why)), place, `${why}: the place of the Office's stylesheet`);
     assert.equal(v.asked, times + 1, `${why}: requests`);
     assert.equal(await said(v.p), 0, `${why}: nothing is said`);
     assert.deepEqual(faults(v), [], why);
@@ -112,7 +117,7 @@ try {
     await mailto(v.p);
     await v.p.waitForTimeout(300);
     hold = false;
-    assert.deepEqual(await styled(v.p, OFFICE, 'a mailto: link meanwhile'), order);
+    assert.deepEqual(around(await styled(v.p, OFFICE, 'a mailto: link meanwhile')), place, 'a mailto: link meanwhile: the place of the Office\'s stylesheet');
     assert.ok(v.asked <= 2, `a mailto: link meanwhile: ${v.asked} requests`);
     assert.equal(await said(v.p), 0, 'a mailto: link meanwhile: nothing is said');
     assert.deepEqual(faults(v), []);
