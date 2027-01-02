@@ -1,0 +1,1 @@
+- An Antigravity agent whose "Quota limit reached" menu shows is now waiting for you: Agora no longer types into that menu, where one Enter could open an upgrade page or spend AI credits.

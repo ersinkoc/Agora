@@ -2,7 +2,7 @@ kind = "antigravity"
 display_name = "Antigravity"
 # ADR-0123: who serves its models.
 provider = "google"
-version = "2026.12.26.2"
+version = "2027.01.02.1"
 min_engine = 52
 
 # ADR-0057: before Enter, the input box between its two rules must hold the typed prompt (and only it).
@@ -97,6 +97,24 @@ state = "blocked"
 priority = 950
 region = "bottom_non_empty_lines(14)"
 all = [{ contains = "Terms of Service: https://antigravity.google/terms" }, { contains = "↑/↓ Navigate" }]
+
+# t-19547: agy's "Quota limit reached" recovery menu. Its options, by agy 1.6.x's own words (its change notes and strings; the menu was
+# NOT captured yet): an upgrade link, "Use AI credits" / "Add AI credits", "Switch model" ("2. Switch model (/model)"), "Wait until quota
+# resets" and "Not now". One Enter there picks an option: /upgrade ran for two agents (`quota_after_167@120x40.screen`, the screen after,
+# captured on agy 1.6.7, its error id replaced), and "Use AI credits" would spend the person's credits. So it is blocked: nothing is typed
+# and no Enter is pressed while it shows, and the person is asked. `quota_menu_words@120x40.screen` is built from those words, NOT
+# captured: replace it with a capture, and check the rule against it, when someone sees the menu. After the menu the box is back and empty
+# under the quota line: that agent is idle (the line stays in the scroll after the reset too, so it decides nothing). "Not now" is asked
+# for in the shape of an option, a line that is nothing else (agent-305): an agent's answer that names these words in a sentence, or this
+# very rule read by an agent, stays idle (`quota_words_idle@120x40.screen`). Not covered: a menu drawn between the node's last look and its
+# key still gets that key (supervisor/left_prompt.rs says so itself).
+[[rules]]
+id = "quota_menu"
+state = "blocked"
+priority = 950
+region = "bottom_non_empty_lines(14)"
+all = [{ regex = '^[^a-zA-Z\n]*Not now(?:[^\S\n]*\([^)\n]*\))?[^a-zA-Z\n]*$' }]
+any = [{ contains = "Quota limit reached" }, { contains = "Wait until quota resets" }, { contains = "Use AI credits" }, { contains = "Add AI credits" }, { contains = "Switch model" }]
 
 [[rules]]
 id = "esc_to_cancel"

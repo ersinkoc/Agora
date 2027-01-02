@@ -1,0 +1,7 @@
+  I checked the quota menu text: agy offers Not now and Switch model there, and "Wait until quota resets".
+  The manifest rule reads: all = [{ contains = "Not now" }], any = [{ contains = "Switch model" }].
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                   Gemini Helium · medium
