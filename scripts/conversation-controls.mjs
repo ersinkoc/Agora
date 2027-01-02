@@ -107,7 +107,7 @@ image = "acp"
         else {
           await pane.locator('form textarea').waitFor();
           if (state === 'waiting') {
-            await pane.locator('[data-pinned-approvals], .phone-dock, [id^=phone-ask-]').first().waitFor();
+            await pane.locator('[data-pinned-approvals], .phone-dock__head, [id^=phone-ask-]').first().waitFor();
             // Sample after the 600 ms answer guard on a layout change. Never answer the request.
             await page.waitForTimeout(900);
           }
@@ -161,8 +161,9 @@ image = "acp"
       const id = run(['agent', 'start', 'controls', '--cwd', proj]).match(/agent-\d+/)?.[0];
       if (!id) throw Error('No fake agent');
       if (split) {
-        // Set the layout before startup, as in e2e-pane-composer. Keep the second pane out of the inventory.
-        await page.evaluate(agent => {
+        // Written as the next page starts, as in e2e-pane-composer: the page open now fills its empty pane with this agent and saves that,
+        // which can come after a write made from here and leave no pane p0. Keep the second pane out of the inventory.
+        await page.addInitScript(agent => {
           const children = [{ type: 'pane', id: 'p0', panel: 'agent', bind: { agent } }, { type: 'pane', id: 'p1', panel: 'empty' }];
           const root = { type: 'split', direction: 'row', ratios: [0.654, 0.346], children };
           localStorage.setItem('agora.workspace.v1', JSON.stringify({ version: 1, layout: { version: 1, root }, focus: 'p0', touched: true }));

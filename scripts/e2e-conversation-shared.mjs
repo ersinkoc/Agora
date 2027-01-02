@@ -9,7 +9,9 @@ export async function openConversation({ page, origin }, id, lang, width) {
     localStorage.setItem('agora.attention.mode', 'off');
   }, lang);
   if (split) {
-    await page.evaluate(agent => {
+    // Written as the next page starts: the page open now puts a new agent in its empty pane and saves that, which can come after a write
+    // made from here. It is written again at every later load of this page; the last call's layout wins.
+    await page.addInitScript(agent => {
       localStorage.setItem('agora.workspace.v1', JSON.stringify({
         version: 1, layout: { version: 1, root: { type: 'split', direction: 'row', ratios: [0.648, 0.352], children: [
           { type: 'pane', id: 'p1', panel: 'agent', bind: { agent } },
