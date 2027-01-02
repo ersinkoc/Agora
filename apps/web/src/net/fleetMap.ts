@@ -18,7 +18,7 @@ export interface MapProject { id: string; name: string }
 export interface MapGroup extends MapPoint { id: string; name: string; online: boolean; angle: number; hidden: number }
 export interface MapAgent extends MapPoint {
   id: string; name: string; machine: string; machineName: string; group: string;
-  state: UiState; accent: string; parent?: string;
+  state: UiState; accent: string; parent?: string; background?: true;
 }
 export interface MapEdge { from: MapPoint; to: MapPoint; kind: 'link' | 'runs' | 'helper'; dim: boolean }
 export interface FleetMap { hub: MapPoint; groups: MapGroup[]; agents: MapAgent[]; edges: MapEdge[] }
@@ -97,7 +97,7 @@ export function fleetMap(
         const point: MapAgent = {
           ...polar(direction, AGENT_RING + (depth - 1) * HELPER_STEP),
           id: agent.id, name: agent.name, group: id, machine: machine?.id ?? agent.machineId ?? agent.machine,
-          machineName: machine?.name ?? agent.machine, state: agent.state, accent: agent.accent,
+          machineName: machine?.name ?? agent.machine, state: agent.state, accent: agent.accent, background: agent.background,
           parent: depth > 1 ? parent.id : undefined,
         };
         out.agents.push(point);

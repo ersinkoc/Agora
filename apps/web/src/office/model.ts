@@ -12,6 +12,8 @@ export interface OfficeAgent {
   terminal?: boolean;
   parentId?: string;
   state: UiState;
+  /** t-19505: idle, and programs it started still work. */
+  background?: true;
   assigned?: boolean;
   /** Office round 5: how many tasks in progress it holds, on its project's board (`assigned` is this above 0). */
   held?: number;
@@ -106,7 +108,7 @@ export function officePlan(
     const board = agent.projectId ? boardFor(agent.projectId, building.id) : undefined;
     addFloor(building, id, agent.project || board?.project || agent.workspace, agent.projectId).agents.push({
       id: agent.id, name: agent.name, kind: agent.kind, terminal: agent.terminal, parentId: agent.parentId,
-      state: pending.has(agent.id) ? 'needs-you' : agent.state,
+      state: pending.has(agent.id) ? 'needs-you' : agent.state, ...(agent.background ? { background: true } : {}),
     });
   }
   for (const location of locations) {
@@ -146,9 +148,10 @@ export function onBreak(agent: OfficeAgent, online: boolean): boolean {
 }
 
 /** Audit round 4 Gap 17: work that stopped. An agent that is idle while it holds a task in progress (`assigned`: a claimed task on its
- *  project's board) is not resting: the task will not move on its own. Only on a machine that is online, whose state is live. */
+ *  project's board) is not resting: the task will not move on its own. Only on a machine that is online, whose state is live; not while
+ *  programs it started still work (t-19505). */
 export function stalled(agent: OfficeAgent, online: boolean): boolean {
-  return online && agent.state === 'idle' && !!agent.assigned;
+  return online && agent.state === 'idle' && !!agent.assigned && !agent.background;
 }
 
 export function officeMessageKey(message: MessageModel) {

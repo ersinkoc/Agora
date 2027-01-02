@@ -323,6 +323,10 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
   padding: var(--space-2) var(--space-3);
   text-align: start;
 }
+/* t-19505: "Idle · background" is long for a state: with large text it goes under the name, never over it or in its place. */
+.phone-row--background { flex-wrap: wrap; }
+.phone-row--background > .flex-1 { flex-basis: 7.5rem; }
+.phone-row--background > .kit-pill { margin-inline-start: auto; }
 /* With large text an agent's words need the width its state stands in: in a list narrower than 12rem the state goes under them, and so
    does a stopped agent's button (t-18037). At the usual text size no phone's list is that narrow. */
 @container phone-list (max-width: 12rem) {

@@ -29,7 +29,7 @@ export function Mark({ state, failed }: { state: UiState; failed?: boolean }) {
 /** How an agent's state is drawn: an agent stopped with its machine did not finish, so it is the neutral idle shape with its own words
  *  ("Stopped with its machine"; `short`, "Stopped", for a pill on a narrow tile), never the Finished check (real-machine run 2026-12-03,
  *  RM-20). One whose process outlived its machine's Agora is "Still running", in the unknown shape: nobody sees what it does. `word` and `short` are undefined otherwise. */
-export function shownState(a: { state: UiState; closed?: boolean; interrupted?: { stillRunning?: boolean }; paused?: boolean; exitCode?: number; away?: boolean }, machine?: AwayMachine, now = Date.now()): { state: UiState; word?: string; short?: string } {
+export function shownState(a: { state: UiState; closed?: boolean; interrupted?: { stillRunning?: boolean }; paused?: boolean; exitCode?: number; away?: boolean; background?: true }, machine?: AwayMachine, now = Date.now()): { state: UiState; word?: string; short?: string } {
   // ADR-0210: an agent a pause stopped waits for the restart; it did not finish either.
   if (a.closed && a.paused) return { state: 'idle', word: t('pause-row-paused') };
   if (a.closed && a.interrupted?.stillRunning && !endedWithError(a)) { const word = t('interrupted-running'); return { state: 'unknown', word, short: word }; }
@@ -42,6 +42,8 @@ export function shownState(a: { state: UiState; closed?: boolean; interrupted?: 
     const away = t('agent-machine-away');
     return { state: 'unknown', word: machine?.lastSeenMs ? t('agent-machine-away-seen', { when: ago(machine.lastSeenMs, now) }) : away, short: away };
   }
+  // t-19505: its turn is over, what it started is not. The mark and the colour stay Idle's.
+  if (a.background && a.state === 'idle') return { state: 'idle', word: t('state-idle-background'), short: t('state-idle-background-short') };
   return { state: a.state };
 }
 

@@ -16,7 +16,7 @@ import { BEHIND_AFTER_MS, LAG_PROBE_GAP_MS, LAG_RESET, LAG_SLEPT_MS, lagAnswered
 import { grantFor } from './grant';
 import { TypingHold } from '../terminal/typingHold';
 import { isMouseReport, nobodyKnows, TypingLostWatch } from '../terminal/typingWatch';
-import { applyEvent, emptyView, fromSnapshot, num, type View } from './view';
+import { applyEvent, emptyView, fromSnapshot, num, settleBackground, type View } from './view';
 import { applyActivity } from './activity';
 import { signed } from './agentLife';
 import { addLine, keepRecentRuns, type SelfUpdateLine } from './agentSelfUpdate';
@@ -236,6 +236,14 @@ export function connectLive(o: LiveOptions): Live {
   // t-6183 (M7.3): the machine certificate ends this window already asked a fresh snapshot about (`<machine>@<end>`), for as long as it runs.
   const lapseAsked = new Set<string>();
   let lapseTimer: ReturnType<typeof setTimeout> | undefined;
+  // t-19505: the one timer for the next agent whose "busy in the background" time alone decides; none while there is no such agent.
+  let backgroundTimer: ReturnType<typeof setTimeout> | undefined;
+  const lookBackground = (say: boolean) => {
+    if (backgroundTimer) clearTimeout(backgroundTimer);
+    const now = Date.now(), { changed, nextAt } = settleBackground(view, now);
+    backgroundTimer = nextAt === undefined ? undefined : later(Math.max(0, nextAt - now), () => lookBackground(true));
+    if (say && changed) o.onView(view);
+  };
   // An offline machine's certificate end that this window holds from an older snapshot has passed: it may have renewed since, which only a
   // snapshot says. One new connection without a position brings a fresh one; then the machine needs to join again if its end is still
   // past (`net/certLapse.ts`). At most once per machine and end, never while a snapshot is coming, and not over a command still waiting.
@@ -613,6 +621,7 @@ export function connectLive(o: LiveOptions): Live {
           attempt = 0;
           o.onState('live');
           lagAnswer(s, f.payload);
+          lookBackground(true); // the timer went with the old link
           // Measuring starts once the link is live, and goes on from each answer.
           if (o.measureLag && !lagNext && !lagCheck && lag.sentAt === undefined) lagNext = setTimeout(() => lagProbe(s), LAG_PROBE_GAP_MS);
         }
@@ -680,6 +689,7 @@ export function connectLive(o: LiveOptions): Live {
       }
       attempt = 0;
       o.onState('live');
+      lookBackground(false);
       o.onView(view);
       checkLapse();
     };
@@ -817,6 +827,7 @@ export function connectLive(o: LiveOptions): Live {
       quiet();
       if (timer) clearTimeout(timer);
       if (lapseTimer) clearTimeout(lapseTimer);
+      if (backgroundTimer) clearTimeout(backgroundTimer);
       if (opening) clearTimeout(opening);
       for (const t of terminals.values()) clearTimeout(t.timer);
       for (const w of typed.values()) w.close();

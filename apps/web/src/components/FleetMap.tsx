@@ -8,7 +8,7 @@ import { RoleBadge, roleWords } from './kit/RoleBadge';
 import { useAgentRoles } from './useAgentRole';
 import type { AgentRoleV } from '../net/team';
 import { BoardView } from '../shell/DeferredBoard';
-import { StateBadge } from './StateBadge';
+import { shownState, StateBadge } from './StateBadge';
 import { Icon } from './Icon';
 import { TeamMap } from './TeamMap';
 import type { BoardModel, MachineModel, MessageModel, ProjectLocation } from '../net/view';
@@ -286,7 +286,7 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
     {map.agents.map((agent) => {
       const { x, y } = point(agent);
       const name = visible(agent.name);
-      const state = t(`state-${agent.state}`);
+      const state = shownState(agent).word ?? t(`state-${agent.state}`);
       const machine = grouping === 'projects' ? visible(agent.machineName) : undefined;
       // t-5806: its team role, as a letter on its label and in words for its name and tooltip.
       const role = roles.get(agent.id);

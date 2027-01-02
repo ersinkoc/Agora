@@ -41,6 +41,9 @@ state-working = Çalışıyor
 state-needs-you = Sizi bekliyor
 state-finished = Bitti
 state-idle = Boşta
+state-idle-background = Boşta · arka planda çalışıyor
+state-idle-background-short = Boşta · arka planda
+state-idle-background-tight = Arka planda
 state-unknown = Bilinmiyor
 state-failed = Hatayla bitti
 state-quiet = Çalışıyor, { $minutes } dk'dır sessiz
@@ -5104,12 +5107,15 @@ shell-machines-online-of = { $count } makineden { $online } tanesi çevrimiçi
 # The status bar's live facts (t-3977): the short words, and the name a screen reader says.
 shell-status-working = { $count } çalışıyor
 shell-status-working-name = { $count } ajan çalışıyor
+shell-status-background = { $count } arka planda
+shell-status-background-name = { $count } boştaki ajan arka planda çalışıyor
 count-away = { $count } çevrimdışı
 shell-status-and-away = { $count } ajanın makinesi çevrimdışı
 shell-status-away-name = { $count } ajanın makinesi çevrimdışı
 shell-status-needs = { $count } sizi bekliyor
 # t-17929: the icon bar's ring of agents and what a press on it lists.
 fleet-idle = { $count } boşta
+fleet-idle-background = { $total } boşta, { $count } tanesi arka planda çalışıyor
 fleet-opens = Ajan listesini açar, boştakiler önce
 fleet-none-idle = Boşta ajan yok.
 fleet-away = Makinesi çevrimdışı

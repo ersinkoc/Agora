@@ -93,7 +93,8 @@ Above Health, the **ring of agents** says at a glance how many work and how many
 the agents that work (a full band), stand idle (a thin line) and wait for the person (a thick amber band), so they differ by more than
 colour. Under it are two numbers, working and idle, with their words where the bar has names; over 99 it says "99+". Its accessible
 name says every count, those on an away machine too. Idle is an agent that finished its turn, looked at or not; a plain shell is not
-counted (`fleetPart`, net/fleet.ts). It is grey while the link is down, and not there while no agent runs.
+counted (`fleetPart`, net/fleet.ts). One that is busy in the background stays counted as idle, and the name says so: "4 idle, 1 of them
+busy in the background". It is grey while the link is down, and not there while no agent runs.
 
 - A press lists the agents in the second area, as Health does: idle ones first, the longest idle at the top, each with its machine,
   project, time and last task. It stays while its agents are opened one after the other. With a project open the list can be only that project's.
@@ -213,7 +214,8 @@ Usage**. Changes, Projects, Team chat and Usage are places too, and stay here be
 - Words and dots only (ADR-0024 Amendment D decision 4, slice N2c): each fact is its words led by its state's dot, never an icon. In a
   canvas window the words are the bar's quiet colour and the dot, with a soft halo, carries the state's colour; a flat window (Classic,
   High contrast) keeps today's tones for the words.
-- left: **3 of 4 machines** (Machines, the online dot), **4 working** (Agents, State tab, the working dot; agents that worked when their machine went away are said beside it, "4 working · 1 away", F518767), **3 need you** (Home, the
+- left: **3 of 4 machines** (Machines, the online dot), **4 working** (Agents, State tab, the working dot; agents that worked when their machine went away are said beside it, "4 working · 1 away", F518767; idle agents whose programs still compute are said
+  between the two, "4 working · 1 in the background · 1 away", t-19505), **3 need you** (Home, the
   needs-you dot), **8 unread** (Team chat, words alone), and an install this window started, an update the person asked for, or a
   hand-on this window sent while it lasts (the working dot; built in t-3845 2b; the hand-on in t-4140);
 - right: the plan warning when a plan is near its limit (Usage, the needs-you ring), then the window's own notes (public reach,

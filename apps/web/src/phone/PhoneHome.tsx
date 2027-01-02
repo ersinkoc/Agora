@@ -25,7 +25,7 @@ import { byMachine, moreBack, needsYou, PHONE_DETAILS } from './nav';
 import { useReviews } from '../components/ReviewsWait';
 import { homeReviewItem, needsCount } from '../net/homeQueue';
 import { addressOfPlace } from '../net/placeAddress';
-import { decidableInline, emptyKind } from '../net/fleet';
+import { decidableInline, emptyKind, backgroundCount } from '../net/fleet';
 import { FleetEmpty } from '../components/FleetConsole';
 import { PairCards, PairRecentList, PairWindowControl, type PairingUi } from '../components/Pairing';
 import { modelWords } from '../components/ModelChip';
@@ -68,7 +68,7 @@ function AgentRowButton({ agent: a, doing, onOpen, interrupted }: { agent: Agent
   interrupted?: boolean }) {
   const roles = useAgentRoles();
   return (
-      <button type="button" className={`phone-row phone-row--agent${a.closed ? ' phone-row--closed' : ''} min-w-0 flex-1`} data-phone-failed={endedWithError(a) ? '' : undefined} onClick={() => onOpen(a.id)}>
+      <button type="button" className={`phone-row phone-row--agent${a.closed ? ' phone-row--closed' : ''}${a.background ? ' phone-row--background' : ''} min-w-0 flex-1`} data-phone-failed={endedWithError(a) ? '' : undefined} onClick={() => onOpen(a.id)}>
         <StateAvatar agent={a} size="m" role={roles.get(a.id)} needsYou={a.state === 'needs-you' && !a.closed} />
         <span className="min-w-0 flex-1">
           {/* t-5806: its team role after the name, one letter (the word is its accessible name and tooltip); the name gives way first. */}
@@ -152,7 +152,7 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
   // and a tap on that word brings the first of them into view.
   const failed = fleet.filter((a) => endedWithError(a)).length;
   const failedWord = failed > 0 && t('phone-fleet-failed', { count: failed });
-  const others = fleetWords(useFleetCounts(fleet));
+  const others = fleetWords(useFleetCounts(fleet), backgroundCount(fleet));
   const counts = [failedWord, others].filter(Boolean).join(', ');
   const showFailed = (at: HTMLElement) => {
     const row = at.closest('.phone')?.querySelector<HTMLElement>('[data-phone-failed]');

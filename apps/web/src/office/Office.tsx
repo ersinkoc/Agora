@@ -428,7 +428,7 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
     const what = floor ? agentDoing(entry, floor.tasks, tiles.get(entry.id), max) : undefined;
     if (what) return what;
     // An agent with nothing to do is not at its desk: it takes a break in the garden (the desk the label stands on is empty).
-    if (onBreak(entry, true)) return t('office-on-break');
+    if (onBreak(entry, true) && !entry.background) return t('office-on-break');
     return undefined;
   };
   // Office round 5: a "Just now" row about an agent's state says what it does in it, its desk tag's line, while that state is still its own.
@@ -807,7 +807,7 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
                     <AgentAvatar agentId={entry.id} kind={entry.kind ?? '?'} accent={tile?.accent ?? 'var(--agent-slate)'} size="s" />
                     <span className="office-agent-caption">
                       <Mark state={state} />
-                      <span className="office-agent-words"><span className="office-agent-name"><span>{visible(entry.name)}</span><UnreadMark count={unread} /></span><small>{building.online ? t(stuck ? 'office-stalled' : `state-${state}`) : lastKnown(entry)}{what && <> · <span dir="auto">{visible(what)}</span></>}</small></span>
+                      <span className="office-agent-words"><span className="office-agent-name"><span>{visible(entry.name)}</span><UnreadMark count={unread} /></span><small>{building.online ? entry.background && state === 'idle' ? t('state-idle-background-short') : t(stuck ? 'office-stalled' : `state-${state}`) : lastKnown(entry)}{what && <> · <span dir="auto">{visible(what)}</span></>}</small></span>
                     </span>
                   </button>;
                 })}
@@ -1115,7 +1115,7 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
                         <span className="office-dot" data-state={building.online ? entry.state : 'unknown'} />
                         <span>{visible(entry.name)}<UnreadMark count={officeUnread(tiles.get(entry.id), building.online)} />{!building.online ? <small>{lastKnown(entry)}</small>
                           : what && <small className="truncate" dir="auto" title={visible(what)}>{visible(what)}</small>}</span>
-                        <StateBadge state={building.online ? entry.state : 'unknown'} />
+                        <StateBadge state={building.online ? entry.state : 'unknown'} word={building.online && entry.background ? t('state-idle-background-short') : undefined} />
                       </button>
                     </li>;
                   })}

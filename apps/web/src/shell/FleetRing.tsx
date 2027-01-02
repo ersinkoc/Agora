@@ -4,6 +4,7 @@ import { useLanguage } from '../useLanguage';
 import type { AgentTileModel } from '../model';
 import { agentTasks } from '../net/agentTasks';
 import { badgeText } from '../components/rail';
+import { shownState } from '../components/StateBadge';
 import { fleetParts, fleetPart, type FleetPart } from '../net/fleet';
 import { isolated } from '../components/pairChoice';
 import { SegmentedControl } from '../components/kit/SegmentedControl';
@@ -23,9 +24,12 @@ import { SideHead } from './sideHead';
 
 export type FleetCounts = Record<FleetPart, number>;
 
+/** "4 idle", or "4 idle, 1 of them busy in the background" (t-19505). */
+const idleWords = (count: number, background: number) => (background > 0 ? t('fleet-idle-background', { total: count, count: background }) : t('fleet-idle', { count }));
+
 /** The counts in words: "9 working, 4 idle, 1 needs you, 2 away", the ones that are not zero. */
-export function fleetWords(c: FleetCounts): string {
-  return [c.working > 0 && t('shell-status-working', { count: c.working }), c.idle > 0 && t('fleet-idle', { count: c.idle }),
+export function fleetWords(c: FleetCounts, background = 0): string {
+  return [c.working > 0 && t('shell-status-working', { count: c.working }), c.idle > 0 && idleWords(c.idle, background),
     c.waiting > 0 && t('shell-status-needs', { count: c.waiting }), c.away > 0 && t('count-away', { count: c.away })].filter(Boolean).join(', ');
 }
 
@@ -52,12 +56,12 @@ export function fleetArcs(c: FleetCounts): { part: (typeof PARTS)[number]; at: n
 }
 
 /** The bar's button; nothing while no agent runs. `shown`: its second area is the one on screen. */
-export const FleetRing = memo(function FleetRing({ working, idle, waiting, away, live, shown, onClick }: FleetCounts & { live: boolean; shown: boolean; onClick: () => void }) {
+export const FleetRing = memo(function FleetRing({ working, idle, waiting, away, background = 0, live, shown, onClick }: FleetCounts & { background?: number; live: boolean; shown: boolean; onClick: () => void }) {
   useLanguage();
   const counts = { working, idle, waiting, away };
   const known = working + idle + waiting;
   if (known + away === 0) return null;
-  const words = live ? fleetWords(counts) : t('machine-health-stale', { reason: fleetWords(counts) });
+  const said = fleetWords(counts, background), words = live ? said : t('machine-health-stale', { reason: said });
   // Without the word Agents in front: that is the name of the place in the same bar, and two buttons must not share it.
   const name = words;
   // No number where nobody knows one: every agent's machine is away.
@@ -109,6 +113,7 @@ export function FleetSide({ fleet, boards, now, live, project, onOpen }: {
       <span className="machine-health-row__name"><span aria-hidden className="fleet-row__dot" data-part={fleetPart(a)} /><b dir="auto" className="min-w-0 flex-1 truncate">{visible(a.name)}</b>
         {time && <span className="flex-none text-caption font-normal text-muted">{time}</span>}</span>
       <span className="truncate text-caption text-muted">{where}</span>
+      {a.background && <span className="truncate text-caption" data-fleet-background="">{shownState(a).word}</span>}
       {task && <span dir="auto" className="truncate text-caption" title={visible(task)}>{t('fleet-last-task', { task: visible(task) })}</span>}
     </button>;
   };

@@ -45,7 +45,7 @@ import { resourcesOf, withHistory, type AgentResourcesV } from './agentResources
 import { JOB_CAPABILITY, jobOf, withFigures, withJob, type JobV } from './jobs';
 import { projectNames } from './projectNames';
 import { foldProjectId, sameProject } from '../terminal/typingGrant';
-import { heardCpu, signed, type LifeV } from './agentLife';
+import { heardBackground, heardCpu, nextBackground, restedBackground, settledBackground, signed, type BackgroundV, type LifeV } from './agentLife';
 import { activityOf, saysWhat, shownActivity, type ActivityV } from './activity';
 import { leaderOfLine } from './taskTransfer';
 import { BOUND_PREVIEW_FEEDBACK } from './previewFeedback';
@@ -317,6 +317,8 @@ export interface AgentV {
   resources?: AgentResourcesV;
   // t-13513: when this window last heard a sign of work from it (net/agentLife.ts), while it runs.
   life?: LifeV;
+  // t-19505: whether programs it started still compute while it rests (net/agentLife.ts), from the figures heard live.
+  background?: BackgroundV;
   // ADR-0175 decision 6 (t-6332 slice C): how mail reaches it while it runs, as its machine says it (`AgentSnapshot.mesh_reach`,
   // `AgentReachChanged`): a word (`waiting`, `wake`, `unread`, `none`, ...) and why for `none` (`no_mesh_tool`, ...); words only.
   reach?: { reach: string; reason: string };
@@ -1334,6 +1336,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       const a = v.agents.get(q(e.agentResources.agentId));
       if (a && a.running && a.nodeId === producer) {
         a.resources = withHistory(resourcesOf(e.agentResources), a.resources);
+        a.background = a.resources && heardBackground(a.background, Date.now(), a.resources.cpuPermille, v.nodes.get(producer)?.machine?.cpuCount ?? 0);
         a.life = a.resources ? heardCpu(a.life, Date.now(), a.resources.cpuPermille, v.nodes.get(producer)?.machine?.cpuCount ?? 0) : a.life && { ...a.life, cpuMs: undefined };
       }
       break;
@@ -1378,7 +1381,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         if (a.resumed && a.resumed.state === state) a.sinceMs = a.resumed.sinceMs;
         else if (state !== a.state || !a.sinceMs) a.sinceMs = at;
         a.resumed = undefined;
-        if (a.running && state !== a.state) a.life = signed(a.life, Date.now());
+        if (a.running && state !== a.state) { a.life = signed(a.life, Date.now()); a.background = restedBackground(a.background, Date.now()); }
         a.state = state;
         a.reported = !!e.agentStateChanged.reported;
       }
@@ -1844,6 +1847,19 @@ export function providerOf(kindProvider: string | undefined, model: string, chos
 const surfaceFields = (surface: Surface, ended: boolean) => ({ terminal: surface !== 'chat', ...(surface === 'unknown' ? { surfaceUnknown: true as const } : {}),
   ...(ended && surface !== 'chat' ? { terminalEnded: true as const } : {}) });
 
+/** t-19505: what the passing time decided about agents busy in the background: whether a word changed, and when to look again. */
+export function settleBackground(v: View, now: number): { changed: boolean; nextAt?: number } {
+  let changed = false, nextAt: number | undefined;
+  for (const a of v.agents.values()) {
+    if (!a.background || !a.running || uiState(a.state) !== 'idle') continue;
+    const b = settledBackground(a.background, now);
+    if (b !== a.background) { a.background = b; changed = true; }
+    const at = nextBackground(b);
+    if (at !== undefined && (nextAt === undefined || at < nextAt)) nextAt = at;
+  }
+  return { changed, nextAt };
+}
+
 // `kindRuns`: how a kind runs on a machine (`runsAs` of its reported level), when the window knows it.
 export function tiles(v: View, kindName?: (node: string, kind: string) => string | undefined, kindProvider?: (node: string, kind: string) => string | undefined, kindRuns?: (node: string, kind: string) => 'terminal' | 'chat' | 'adapter' | undefined): AgentTileModel[] {
   const waiting = new Set([...v.approvals.values()].map((a) => a.agentId));
@@ -1934,6 +1950,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       session: a.session,
       ...(a.resources ? { resources: a.resources } : {}),
       ...(a.running && a.life ? { life: a.life } : {}),
+      ...(a.running && state === 'idle' && shownKind !== 'shell' && node?.online && a.background?.on ? { background: true as const } : {}),
       ...(a.running && agentJobs(v, id, a.nodeId) ? { jobs: agentJobs(v, id, a.nodeId) } : {}),
       parentId: a.parentId,
       ...(a.restartable && !a.running && !a.interrupted ? { restartable: a.restartable } : {}),

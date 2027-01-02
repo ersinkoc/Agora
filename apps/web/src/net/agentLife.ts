@@ -49,6 +49,57 @@ export function quietSince(l: LifeV | undefined, now: number, working: boolean, 
   return l.signMs;
 }
 
+// t-19505: an agent whose turn ended while programs it started still compute is no plain "Idle". Read from the same figure, by the same line
+// (`busyCpu`). A node reads every 10 s and says at once what crossed that line: so a figure that stands was read again meanwhile and is
+// still on its side. Two readings in turn decide either way, so the word never flickers.
+
+/** Two rounds of a node's readings (10 s each) and the way here. */
+export const BACKGROUND_MS = 25_000;
+const READ_MS = 10_000;
+
+/** The last figure this window was told live, and how long it stands; a snapshot's is not one, so a window just opened is late, never wrong. */
+export interface BackgroundV {
+  over: boolean;
+  /** Since when this side stands, never before the turn's end; `words`: how many figures in turn said so after it. */
+  since: number;
+  words: number;
+  restMs: number;
+  heardMs: number;
+  /** What the window says now. */
+  on: boolean;
+}
+
+/** A figure arrived. Nothing is kept where the machine's processor count is unknown: no line, no word. */
+export function heardBackground(b: BackgroundV | undefined, now: number, permille: number, cpus: number): BackgroundV | undefined {
+  if (!(cpus > 0)) return undefined;
+  const over = busyCpu(permille, cpus);
+  const silent = !b || now - b.heardMs > UNHEARD_MS;
+  const same = !silent && b.over === over;
+  // The first figure after a turn still holds the turn's own work, and figures that arrive at once (a link that came back) are one.
+  const counts = b && now - b.restMs >= READ_MS && now - b.heardMs >= READ_MS / 2 ? 1 : 0;
+  return settledBackground({
+    over, since: same ? b.since : now, words: (same ? b.words : 0) + counts,
+    restMs: b?.restMs ?? now, heardMs: now, on: !silent && b.on,
+  }, now);
+}
+
+/** Its turn ended, or its state changed in any way: the count starts here. */
+export const restedBackground = (b: BackgroundV | undefined, now: number): BackgroundV | undefined =>
+  b && { ...b, since: now, restMs: now, words: 0, on: false };
+
+/** The same with what the passing time decided. */
+export function settledBackground(b: BackgroundV, now: number): BackgroundV {
+  const sure = b.words >= 2 || now - b.since >= BACKGROUND_MS;
+  const on = now - b.heardMs <= UNHEARD_MS && (sure ? b.over : b.on);
+  return on === b.on ? b : { ...b, on };
+}
+
+/** When time alone changes the word next, or nothing. */
+export function nextBackground(b: BackgroundV): number | undefined {
+  if (b.on) return b.over ? b.heardMs + UNHEARD_MS + 1 : Math.min(b.since + BACKGROUND_MS, b.heardMs + UNHEARD_MS + 1);
+  return b.over && b.words < 2 && b.since + BACKGROUND_MS <= b.heardMs + UNHEARD_MS ? b.since + BACKGROUND_MS : undefined;
+}
+
 // One clock for the page: it runs only while a place that needs it is on the page and the page is in view.
 const TICK_MS = 10_000;
 const listeners = new Set<() => void>();

@@ -44,6 +44,11 @@ state-working = Working
 state-needs-you = Needs you
 state-finished = Finished
 state-idle = Idle
+# t-19505: its turn is over and programs it started still compute; the short one where the long one has no room, the last one on a row
+# of one line beside the agent's name, whose mark says idle.
+state-idle-background = Idle · busy in the background
+state-idle-background-short = Idle · background
+state-idle-background-tight = In background
 state-unknown = Unknown
 state-failed = Ended with an error
 state-quiet = Working, quiet for { $minutes } min
@@ -5465,6 +5470,13 @@ shell-status-working-name =
         [one] { $count } agent working
        *[other] { $count } agents working
     }
+# t-19505: idle agents whose programs still work, between the two.
+shell-status-background = { $count } in the background
+shell-status-background-name =
+    { $count ->
+        [one] { $count } idle agent is busy in the background
+       *[other] { $count } idle agents are busy in the background
+    }
 # F518767: agents that worked when their machine went away, beside the count of those known to work.
 count-away = { $count } away
 shell-status-and-away = { $count } on a machine that is away
@@ -5480,6 +5492,7 @@ shell-status-needs =
     }
 # t-17929: the icon bar's ring of agents and what a press on it lists.
 fleet-idle = { $count } idle
+fleet-idle-background = { $total } idle, { $count } of them busy in the background
 fleet-opens = Opens the list of agents, idle ones first
 fleet-none-idle = No agent is idle.
 fleet-away = Machine is away

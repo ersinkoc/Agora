@@ -78,6 +78,7 @@ export interface AgentTileModel {
   endedMs?: number;
   session?: SessionModel; // ADR-0058, for agents whose adapter reported it
   resources?: import('./net/agentResources').AgentResourcesV; // ADR-0197: what it uses on its machine, while it runs and its node measures
+  background?: true; // t-19505: it is idle, and programs it started still compute
   life?: import('./net/agentLife').LifeV; // t-13513: when this window last heard a sign of work from it
   jobs?: { running: number; waiting: number }; // ADR-0197 (t-12005): its jobs running and waiting on its machine, while it runs; none: no such job
   helpers?: number; // ADR-0197 section 3 (t-12691): the agents it started that run now; none: no such agent

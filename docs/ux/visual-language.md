@@ -129,6 +129,15 @@ one, its logo pale. No ring may turn that the window cannot vouch for: while its
 dashed one too, and the words stay what they last were. In a tile's or a card's head the mark is in the agent's own colour. The state's
 word is written beside it or, where there is no room, in its tooltip and for a screen reader.
 
+**Busy in the background** (t-19505). An agent whose turn is over while programs it started still compute says "Idle · busy in the
+background" ("Idle · background" where that is too long, "In background" on a row of one line beside the name), in Idle's own mark and
+colour: it can take a prompt, and nothing that goes by the state changes. Read from the figure of what it uses (`net/agentLife.ts`): over
+0.15 of one processor core, the line under which a program only waits, for two readings in turn; under it for two, and the word goes. A
+figure that stands 25 s counts as two, since a machine says at once what crossed the line. A program that waits (a download, a sleep, a
+server at rest) uses nothing and reads as plain Idle; so does an agent without a figure, one on a machine that says nothing for two
+minutes, and every agent in a window just opened, until its next figure. It is not told of as finished and idle while it lasts, for
+ten minutes at most, and in the Office it is not stalled.
+
 **Quiet.** A working ring turns only while the agent gives signs of it: an answer, a change of its activity line or its state, or its
 programs use the processor. After two minutes without one the ring stands still in six pieces; the state stays Working. Where its machine
 names the tool that runs, the row says it from then on ("Waiting for inbox_wait, 6 min"); otherwise a chat agent says "Quiet 4 min", and a

@@ -125,6 +125,7 @@ function LineFace({ agent: a, number, role, age, unread, mail }: FaceProps) {
       <LimitChip agent={a} compact fit />
       {mail ? <span className="flex-none text-xs font-normal text-ink" data-agent-mail>{mail}</span> : <Unread count={unread} />}
       {a.state === 'needs-you' ? <span aria-hidden className="agent-state-word" data-shown={shownState(a).state}>{stateWords(a)}</span>
+        : a.background ? <span aria-hidden className="agent-state-word" data-shown="idle" title={stateWords(a)}>{t('state-idle-background-tight')}</span>
         : age && <span aria-hidden className="flex-none text-xs font-normal text-muted" data-agent-age>{age}</span>}
     </span>
     <EndMarks agent={a} />
@@ -132,7 +133,7 @@ function LineFace({ agent: a, number, role, age, unread, mail }: FaceProps) {
 }
 
 const StateLine = ({ agent: a, age }: Pick<FaceProps, 'agent' | 'age'>) =>
-  <span className="flex h-4 min-w-0 items-baseline gap-1.5 text-xs leading-4 font-normal @max-[10rem]:h-auto @max-[10rem]:flex-wrap @max-[10rem]:whitespace-normal" data-agent-state-words>
+  <span className={`flex min-w-0 items-baseline gap-1.5 text-xs leading-4 font-normal ${a.background ? 'flex-wrap whitespace-normal' : 'h-4'} @max-[10rem]:h-auto @max-[10rem]:flex-wrap @max-[10rem]:whitespace-normal`} data-agent-state-words>
     <span className="agent-state-word" data-shown={shownState(a).state}>{stateWords(a)}</span>
     {age && <span className="flex-none text-muted">{age}</span>}
   </span>;
@@ -143,7 +144,7 @@ const DoingLine = ({ agent: a, doing }: { agent: AgentTileModel; doing: string }
 
 /** Card: everything Classic says, and in words the state, since when, and what the agent does or asks. An idle agent keeps two lines. */
 function CardFace({ agent: a, number, role, doing, age, figure, title, old, unread, mail }: FaceProps) {
-  const idle = a.state === 'idle';
+  const idle = a.state === 'idle' && !a.background;
   return <>
     <StateAvatar agent={a} needsYou={a.state === 'needs-you'} />
     <span className="flex min-w-0 flex-1 flex-col gap-0.5" data-agent-lines>
@@ -228,7 +229,7 @@ function TileFace({ agent: a, number, role, age, unread, mail }: FaceProps) {
       <Unread count={unread ?? (mail ? a.unreadMessages : undefined)} />
     </span>
     <span className="grid min-w-0"><NameCell agent={{ ...a, parentName: undefined }} number={number} role={role} /></span>
-    <span className="flex min-w-0 items-baseline gap-1.5 text-xs font-normal" data-agent-state-words><span className="agent-state-word" data-shown={shownState(a).state}>{stateWords(a)}</span>
+    <span className={`flex min-w-0 items-baseline gap-1.5 text-xs font-normal ${a.background ? 'flex-wrap whitespace-normal' : ''}`} data-agent-state-words><span className="agent-state-word" data-shown={shownState(a).state}>{stateWords(a)}</span>
       {age && <span className="min-w-0 truncate text-muted" data-agent-age>{age}</span>}
       {a.parentName && <span data-agent-parent className="flex min-w-0 text-muted" title={t('helper-started-by', { name: visible(a.parentName) })}><Icon name="helper" className="size-3 rtl:-scale-x-100" /><span className="sr-only">{t('helper-started-by', { name: visible(a.parentName) })}</span></span>}</span>
     {context !== undefined && <span className="agent-tile__context" title={t('session-context', { percent: context })}>
@@ -248,7 +249,7 @@ function TableFace({ agent: a, number, role, age, unread, mail, task, machine }:
     <span className="agent-table__row" data-agent-lines>
       <span data-cell="agent" className="flex min-w-0 items-center gap-1.5"><span className="grid min-w-0 flex-1"><NameCell agent={{ ...a, parentName: undefined }} number={number} role={role} /></span>
         <LimitChip agent={a} compact figure /><EndMarks agent={a} /><Unread count={unread ?? (mail ? a.unreadMessages : undefined)} /></span>
-      <span data-cell="state" className="agent-state-word truncate" data-shown={shownState(a).state} title={stateWords(a)} data-agent-state-words>{shownState(a).short ?? stateWords(a)}</span>
+      <span data-cell="state" className="agent-state-word truncate" data-shown={shownState(a).state} title={stateWords(a)} data-agent-state-words>{a.background && a.state === 'idle' ? t('state-idle-background-tight') : shownState(a).short ?? stateWords(a)}</span>
       {cell('time', age)}
       <span data-cell="context" className="tabular-nums" data-warn={(context ?? 0) >= CONTEXT_WARN_PERCENT || undefined} title={context === undefined ? undefined : t('session-context', { percent: context })}>{contextWord(a)}</span>
       {cell('task', task?.task && [task.taskId, visible(plain(task.task, 160))].filter(Boolean).join(' '))}
@@ -270,7 +271,7 @@ const same = (prev: FaceProps & { view: ListView }, next: FaceProps & { view: Li
     && a.parentName === b.parentName && a.model === b.model && a.effort === b.effort
     && a.state === b.state && a.away === b.away && a.closed === b.closed && a.exitCode === b.exitCode
     && a.interrupted === b.interrupted && a.machineId === b.machineId && a.workspaceRef?.node === b.workspaceRef?.node
-    && a.life === b.life && a.jobs?.running === b.jobs?.running && a.terminal === b.terminal
+    && a.background === b.background && a.life === b.life && a.jobs?.running === b.jobs?.running && a.terminal === b.terminal
     && a.activity?.tool === b.activity?.tool && a.activity?.kind === b.activity?.kind
     && ((next.view !== 'detail' && next.view !== 'table') || (prev.machine === next.machine && prev.task?.taskId === next.task?.taskId && prev.task?.task === next.task?.task
       && a.plan?.done === b.plan?.done && a.plan?.total === b.plan?.total && a.resources?.atMs === b.resources?.atMs

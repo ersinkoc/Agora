@@ -48,6 +48,9 @@ export function workingCounts(list: readonly Pick<AgentTileModel, 'state' | 'clo
   for (const a of list) if (a.state === 'working' && !a.closed) c[a.away ? 'away' : 'working']++;
   return c;
 }
+/** t-19505: the idle agents whose started programs still compute. They stay in every count of idle ones; this is said beside it. */
+export const backgroundCount = (list: readonly Pick<AgentTileModel, 'background'>[]): number => list.reduce((n, a) => n + (a.background ? 1 : 0), 0);
+
 /** t-17929, t-17930: what an agent does now, for a glance. `idle`: it runs, its machine is connected, it is not at work and it does not wait
  *  for the person; one that finished its turn and was not looked at yet (`finished` while it runs) stands idle too, and a plain shell never
  *  does (it takes no work). `away`: its machine is away, so nobody knows. None: it ended, or its state is not known. One rule for the
