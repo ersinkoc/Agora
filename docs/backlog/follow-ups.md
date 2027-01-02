@@ -21,6 +21,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   do it. It is met only when the link drops while a sign-in card is open. The window's own offline words (`refused-window-offline`) would
   be true, but `signInErrorWords` does not carry the flag they need.
 
+- **Two losses of the ledger that the start's sweeps do not see** (t-19518, by reading, 2027-01-02). When the ledger, its second copy and
+  everything that tells of a loss are gone at once, the keeper's own note of how many agents it keeps (`run/hold.pid`, or a count it could
+  not write) too, nothing tells that home from a new one: what an agent keeps that still runs in that keeper is swept, and its number is
+  given again. And in a ledger already `partial` from an earlier boot, one more row that cannot be read is not noted as a new loss.
+
+- **Two `agora adapter install` of one adapter at the same moment disturb each other** (t-19517, by reading, 2027-01-02). Each removes every
+  other folder below `adapters/<name>/` once its own is in place, the other's half-made one too, and there is no lock. The one that loses
+  says so and can be run again. A lock on that folder, as the agent installs have, would do.
+
 - **The service's description says the name twice** (t-19516, agent-69, Linux, 2027-01-02). `systemctl status` reads "Starts the Agora Agora service
   when you log in", in Turkish too (`service-description` with `frontdoor-role-hub`). The words stand in the installed unit, so with a change every
   installed unit would differ from what the new version writes: change them together with the next change of the unit itself.

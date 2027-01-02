@@ -282,11 +282,11 @@ pub fn forget_kept_of(data: &Path, agent: &str, run: &[u8; 16]) {
     }
 }
 
-/// At a node's start, once it has taken up the runs the holder kept: every kept file but those of `keep` (the runs it took up with
+/// At a node's start, once it has taken up the runs the holder kept: every kept file but those of agents to `keep` (the runs it took up with
 /// their recipe) goes, a temporary one a crash left included. So at a start the folder holds no more than the agents running. While the
 /// node runs, a run's real end (a stop, its process's own end) removes its file ([`forget_kept_of`]); a node that stops removes
 /// none, since the runs of the agents it lets go go on in the holder.
-pub fn sweep_kept(data: &Path, keep: &[String]) {
+pub fn sweep_kept(data: &Path, keep: impl Fn(&str) -> bool) {
     let Ok(folder) = super::run::kept_folder(data) else {
         return;
     };
@@ -295,7 +295,7 @@ pub fn sweep_kept(data: &Path, keep: &[String]) {
     };
     let mut gone = Vec::new();
     let _ = dir.visit(|item| {
-        if !keep.iter().any(|k| item.name == k.as_str()) {
+        if !item.name.to_str().is_some_and(&keep) {
             gone.push(item.name.clone());
         }
         std::ops::ControlFlow::Continue(())

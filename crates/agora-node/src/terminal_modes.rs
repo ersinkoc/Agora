@@ -215,16 +215,15 @@ pub fn forget(data: &Path, agent: &str) -> std::io::Result<()> {
     }
 }
 
-/// Takes away every file of the folder whose name is not in `live` (an agent that ended while the node was down, a temporary a killed
+/// Takes away every file of the folder whose name is not one to `keep` (an agent that ended while the node was down, a temporary a killed
 /// write left). Only plain files; anything else is left alone.
-pub fn sweep(data: &Path, live: &std::collections::BTreeSet<String>) {
+pub fn sweep(data: &Path, keep: impl Fn(&str) -> bool) {
     let Ok(entries) = std::fs::read_dir(data.join(FOLDER)) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let keep = name.to_str().is_some_and(|n| live.contains(n));
-        if !keep && entry.file_type().is_ok_and(|t| t.is_file()) {
+        if !name.to_str().is_some_and(&keep) && entry.file_type().is_ok_and(|t| t.is_file()) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -305,7 +304,7 @@ mod tests {
         keep(&d, "agent-1", &run, &wrongstack()).unwrap();
         keep(&d, "agent-2", &run, &wrongstack()).unwrap();
         std::fs::write(d.join(FOLDER).join("agent-1.new"), "x").unwrap();
-        sweep(&d, &["agent-1".to_string()].into_iter().collect());
+        sweep(&d, |a| a == "agent-1");
         assert!(read(&d, "agent-1", &run).is_some());
         assert!(read(&d, "agent-2", &run).is_none());
         assert!(!d.join(FOLDER).join("agent-1.new").exists());

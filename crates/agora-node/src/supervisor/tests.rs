@@ -3753,15 +3753,29 @@ mod split_start_tests {
         let (root, data, mut sup, _) = quiet_held("modes-left", 1);
         let folder = data.join("terminal-modes");
         std::fs::create_dir_all(&folder).unwrap();
-        for agent in ["agent-98", "agent-99"] {
+        for agent in ["agent-97", "agent-98", "agent-99"] {
             std::fs::write(folder.join(agent), b"x").unwrap();
         }
-        sup.spare_left(["agent-98".to_string()].into());
+        // t-19518: nor that of one the ledger may have forgotten.
+        sup.spare_left(
+            ["agent-98".to_string()].into(),
+            Arc::new(|id| id == "agent-97"),
+        );
+        // ADR-0197: the same of the kept job recipes, at once.
+        agora_platform::ensure_private_dir(&data).unwrap();
+        let recipes = crate::jobs::run::kept_folder(&data).unwrap();
+        for agent in ["agent-97", "agent-98", "agent-99"] {
+            std::fs::write(recipes.join(agent), b"x").unwrap();
+        }
+        sup.jobs_data = Some(data.clone());
+        sup.sweep_job_envs();
+        assert!(recipes.join("agent-97").exists() && recipes.join("agent-98").exists());
+        assert!(!recipes.join("agent-99").exists());
         let t0 = Instant::now();
         sup.keep_terminal_modes(t0);
         assert!(folder.join("agent-99").exists(), "control: not at once");
         sup.keep_terminal_modes(t0 + Duration::from_secs(60));
-        assert!(folder.join("agent-98").exists());
+        assert!(folder.join("agent-97").exists() && folder.join("agent-98").exists());
         assert!(!folder.join("agent-99").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -5839,7 +5853,7 @@ mail = "stop"
         assert!(!data.join("jobs/env/agent-2").exists());
         // The start's sweep keeps only the runs taken up with their recipe, and a crash's leftover goes.
         std::fs::write(data.join("jobs/env/.agent-5.tmp"), b"x").unwrap();
-        crate::jobs::env::sweep_kept(&data, &next.bound_agents());
+        crate::jobs::env::sweep_kept(&data, |a| next.bound_agents().iter().any(|b| b == a));
         let left: Vec<String> = std::fs::read_dir(data.join("jobs/env"))
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())

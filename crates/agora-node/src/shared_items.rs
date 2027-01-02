@@ -1666,8 +1666,8 @@ impl SharedItems {
     }
 
     /// ADR-0122 Amendment B decision 6: at the node's start, every Codex plugin folder this node wrote for an agent it no longer runs or
-    /// holds (`keep`, its agents' ids) is removed. A folder another node wrote is never on this node's list, so it stays.
-    pub fn sweep_codex_plugins(&self, keep: &BTreeSet<String>) {
+    /// holds (not one to `keep`) is removed. A folder another node wrote is never on this node's list, so it stays.
+    pub fn sweep_codex_plugins(&self, keep: impl Fn(&str) -> bool) {
         let _guard = self.codex_lock.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(mut written) = self.codex_written() else {
             crate::log_line!(
@@ -1681,7 +1681,7 @@ impl SharedItems {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .and_then(|n| n.strip_prefix(CODEX_PLUGIN_PREFIX));
-            if agent.is_some_and(|a| keep.contains(a)) {
+            if agent.is_some_and(&keep) {
                 return true;
             }
             if !codex_plugin_dir_ok(p) {
@@ -4061,8 +4061,7 @@ mod tests {
         }
         let foreign = cache.join("shared-with-agents-agent-4");
         std::fs::create_dir_all(foreign.join("0123456789abcdef")).unwrap();
-        let keep: BTreeSet<String> = ["agent-3".to_string(), "agent-9".to_string()].into();
-        s.sweep_codex_plugins(&keep);
+        s.sweep_codex_plugins(|a| a == "agent-3" || a == "agent-9");
         assert!(!cache.join("shared-with-agents-agent-2").exists());
         assert!(cache.join("shared-with-agents-agent-3").exists());
         assert!(
@@ -4075,7 +4074,7 @@ mod tests {
         );
         // The list survives the node: a new start reads it.
         let again = open(&d.join("data"), SharePolicy::default());
-        again.sweep_codex_plugins(&BTreeSet::new());
+        again.sweep_codex_plugins(|_| false);
         assert!(!cache.join("shared-with-agents-agent-3").exists());
         assert!(foreign.exists());
         let _ = std::fs::remove_dir_all(&d);
@@ -4124,11 +4123,11 @@ mod tests {
                 vec![plugin.clone()],
                 "kept to try again"
             );
-            s.sweep_codex_plugins(&BTreeSet::new());
+            s.sweep_codex_plugins(|_| false);
             assert_eq!(s.codex_written().unwrap(), vec![plugin.clone()]);
             lock(0o700);
         }
-        s.sweep_codex_plugins(&BTreeSet::new());
+        s.sweep_codex_plugins(|_| false);
         assert!(!plugin.exists());
         assert!(s.codex_written().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&d);

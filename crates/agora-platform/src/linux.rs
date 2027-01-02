@@ -4612,13 +4612,23 @@ fn job_unit_node(unit: &str) -> Option<u32> {
 
 /// Whether node process `pid` still holds a job scope whose members are `members`: it runs, and started no later than the oldest of
 /// them (a process number used again by a later process is not that node). Both starts are clock ticks since boot
-/// (`/proc/<pid>/stat`), one clock that a step of the wall clock never moves. `false` when no member's start can be read.
+/// (`/proc/<pid>/stat`), one clock that a step of the wall clock never moves. Where a member's start cannot be told, whose it is cannot
+/// either, and it counts as held: one that is there without a start, and a 0, the system's word for one outside this process's own pid
+/// namespace. So does a scope whose members have all ended since: nothing is left to end.
 fn node_holds(pid: u32, members: &[u32]) -> bool {
     if pid == std::process::id() {
         return true;
     }
-    let Some(oldest) = members.iter().filter_map(|m| start_time(*m)).min() else {
-        return false;
+    let mut oldest = None;
+    for m in members {
+        match began(*m) {
+            Some(t) => oldest = Some(oldest.map_or(t, |o: u64| o.min(t))),
+            None if *m == 0 || std::path::Path::new(&format!("/proc/{m}")).exists() => return true,
+            None => {}
+        }
+    }
+    let Some(oldest) = oldest else {
+        return true;
     };
     start_time(pid).is_some_and(|node| node <= oldest)
 }
@@ -5281,8 +5291,8 @@ mod scope_tests {
     }
 
     /// ADR-0197: a node holds a job scope only when it started no later than the scope's oldest member, read in one clock (ticks
-    /// since boot): a number used again by a process that started after the member is not that node, and one with no member whose
-    /// start can be read holds nothing.
+    /// since boot): a number used again by a process that started after the member is not that node. One without a member counts as
+    /// held: nothing is left to end.
     #[test]
     fn a_node_holds_a_scope_only_when_it_started_before_its_members() {
         let sleep = || {
@@ -5300,7 +5310,7 @@ mod scope_tests {
         assert!(node_holds(first.id(), &[member.id()]));
         assert!(!node_holds(later.id(), &[member.id()]));
         assert!(!node_holds(4_194_399, &[member.id()]));
-        assert!(!node_holds(first.id(), &[]));
+        assert!(node_holds(first.id(), &[]));
         assert!(
             node_holds(std::process::id(), &[]),
             "this node always holds its own"
@@ -5419,6 +5429,18 @@ mod scope_tests {
         let _ = mine.wait();
         let _ = job_scope_ended_by_memory(&mine_unit, std::time::Duration::ZERO);
         first && ended >= 1
+    }
+
+    /// t-19518: what cannot be told is not an orphan: a member outside this pid namespace (0), and members that have all ended since.
+    #[test]
+    fn a_job_scope_whose_members_cannot_be_told_is_left_alone() {
+        // Above the largest pid Linux gives: no such process, so a node that is gone.
+        let gone = (1 << 22) + 1;
+        let me = std::process::id();
+        assert!(!node_holds(gone, &[me]), "control: an orphan's job");
+        assert!(node_holds(gone, &[me, 0]));
+        assert!(node_holds(gone, &[0]));
+        assert!(node_holds(gone, &[gone]), "nothing left to end");
     }
 
     /// ADR-0197: a job's unit is always one the look-ups take: `agora-job-` put before a name without it, cut to 200 characters before

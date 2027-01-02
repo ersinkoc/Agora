@@ -159,6 +159,17 @@ impl Node {
         // Only a process that catches stop requests (`agora node`) ever has one.
         ledger.stops_when(crate::stop_or_shutdown);
         events.set_ledger(Arc::clone(&ledger));
+        // t-19518: a keeper that runs and keeps agents, by the note it wrote of itself, says that a home without a ledger is not a new one.
+        let keeper_home =
+            (holder.as_ref().map(|setup| setup.home.clone())).or_else(|| super::node_home(cfg));
+        if keeper_home.is_some_and(|home| {
+            (crate::holder_note::Place::ALL.into_iter()).any(|place| {
+                crate::holder_note::read_identity(&home, place)
+                    .is_some_and(|(_, _, agents)| agents > 0)
+            })
+        }) {
+            ledger.keeper_runs_here(now_ms());
+        }
         // ADR-0079: hello to the agents' holders, answered while the start goes on; what they keep is taken up further down.
         let holder = holder.map(|setup| {
             let hub = Arc::new(crate::holder::HolderHub::new(setup));
@@ -575,7 +586,10 @@ impl Node {
             ledger.forget_kept_except(&keep);
             // ADR-0118 step 4: a hooks file left by a node that ended without its agents' ends (a crash, a kill) goes now; the agents
             // taken up keep theirs (they were started naming it).
-            sweep_hooks_files(&cfg.data_dir.join("hooks"), &keep);
+            // t-19518: and those of an agent the ledger may have forgotten, here and in every sweep below.
+            sweep_hooks_files(&cfg.data_dir.join("hooks"), |id| {
+                keep.contains(&id) || ledger.may_have_forgotten(id)
+            });
             // Only in this node's own home: a worktree folder chosen by the person may be another node's too, whose agents have the
             // same names. And only by a whole ledger: one that could not be read knows nobody, also not the agents that can be resumed.
             if ledger.knows_all() && cfg.worktree_root.parent() == cfg.data_dir.parent() {
@@ -585,7 +599,11 @@ impl Node {
             }
             // ADR-0197: the runs taken up above (the holder's take-up is the only path that gives the supervisor a run at a start; the
             // t-6465 adoption only records a process in the ledger) have their kept job recipes; every other agent's kept recipe goes.
-            sup.spare_left(runs_on.clone());
+            let forgotten = Arc::clone(&ledger);
+            sup.spare_left(
+                runs_on.clone(),
+                Arc::new(move |id: &str| forgotten.may_have_forgotten(id)),
+            );
             sup.sweep_job_envs();
         }
         // t-6322 (ADR-0167 Amendment B): runs that ended by itself are dormant for mail again, their kept inboxes put back first; before
@@ -1055,7 +1073,9 @@ impl Node {
         }
         if let Some(kept) = chat.kept() {
             kept.sweep(|agent| {
-                closed.contains(agent) || taken_up.iter().any(|(id, _)| id.as_str() == agent)
+                closed.contains(agent)
+                    || taken_up.iter().any(|(id, _)| id.as_str() == agent)
+                    || ledger.may_have_forgotten(agent)
             });
         }
         let git_wake = Arc::new(crate::nudge::Nudge::default());
@@ -1314,15 +1334,17 @@ impl Node {
             // ADR-0199: only the agents taken up from the holder keep their image files, and those left in it (t-18809).
             let attachments = crate::attachments::Store::new(cfg.data_dir.clone());
             attachments.sweep(|id| {
-                runs_on.contains(id) || agents.iter().any(|a| a.running && a.id.as_str() == id)
+                runs_on.contains(id)
+                    || agents.iter().any(|a| a.running && a.id.as_str() == id)
+                    || ledger.may_have_forgotten(id)
             });
             let _ = events.attachments.set(attachments);
             // ADR-0122 Amendment B decision 6: a Codex plugin folder this node wrote for an agent it no longer has goes.
-            shared.sweep_codex_plugins(
-                &(agents.iter().map(|v| v.id.as_str().to_string()))
-                    .chain(runs_on.iter().cloned())
-                    .collect(),
-            );
+            shared.sweep_codex_plugins(|id| {
+                runs_on.contains(id)
+                    || agents.iter().any(|v| v.id.as_str() == id)
+                    || ledger.may_have_forgotten(id)
+            });
             let running: Vec<(String, [u8; 16], String, String)> = agents
                 .into_iter()
                 .filter(|v| v.running)

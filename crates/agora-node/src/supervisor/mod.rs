@@ -187,6 +187,9 @@ pub type SkillsProbe = Box<dyn Fn(&str, &[String]) -> bool + Send>;
 /// Undoes the launch hook for an agent whose start then failed (its mesh endpoint would otherwise stay registered).
 pub type AbortHook = Box<dyn Fn(&AgentId) + Send>;
 
+/// t-19518: whether an id may be an agent the node's ledger forgot ([`crate::ledger::Ledger::may_have_forgotten`]).
+pub(crate) type Forgotten = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 type RunHook = Box<dyn Fn(&AgentId, &str, Option<[u8; 16]>) + Send>;
 
 /// t-6465: told of every terminal agent's process as it is spawned (the agent, its pid and a time in ms just before the spawn), before
@@ -2542,6 +2545,8 @@ pub struct Supervisor {
     modes_swept: bool,
     /// t-18809: [`Supervisor::spare_left`].
     left_running: std::collections::BTreeSet<String>,
+    /// t-19518: whether an id may be an agent the node's ledger forgot ([`Supervisor::spare_left`]).
+    forgotten: Forgotten,
     /// t-574: the account each agent's current launch uses (`""`: none), as [`Self::note_account`] records it; read into [`AgentView`].
     launched_accounts: std::sync::Mutex<BTreeMap<AgentId, String>>,
     /// ADR-0134 decision 4 (M3.10): the account the start being made uses, set and cleared around it by the caller.
@@ -2776,6 +2781,7 @@ impl Supervisor {
             modes_first: None,
             modes_swept: false,
             left_running: std::collections::BTreeSet::new(),
+            forgotten: Arc::new(|_| false),
             launched_accounts: std::sync::Mutex::default(),
             next_account: None,
             next_session: None,

@@ -873,13 +873,13 @@ const STOP_ROUND_WAIT: Duration = Duration::from_secs(5);
 /// t-6322 (ADR-0167 Amendment B): how often the resume for mail looks at what came for dormant agents.
 const MAIL_RESUME_EVERY: Duration = Duration::from_secs(1);
 
-/// ADR-0118 step 4: removes every agent's hooks file in `dir` ([`crate::supervisor::hooks_file_agent`]) but those of `keep`. A file a
-/// grant still holds stays, and goes with a later removal.
-fn sweep_hooks_files(dir: &Path, keep: &[&str]) {
+/// ADR-0118 step 4: removes every agent's hooks file in `dir` ([`crate::supervisor::hooks_file_agent`]) but those of agents to
+/// `keep`. A file a grant still holds stays, and goes with a later removal.
+fn sweep_hooks_files(dir: &Path, keep: impl Fn(&str) -> bool) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = e.file_name();
         let agent = name.to_str().and_then(crate::supervisor::hooks_file_agent);
-        if agent.is_some_and(|a| !keep.contains(&a)) {
+        if agent.is_some_and(|a| !keep(a)) {
             let _ = std::fs::remove_file(e.path());
         }
     }

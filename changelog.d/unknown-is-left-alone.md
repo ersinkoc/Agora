@@ -1,0 +1,1 @@
+- When a machine's record of its agents cannot be read at a start, what an agent that may still run keeps on disk is no longer removed.

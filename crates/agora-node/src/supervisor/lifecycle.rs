@@ -1003,13 +1003,11 @@ impl Supervisor {
         self.modes_rest.retain(|id, _| held(id));
         if !self.modes_swept && now.saturating_duration_since(first) >= SWEEP_AFTER {
             self.modes_swept = true;
-            let live = agents
-                .keys()
-                .filter(|id| held(id))
-                .map(|id| id.as_str().to_string())
-                .chain(self.left_running.iter().cloned())
-                .collect();
-            crate::terminal_modes::sweep(data, &live);
+            crate::terminal_modes::sweep(data, |name| {
+                agents.keys().any(|id| id.as_str() == name && held(id))
+                    || self.left_running.contains(name)
+                    || (self.forgotten)(name)
+            });
         }
     }
 

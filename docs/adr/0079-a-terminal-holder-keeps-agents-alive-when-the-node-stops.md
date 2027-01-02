@@ -297,6 +297,8 @@ withdrawn start grant; both files damaged; a clean-up that removes nothing after
   took the agents up therefore leaves decision 3's condition in force for the next one.
 - A ledger made from a copy says `"partial": true` from then on, so decision 5 holds at every later start too, not only at the first. Only the
   sweeps that need a whole ledger stay off; an agent known to have ended is cleaned up as before.
+- t-19518: a start that finds the ledger lost notes the boot in it (`lost_boot`). What is kept under an agent the ledger does not list is
+  left alone within that boot, since that agent may run on in a keeper that did not answer, and is swept as usual after it.
 - A withdrawn start grant still counts as withdrawn (`start_grants.rs`, a test of its own), so such an entry is taken up like any other.
 - `version` in both files is still 1.
 

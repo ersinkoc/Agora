@@ -764,6 +764,18 @@ impl InboxStore {
         unread
     }
 
+    /// The runs that have a file here.
+    pub(crate) fn runs(&self) -> Vec<[u8; 16]> {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter_map(|e| run_of(&e.path()))
+            .filter_map(|name| crate::ledger::hex_run(&name))
+            .collect()
+    }
+
     /// The unread items of the run file `name` (see [`Self::unread_of_swept`]). `agent`, when the caller knows whose run it is, is the
     /// run's: its own items then do not count toward the ones in doubt of a mark kept alone ([`Self::unread_of_run`]). A file the
     /// sweep goes to tell of has no agent at hand, and counts every item of an unread kind there, as before.

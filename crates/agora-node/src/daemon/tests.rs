@@ -4200,7 +4200,7 @@ pub(super) mod announce_tests {
         for f in ["agent-1.json", "agent-2.json", "notes.txt", leaf1, leaf2] {
             std::fs::write(hooks.join(f), "{}").unwrap();
         }
-        sweep_hooks_files(&hooks, &["agent-2"]);
+        sweep_hooks_files(&hooks, |a| a == "agent-2");
         assert!(!hooks.join("agent-1.json").exists() && !hooks.join(leaf1).exists());
         assert!(hooks.join("agent-2.json").exists() && hooks.join("notes.txt").exists());
         // t-10581 S3: a confined Windows run's file of a kept agent is kept with it.
@@ -6754,6 +6754,94 @@ mod rest_tests {
             took >= PASTE_WAIT && took < Duration::from_secs(10),
             "{took:?}"
         );
+    }
+
+    /// t-19518: after the ledger was lost, a start leaves everything kept under the name of an agent it does not list: that agent may run
+    /// on in a keeper that did not answer. With a whole ledger, once the machine started again since the loss, or in a home that never had a
+    /// ledger, the same files go; where such a home has a keeper that keeps agents, its ledger was lost.
+    #[test]
+    fn a_start_on_a_lost_ledger_takes_nothing_of_an_agent_it_does_not_know() {
+        let left = |name: &str, lost: bool, earlier_boot: Option<String>| {
+            let root =
+                std::env::temp_dir().join(format!("agora-forgot-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let data = root.join("data");
+            agora_platform::ensure_private_dir(&root).unwrap();
+            agora_platform::ensure_private_dir(&data).unwrap();
+            let plugin = root.join("codex/plugins/cache/agora-shared/shared-with-agents-agent-7");
+            let sessions = data.join(crate::ledger::LEDGER_DIR);
+            let files = [
+                sessions.join("kept-agent-7.pb"),
+                data.join("hooks/agent-7.json"),
+                data.join("inboxes").join("5a".repeat(16)),
+                data.join("transcripts/agent-7.prompts.json"),
+                crate::attachments::folder(&data, "agent-7")
+                    .unwrap()
+                    .real_path()
+                    .unwrap()
+                    .join("a.png"),
+                plugin.join("0123456789abcdef/x"),
+            ];
+            for f in &files {
+                std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+                std::fs::write(f, "{}").unwrap();
+            }
+            let shared = data.join(crate::shared_items::DIR);
+            std::fs::create_dir_all(&shared).unwrap();
+            let written = serde_json::to_string(&[&plugin]).unwrap();
+            std::fs::write(shared.join("codex-plugins.json"), written).unwrap();
+            if !name.starts_with("none") {
+                // A whole one that lists nobody.
+                drop(crate::ledger::Ledger::open(&data, 1).unwrap());
+            }
+            if let Some(agents) = name.strip_prefix("none-keeper-") {
+                // The note a keeper writes of itself; this process stands in for it.
+                let me = std::process::id();
+                let started = agora_platform::process_start_time(me).unwrap();
+                let note = crate::holder_note::info_path(&root, crate::holder_note::Place::First);
+                agora_platform::ensure_private_dir(note.parent().unwrap()).unwrap();
+                std::fs::write(note, format!("{me} {started} {agents}")).unwrap();
+            }
+            if lost {
+                let _ = std::fs::remove_file(sessions.join(crate::ledger::LEDGER_COPY_FILE));
+                std::fs::write(sessions.join(crate::ledger::LEDGER_FILE), b"{not json").unwrap();
+            }
+            if let Some(earlier) = earlier_boot {
+                drop(crate::ledger::Ledger::open(&data, 1_800_000_000_000).unwrap());
+                let file = sessions.join(crate::ledger::LEDGER_FILE);
+                let mut v: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+                v["lost_boot"] = earlier.into();
+                std::fs::write(&file, v.to_string()).unwrap();
+            }
+            let node = Node::start(&NodeConfig {
+                resume_all: false,
+                node_id: "n".into(),
+                socket: root.join("n.sock"),
+                data_dir: data.clone(),
+                worktree_root: root.join("worktrees"),
+                manifests_dir: crate::supervisor::fake_agent_bin::guarded_manifests(
+                    root.join("manifests"),
+                ),
+                projects: vec![],
+                limits: Default::default(),
+            })
+            .unwrap();
+            let left = files.map(|f| f.exists());
+            drop(node);
+            let next = crate::ledger::Ledger::open(&data, 3).unwrap().next_id();
+            assert_eq!(next == 1, !lost && name != "none-keeper-1", "{name} {next}");
+            let _ = std::fs::remove_dir_all(&root);
+            left
+        };
+        assert_eq!(left("whole", false, None), [false; 6], "control");
+        assert_eq!(left("none", false, None), [false; 6], "a new home");
+        assert_eq!(left("none-keeper-0", false, None), [false; 6], "still new");
+        assert_eq!(left("none-keeper-1", false, None), [true; 6]);
+        assert_eq!(left("lost", true, None), [true; 6]);
+        if let Some(earlier) = crate::ledger::earlier_boot() {
+            assert_eq!(left("lost-before", true, Some(earlier)), [false; 6]);
+        }
     }
 
     fn a_dropped_node_is_gone_soon(tag: &str, after: Duration) {

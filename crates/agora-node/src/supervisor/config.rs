@@ -2104,8 +2104,14 @@ impl Supervisor {
     }
 
     /// t-18809: the agents this node's start left running in a keeper that did not answer: what their runs keep on disk is not swept.
-    pub(crate) fn spare_left(&mut self, agents: std::collections::BTreeSet<String>) {
+    /// t-19518: nor is what an agent keeps that the node's ledger may have `forgotten`.
+    pub(crate) fn spare_left(
+        &mut self,
+        agents: std::collections::BTreeSet<String>,
+        forgotten: super::Forgotten,
+    ) {
         self.left_running = agents;
+        self.forgotten = forgotten;
     }
 
     /// t-18809: an agent of [`Self::spare_left`] was stopped or forgotten before any start took it up: no event of this supervisor says
@@ -2136,13 +2142,14 @@ impl Supervisor {
         let Some(data) = self.jobs_data.as_deref() else {
             return;
         };
-        let mut keep = self
+        let keep = self
             .job_env
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .bound_agents();
-        keep.extend(self.left_running.iter().cloned());
-        crate::jobs::env::sweep_kept(data, &keep);
+        crate::jobs::env::sweep_kept(data, |id| {
+            keep.iter().any(|k| k == id) || self.left_running.contains(id) || (self.forgotten)(id)
+        });
     }
 
     /// ADR-0197: an adapter's plan, its jobs' recipe noted first (every adapter launch is planned here: a start, a restart, a resume).

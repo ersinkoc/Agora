@@ -400,6 +400,9 @@ struct State {
     copy_named: HashMap<String, (u32, u64, String)>,
     /// ADR-0079 Amendment A: made from the second copy at some start, so an agent it does not list may still be one of this node's.
     partial: bool,
+    /// t-19518: the boot ([`agora_platform::boot_id`]) in which a start last found that the ledger may miss an agent. Empty: it misses none,
+    /// or the boot could not be told.
+    lost_boot: String,
     copied: Copied,
     /// ADR-0060 Amendment D: the folder has [`LATE_FILE`]; it did not take that name when it should have, said in the log once.
     late: bool,
@@ -741,6 +744,10 @@ pub struct Ledger {
     path: Option<PathBuf>,
     /// See [`Self::knows_all`].
     whole: bool,
+    /// t-19518: not whole, and the machine was not surely restarted since the loss was found: an agent it forgot may still run.
+    may_forget: Arc<std::sync::atomic::AtomicBool>,
+    /// Opened with no ledger and no sign that there was one.
+    new_home: bool,
     state: Arc<Mutex<State>>,
     /// Held through a whole write (snapshot, temporary file, rename): two writers never share the temporary file, and the newer
     /// snapshot is always the one left on disk. Taken before `state`, never after it.
@@ -1550,10 +1557,23 @@ pub(crate) fn broken(data_dir: &Path) -> Option<PathBuf> {
     matches!(read_ledger(&path), Ok(None)).then_some(path)
 }
 
+/// A boot of this system before this one, as [`agora_platform::boot_id`] writes them; `None` where it cannot say this one.
+#[cfg(test)]
+pub(crate) fn earlier_boot() -> Option<String> {
+    let now = agora_platform::boot_id()?;
+    let (system, value) = now.split_once(':')?;
+    let value = match value.parse::<u32>() {
+        Ok(n) => n.checked_sub(1)?.to_string(),
+        Err(_) => "0b1f3c52-9f0e-4c55-8d2a-3e6f0a7c1d11".into(),
+    };
+    Some(format!("{system}:{value}"))
+}
+
 /// Takes in what `v` holds; whether every row of it was read, and none is known to be missing.
 fn take_in(state: &mut State, v: &Value) -> bool {
     state.next_id = state.next_id.max(number(v, "next_id"));
     state.partial |= flag(v, "partial");
+    state.lost_boot = field(v, "lost_boot");
     let rows = v.get("entries").and_then(Value::as_array);
     for e in rows.into_iter().flatten().filter_map(Entry::from_json) {
         state.entries.insert(e.agent_id.clone(), e);
@@ -1572,6 +1592,8 @@ impl Ledger {
         Self {
             path: None,
             whole: false,
+            may_forget: Arc::default(),
+            new_home: false,
             state: Arc::new(Mutex::new(State {
                 next_id: 1,
                 ..State::default()
@@ -1597,6 +1619,8 @@ impl Ledger {
         let mut complete = false;
         let aside = format!("{LEDGER_FILE}.unreadable-");
         let mut lost = false;
+        // No ledger and no sign that there was one: a new home, unless a keeper runs there ([`Self::keeper_runs_here`]).
+        let mut new_home = false;
         match read_ledger(&path) {
             Ok(Some(v)) => complete = take_in(&mut state, &v),
             Ok(None) => {
@@ -1607,10 +1631,12 @@ impl Ledger {
                 lost = true;
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                new_home = true;
                 // Stopped after an unreadable one was set aside and before the new one was written: the ids it gave are not known here.
                 for f in std::fs::read_dir(&dir)? {
                     if f?.file_name().to_string_lossy().starts_with(&aside) {
                         state.next_id = now_ms / 1000;
+                        new_home = false;
                     }
                 }
                 lost = true;
@@ -1619,10 +1645,26 @@ impl Ledger {
         }
         if lost {
             from_the_copy(&dir.join(LEDGER_COPY_FILE), &mut state, now_ms)?;
+            new_home &= !state.partial;
         }
         let whole = complete
             && std::fs::read_dir(&dir)?
                 .all(|f| f.is_ok_and(|f| !f.file_name().to_string_lossy().starts_with(&aside)));
+        // A loss found at this start is of this boot. So is one whose note is neither this boot nor surely an earlier one: none (an older
+        // Agora's ledger), one that does not read, or a count the system began anew.
+        let boot = agora_platform::boot_id().unwrap_or_default();
+        if whole || new_home {
+            state.lost_boot.clear();
+        } else if lost
+            || (!complete && !state.partial)
+            || (!boot.is_empty()
+                && state.lost_boot != boot
+                && !agora_platform::restarted_since(&state.lost_boot, &boot))
+        {
+            state.lost_boot.clone_from(&boot);
+        }
+        let may_forget =
+            !whole && !new_home && !agora_platform::restarted_since(&state.lost_boot, &boot);
         // The file goes back to its other name once the marks are written (the flush below).
         state.late = std::fs::symlink_metadata(dir.join(LATE_FILE)).is_ok();
         let late = state.late;
@@ -1640,6 +1682,8 @@ impl Ledger {
         let ledger = Self {
             path: Some(path),
             whole,
+            may_forget: Arc::new(may_forget.into()),
+            new_home,
             state: Arc::new(Mutex::new(state)),
             write: Arc::new(Mutex::new(())),
         };
@@ -1665,6 +1709,39 @@ impl Ledger {
     /// one lies beside it that could not be read (damaged, or a newer Agora's), whose agents nobody here knows.
     pub(crate) fn knows_all(&self) -> bool {
         self.whole
+    }
+
+    /// t-19518: whether an agent that is not in the ledger may still run, in a keeper that did not answer: the ledger is not whole
+    /// ([`Self::knows_all`]) and that was found since the machine last started. What ran before that start runs no more, so a loss does not
+    /// keep what is left of forgotten agents for good. A home with no ledger and no sign of one is a new one, which forgot nobody.
+    pub(crate) fn may_forget(&self) -> bool {
+        self.may_forget.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// A keeper from before this start keeps agents in this home, so a home that looked new is not: its ledger was lost without a trace, and is
+    /// treated as one that could not be read, also in where its agents' numbers go on. Before anything is swept or any number given.
+    pub(crate) fn keeper_runs_here(&self, now_ms: u64) {
+        if !self.new_home {
+            return;
+        }
+        {
+            let mut st = self.st();
+            st.partial = true;
+            st.lost_boot = agora_platform::boot_id().unwrap_or_default();
+            st.next_id = st.next_id.max(now_ms / 1000);
+            st.dirty = true;
+        }
+        self.may_forget
+            .store(true, std::sync::atomic::Ordering::Release);
+        if let Err(e) = self.flush() {
+            // Operational log, not UI text. Tried again with the next write.
+            crate::log_line!("ledger: its loss is not noted yet: {e}");
+        }
+    }
+
+    /// Whether `id` may be such an agent ([`Self::may_forget`]): what is kept under its name is left alone.
+    pub(crate) fn may_have_forgotten(&self, id: &str) -> bool {
+        self.may_forget() && crate::agent_socket::is_agent_id(id) && self.get(id).is_none()
     }
 
     /// The number the node's next agent id must start from, so an id is never given twice across restarts (an interrupted
@@ -3028,6 +3105,8 @@ impl Ledger {
         let ledger = Ledger {
             path: self.path.clone(),
             whole: self.whole,
+            may_forget: Arc::clone(&self.may_forget),
+            new_home: self.new_home,
             state: Arc::clone(&self.state),
             write: Arc::clone(&self.write),
         };
@@ -3145,7 +3224,8 @@ impl Ledger {
         left.into_iter().map(|e| e.agent_id).collect()
     }
 
-    /// Removes kept session files from earlier processes at startup, keeping those of agents just taken up from the holder.
+    /// Removes kept session files from earlier processes at startup, keeping those of agents just taken up from the holder and those of
+    /// agents it may have forgotten ([`Self::may_have_forgotten`]).
     /// Failed removals stay pending while this node runs, so those files cannot be read back.
     pub fn forget_kept_except(&self, keep: &[&str]) {
         let Some(dir) = self.path.as_ref().and_then(|p| p.parent()) else {
@@ -3172,7 +3252,7 @@ impl Ledger {
             else {
                 continue;
             };
-            if !keep.contains(&agent) {
+            if !keep.contains(&agent) && !self.may_have_forgotten(agent) {
                 let removed = remove_kept_file(&f.path());
                 let mut st = self.st();
                 st.kept.remove(agent);
@@ -3294,8 +3374,13 @@ fn ledger_bytes(st: &State) -> io::Result<Vec<u8>> {
     let head = b"{\"entries\":[";
     // ADR-0079 Amendment A: said only when it is so, so every other ledger stays as it was.
     let partial = if st.partial { "\"partial\":true," } else { "" };
+    let lost = if st.lost_boot.is_empty() {
+        String::new()
+    } else {
+        format!("\"lost_boot\":{},", Value::from(st.lost_boot.as_str()))
+    };
     let tail = format!(
-        "],\"next_id\":{},{partial}\"version\":{VERSION}}}",
+        "],\"next_id\":{},{partial}{lost}\"version\":{VERSION}}}",
         st.next_id
     );
     let mut entries = st
@@ -7091,6 +7176,75 @@ mod tests {
             l.observe(&started("agent-2", "/wt/a", ""), now);
             assert!(!l.get("agent-2").unwrap().from_copy);
         }
+    }
+
+    /// t-19518: an agent a lost ledger forgot may run on only until the machine starts again: the boot of the loss is kept with it.
+    #[test]
+    fn a_lost_ledger_may_have_forgotten_an_agent_only_within_the_boot_of_the_loss() {
+        let now = 1_800_000_000_000;
+        let forgot = |l: &Ledger| (l.knows_all(), l.may_have_forgotten("agent-7"));
+        for copy in [true, false] {
+            let dir = temp(&format!("lost-boot-{copy}"));
+            drop(with_two_agents(&dir));
+            assert_eq!(forgot(&Ledger::open(&dir, now).unwrap()), (true, false));
+            let file = sessions(&dir, LEDGER_FILE);
+            std::fs::write(&file, b"{not json").unwrap();
+            if !copy {
+                std::fs::remove_file(sessions(&dir, LEDGER_COPY_FILE)).unwrap();
+            }
+            let l = Ledger::open(&dir, now).unwrap();
+            assert_eq!(forgot(&l), (false, true));
+            assert_eq!(l.may_have_forgotten("agent-1"), !copy, "one it lists");
+            assert!(!l.may_have_forgotten("notes"), "no agent's name");
+            drop(l);
+            assert_eq!(forgot(&Ledger::open(&dir, now).unwrap()), (false, true));
+            let set = |boot: Option<&str>| {
+                let mut v: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+                match boot {
+                    Some(b) => v["lost_boot"] = b.into(),
+                    None => drop(v.as_object_mut().unwrap().remove("lost_boot")),
+                }
+                std::fs::write(&file, v.to_string()).unwrap();
+            };
+            // An older Agora's, which did not note it, or a note that does not read: from this boot on.
+            for bad in [None, Some("another boot"), Some("other:1")] {
+                set(bad);
+                assert_eq!(forgot(&Ledger::open(&dir, now).unwrap()), (false, true));
+                let v: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+                assert_eq!(
+                    field(&v, "lost_boot"),
+                    agora_platform::boot_id().unwrap_or_default()
+                );
+            }
+            // The machine started again since: none of its agents can run, now or at any later start.
+            let Some(earlier) = earlier_boot() else {
+                continue;
+            };
+            set(Some(&earlier));
+            for _ in 0..2 {
+                assert_eq!(forgot(&Ledger::open(&dir, now).unwrap()), (false, false));
+            }
+            // Another loss counts anew.
+            std::fs::write(&file, b"{not json").unwrap();
+            assert_eq!(forgot(&Ledger::open(&dir, now + 1).unwrap()), (false, true));
+        }
+        // No ledger and no sign of one: a new home, which forgot nobody.
+        let dir = temp("lost-boot-new");
+        assert_eq!(forgot(&Ledger::open(&dir, now).unwrap()), (false, false));
+        assert_eq!(forgot(&Ledger::open(&dir, now).unwrap()), (true, false));
+        // But not where a keeper runs: that ledger was lost, at later starts too, and no number is given twice.
+        let dir = temp("lost-boot-keeper");
+        let l = Ledger::open(&dir, now).unwrap();
+        l.keeper_runs_here(now);
+        assert_eq!((forgot(&l), l.next_id()), ((false, true), now / 1000));
+        drop(l);
+        assert_eq!(forgot(&Ledger::open(&dir, now).unwrap()), (false, true));
+        // A whole ledger stays one.
+        let dir = temp("lost-boot-whole");
+        drop(with_two_agents(&dir));
+        let l = Ledger::open(&dir, now).unwrap();
+        l.keeper_runs_here(now);
+        assert_eq!((forgot(&l), l.next_id()), ((true, false), 3));
     }
 
     #[test]

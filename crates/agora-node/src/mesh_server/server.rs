@@ -1256,7 +1256,8 @@ impl MeshServer {
         }
     }
 
-    /// The runs a start's sweep leaves: [`spare_runs`] and, ADR-0211, those kept for a resume of the same conversation.
+    /// The runs a start's sweep leaves: [`spare_runs`] and, ADR-0211, those kept for a resume of the same conversation. t-19518: and,
+    /// while the ledger may have forgotten an agent that runs, every run it does not name.
     fn spare_with_kept(&self, ledger: &crate::ledger::Ledger) -> Vec<[u8; 16]> {
         let mut spare = spare_runs(ledger);
         spare.extend(
@@ -1265,6 +1266,12 @@ impl MeshServer {
                 .unwrap_or_else(|e| e.into_inner())
                 .runs(),
         );
+        if ledger.may_forget() {
+            let named: Vec<_> = ledger.entries().iter().filter_map(|e| e.run).collect();
+            let store = self.inbox_store.lock().unwrap_or_else(|e| e.into_inner());
+            let there = store.as_ref().map(|s| s.runs()).unwrap_or_default();
+            spare.extend(there.into_iter().filter(|r| !named.contains(r)));
+        }
         spare
     }
 
