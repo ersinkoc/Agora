@@ -135,7 +135,7 @@ fn a_refused_buffer_is_set_aside_kept_and_named_and_nothing_else_is_touched() {
 fn no_text_tells_a_person_to_run_agora_up() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut found = Vec::new();
-    for folder in ["locales/en", "locales/tr", "docs/manual"] {
+    for folder in ["locales/en", "locales/tr", "docs/manual", "docs/manual/tr"] {
         for entry in fs::read_dir(root.join(folder)).unwrap().flatten() {
             let text = fs::read_to_string(entry.path()).unwrap_or_default();
             for (n, line) in text.lines().enumerate() {
