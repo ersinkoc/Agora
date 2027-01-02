@@ -241,7 +241,7 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
       {asksHere && gives > 0 && <section className="phone-section" aria-label={t('attention-title')}><div className="grid gap-2"><GiveRefusedCards /><FlowEndCards /></div></section>}
       {!initial && needsAddress && needs.length === 0 && pairs === 0 && gives === 0 && <p className="muted m-0 p-4" data-phone-needs>{t('attention-empty')}</p>}
       {/* t-4361: Agents is the window's agent list (its filter, the four groupings and its short rows); Home keeps the machines. */}
-      {view === 'agents' && !empty && <div className="phone-agents"><Explorer embedded sheet stale={link !== 'live'} by={by} onBy={saveGroupBy} spread={spread} fleet={fleet} machines={machines} open={[]}
+      {view === 'agents' && !empty && <div className="phone-agents"><Explorer embedded sheet guest={guest} stale={link !== 'live'} by={by} onBy={saveGroupBy} spread={spread} fleet={fleet} machines={machines} open={[]}
         projects={[]} project="" onProject={() => {}} onToggle={onOpen} onCollapse={() => {}} onDismiss={(ids) => dismiss(ids)} watching={watching} doingOf={doing}
         onResume={resume} resuming={resuming} resumeError={resumeError} /></div>}
       {view === 'more' && <PhoneMore agents={fleet} machines={machines} onStart={onStart} onLock={onLock} onPreview={onPreview} previewUnseen={previewUnseen} onOpen={onOpen} />}

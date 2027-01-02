@@ -695,7 +695,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       ...(offlineSince !== undefined ? { offlineSince } : {}),
       ...(heldMessages ? { heldMessages } : {}),
       ...(watching ? {} : { addProject: () => setProjectAddOpen(true) }),
-      agentList: (by) => <Explorer embedded addOpen={projectAddOpen} onAddOpen={setProjectAddOpen} stale={link !== 'live'} doingOf={doingOf} watching={watching} by={by} onBy={saveGroupBy} spread={spread} fleet={projectFilter ? fleet.filter((a) => a.projectId !== undefined && sameProject(a.projectId, projectFilter)) : fleet} machines={machines} projects={projectOptions} project={projectFilter} onProject={chooseProject} open={shownAgents} current={current?.id} onToggle={select} onStart={onStart} onCollapse={() => {}} onDismiss={removeClosed} everyone={!!onForget} forgetError={forgetError} onResume={resume} resuming={resuming} resumeError={resumeError} />,
+      agentList: (by) => <Explorer embedded addOpen={projectAddOpen} onAddOpen={setProjectAddOpen} stale={link !== 'live'} doingOf={doingOf} watching={watching} guest={guest} by={by} onBy={saveGroupBy} spread={spread} fleet={projectFilter ? fleet.filter((a) => a.projectId !== undefined && sameProject(a.projectId, projectFilter)) : fleet} machines={machines} projects={projectOptions} project={projectFilter} onProject={chooseProject} open={shownAgents} current={current?.id} onToggle={select} onStart={onStart} onCollapse={() => {}} onDismiss={removeClosed} everyone={!!onForget} forgetError={forgetError} onResume={resume} resuming={resuming} resumeError={resumeError} />,
     },
   };
   return (

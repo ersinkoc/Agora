@@ -39,6 +39,8 @@ export function SignInCard({ onSubmit, onPasskey, notice, passwordRequired = fal
         <form className="signin__form" onSubmit={(e) => { e.preventDefault(); if (code.trim() && (!passwordRequired || password)) onSubmit(code, passwordRequired ? password : undefined); }}>
           <p className="signin__step">{t('signin-intro')}</p>
           <CopyChip text="agora hub login" />
+          {/* t-19136 F5: the page cannot know who is there (it never says whether an account exists), so it tells an invited person too. */}
+          <p className="signin__step">{t('signin-invited')}</p>
           <label className="signin__field">
             <span className="signin__label">{t('signin-code')}</span>
             <input className="signin__code" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" autoCapitalize="characters" spellCheck={false} />

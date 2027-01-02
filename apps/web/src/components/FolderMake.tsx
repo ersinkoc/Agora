@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { errorText } from '../net/errorText';
+import { isUntrustedRefusal } from '../net/approval';
 import { CommandError } from '../net/live';
 import { repoName, type CloneState, type FolderActions } from '../net/repoClone';
 import { visible } from '../net/hidden';
@@ -17,7 +18,11 @@ const failureOf = (e: unknown): Failure =>
   e instanceof CommandError ? { code: e.code, params: e.params } : { code: (e as { code?: string })?.code ?? 'error', params: {} };
 
 /** The words for a failure: its code's message with its parameters, or `fallback` for a code this window has no words for. */
-function failureText(f: Failure, fallback: string): string {
+function failureText(f: Failure, fallback: string, guest = false): string {
+  // t-19136 F2: a machine that does not trust this browser's signature says so as the start dialog does, never by the request's
+  // inner name ("the answer to the directory request could not be verified").
+  // Trusting a browser on a machine is the owner's step, so a person who is not the owner is sent to them.
+  if (isUntrustedRefusal(f.code)) return t(guest ? 'approval-not-trusted-guest' : 'approval-not-trusted');
   return errorText(f.code, f.params) ?? t(fallback);
 }
 
@@ -82,8 +87,10 @@ export function NewFolder({ node, parent, make, onMade, onClose }: {
 export interface CloneDraft { address: string; name: string; branch: string; submodules: boolean }
 
 /** "Clone a repository": the address, where (a parent folder and a name), a branch, submodules; then its progress, until it ends. */
-export function CloneRepo({ node, parent: initialParent, actions, draft, onCloned, onRunning }: {
+export function CloneRepo({ node, parent: initialParent, actions, draft, onCloned, onRunning, guest }: {
   node: string; parent: string;
+  /** t-19136 F2: not the owner's window (see StartAgent's `guest`). */
+  guest?: boolean;
   actions: Required<Pick<FolderActions, 'clone' | 'board'>> & Pick<FolderActions, 'cancelClone'>;
   /** Read when the form opens, written as it is filled in. */
   draft: CloneDraft;
@@ -201,13 +208,13 @@ export function CloneRepo({ node, parent: initialParent, actions, draft, onClone
       </div>
       <code dir="ltr" className="block truncate text-caption text-muted" title={visible(state.line)}>{state.line ? visible(state.line) : t('start-clone-waiting')}</code>
     </div>}
-    {failed && <p role="alert" className="m-0 text-caption text-danger">{failureText(failed, 'start-clone-failed')}</p>}
+    {failed && <p role="alert" className="m-0 text-caption text-danger">{failureText(failed, 'start-clone-failed', guest)}</p>}
     {/* A failure keeps its way on in view: "Try again" is in the box that says what went wrong, under its words in this narrow column
         (a container: the Callout puts its actions below the text when it is narrow). */}
     {ended && <div data-clone-failed="" className="@container">
       <Callout tone="danger" icon="warn" alert title={t('start-clone-failed')}
         actions={<Button variant="primary" size="sm" disabled={!address.trim() || !parent.trim() || starting} onClick={() => void start()}><Icon name="download" className="size-4" />{t('start-clone-again')}</Button>}>
-        <span className="text-caption">{failureText(ended, 'start-clone-failed')}</span>
+        <span className="text-caption">{failureText(ended, 'start-clone-failed', guest)}</span>
       </Callout>
     </div>}
     {!ended && <div className="flex flex-wrap items-center justify-end gap-2">

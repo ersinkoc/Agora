@@ -50,8 +50,10 @@ interface PendingPaste {
 /** `away` (t-10820): the agent's machine's name while it is not connected. A terminal that has drawn nothing yet says when it will
  *  ("Shown when <machine> is back") instead of standing empty; one that has drawn keeps its last screen. It draws once the machine is
  *  back, as the source's snapshot arrives. */
-export function TerminalView({ source, label, dropMachine, agent, places, away, imageAgent }: {
+export function TerminalView({ source, label, dropMachine, agent, places, away, imageAgent, watching }: {
   source: TerminalSource; label: string; dropMachine?: string; agent?: string; places?: TypingPlaces; away?: string; imageAgent?: AgentTileModel;
+  // t-19136 F3: a viewer's window (ADR-0106): keys go nowhere, so the first one the person types shows one quiet line saying so, once.
+  watching?: boolean;
 }) {
   // `away` is the agent's machine as the window shows it (already made visible); it is isolated here by hand, since importing the
   // shared helper would add a chunk to the window's first load (check-web-size).
@@ -103,6 +105,9 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
   const [pluginHint, setPluginHint] = useState<string | undefined>();
   const [pluginNote, setPluginNote] = useState<string | undefined>();
   const [gapNote, setGapNote] = useState(false);
+  const [watchNote, setWatchNote] = useState(false);
+  const watchingRef = useRef(watching);
+  watchingRef.current = watching;
   // ADR-0100 Amendment B: a reconnect whose replay would replace the pane's oldest lines offers to load it, with what it holds.
   const [loadNote, setLoadNote] = useState<{ given: number; own: number } | undefined>(undefined);
   // ADR-0100 Amendment B: "Load what was missed" draws the pane anew, as a first open: a new terminal and a new subscription that asks
@@ -317,6 +322,8 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
       // being given it does nothing (the hold ignores a drop then): what Allow is sending is not taken back under it.
       if (d === '\x1b' && live.typing?.state().holding) { live.typing.drop(); return; }
       if (ctrlRef.current) { ctrlRef.current = false; setCtrl(false); d = withCtrl(d); }
+      // A mouse report (a click or the wheel in a program that reads the mouse) is not typing.
+      if (watchingRef.current && !d.startsWith('\x1b[<') && !d.startsWith('\x1b[M')) setWatchNote(true);
       live.sendInput(inputBytes(d));
     });
     sizing.viewportChanged();
@@ -402,7 +409,7 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
           if (sourceNow.current === offer.source) share?.({ text: offer.text, source: offer.agent ? { agent: offer.agent } : undefined });
         } : undefined}
         onCopy={copyOffer} offerCopyFailed={offerCopyFailed}
-        onIgnore={() => { offerRef(undefined); renderer.current?.focus(); }} note={image.note ?? pluginNote ?? (dropNote && t(dropNoteKey(dropNote))) ?? (gapNote ? t('terminal-reconnected') : undefined)}
+        onIgnore={() => { offerRef(undefined); renderer.current?.focus(); }} note={image.note ?? pluginNote ?? (dropNote && t(dropNoteKey(dropNote))) ?? (gapNote ? t('terminal-reconnected') : undefined) ?? (watchNote && watching ? t('terminal-watch-only') : undefined)}
         load={loadNote ? { given: loadNote.given, own: loadNote.own, text: t('terminal-load-missed', { given: loadNote.given, own: loadNote.own }) }
           : undefined}
         onLoad={() => {
@@ -419,6 +426,7 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
     // Touch Esc means Not now just as a physical Esc in the terminal does. The hold ignores a drop during Allow.
     const live = session.current;
     if (k === 'esc' && live?.typing?.state().holding) { live.typing.drop(); return; }
+    if (watchingRef.current) setWatchNote(true);
     live?.sendInput(inputBytes(bytes));
   };
   // Paste reads the clipboard only when the user presses it (the browser may ask first); where it cannot, the button is not shown and

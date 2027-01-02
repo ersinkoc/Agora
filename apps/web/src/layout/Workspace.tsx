@@ -646,7 +646,9 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     if (def.binds === 'agent' && !a) {
       if (followed === 'attention') return <Note>{t('attention-empty')}</Note>;
       if (followed === 'selection') return <Note>{t('layout-nothing-selected')}</Note>;
-      if (bindOf(p)) return <Note>{t('layout-gone')}</Note>;
+      // t-19136 F4: a person who is not the owner may also have lost access to the agent's project; the window is not told which
+      // (the hub only stops showing what is no longer theirs), so it names both.
+      if (bindOf(p)) return <Note>{t(state.guest ? 'layout-gone-or-access' : 'layout-gone')}</Note>;
       if (def.kind !== 'tool') return picker(p);
     }
     const body = def.render(contextOf(p, def, a)) ?? unknown;

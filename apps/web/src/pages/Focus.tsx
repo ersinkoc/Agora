@@ -47,7 +47,7 @@ import { TypingGrantChip, typingGrantChipFor } from '../terminal/TypingGrantChip
 const TerminalView = lazyPart(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 // Focus: one agent, full size. The terminal arrives with the hub connection; until then a placeholder.
-export function Focus({ agent, approvals = [], onResolve, notice, stale = false, machineAway = false, machineSeenMs, source: live, chatSource, sendPrompt, chooseOption, helperGrants, revokeGrant, helpers = 0, onBack, onResume, previews, machines = [], onPreview, cpuCount = 0 }: {
+export function Focus({ agent, approvals = [], onResolve, notice, stale = false, machineAway = false, machineSeenMs, source: live, chatSource, sendPrompt, chooseOption, helperGrants, revokeGrant, helpers = 0, onBack, onResume, previews, machines = [], onPreview, cpuCount = 0, watching }: {
   agent: AgentTileModel | undefined;
   // What this agent waits on, answered here as in the window (an agent shown full size must not be left waiting).
   approvals?: readonly ApprovalModel[];
@@ -80,6 +80,8 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   onPreview?: () => void;
   /** t-11669 step 3: how many CPUs the agent's machine has, for "about 1.9 CPUs" in its figure's title; 0 when unknown. */
   cpuCount?: number;
+  /** t-19136 F3: a viewer's window; the terminal says once that typing is not sent. */
+  watching?: boolean;
 }) {
   const preview = agent?.preview ?? '';
   const demo = useMemo(() => demoSource(preview), [preview]);
@@ -178,7 +180,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
                 renderChat={() => <PromptBox stale={stale} machineAway={machineAway} key={`${agent.id}:ended`} agent={agent} source={chatSource} />} />
             : (asChat && !chatSource || agent.terminalEnded) && live ? <TerminalHistory key={agent.id} source={live} away={machineAway ? agent.machine : undefined} ended={readingHistory ? 'while-reading' : agent.terminalEnded} /> : asChat ? <PromptBox stale={stale} machineAway={machineAway} key={`${agent.id}:chat`} agent={agent} source={chatSource} send={sendPrompt} /> : (
             <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
-              <TerminalView source={source} label={t('focus-terminal')} dropMachine={live ? machineKey(agent) : undefined} agent={visible(agent.name)} places={typingPlaces(agent)} away={machineAway ? agent.machine : undefined} imageAgent={live ? agent : undefined} />
+              <TerminalView source={source} watching={watching} label={t('focus-terminal')} dropMachine={live ? machineKey(agent) : undefined} agent={visible(agent.name)} places={typingPlaces(agent)} away={machineAway ? agent.machine : undefined} imageAgent={live ? agent : undefined} />
             </Suspense></PartBoundary>
           )}
           </TerminalSurface>

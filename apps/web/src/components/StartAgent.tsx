@@ -128,7 +128,7 @@ function FolderPath({ path }: { path: string }) {
   </span>;
 }
 
-export function StartAgent({ prompts, projects, machines, initialNode, initialPath, initialKind, forTask, ready, readyIntro, again, onAddAgent, trust, trustedOn, askApproval, loadKinds, loadAccounts, loadSessions, onOpenAgent, inspect, list, folders, forgetFolder, stacked, onStart, onClose }: {
+export function StartAgent({ prompts, projects, machines, initialNode, initialPath, initialKind, forTask, ready, readyIntro, again, onAddAgent, trust, trustedOn, askApproval, loadKinds, loadAccounts, loadSessions, onOpenAgent, inspect, list, folders, forgetFolder, stacked, guest, onStart, onClose }: {
   prompts?: SharedSource;
   projects: readonly ProjectChoice[];
   machines: readonly MachineModel[];
@@ -180,6 +180,8 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
   // `launch.account`: an account id, or `none` (ADR-0134); absent, the machine's own choice as before.
   onStart: (node: string, info: DirectoryInfo, kind: string, separate: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][]; account?: string; session?: string; prompt?: PromptSelection }, first?: FirstMessage) => Promise<string | StartRefused | undefined>;
   onClose: () => void;
+  // t-19136 F1: the window is not the owner's (as Home's `guest`): with nothing to offer, it says why, not that no machine is online.
+  guest?: boolean;
 }) {
   // The dialog has no Radix trigger. Remember the opener before the folder input takes focus.
   const [opener] = useState(() => document.activeElement);
@@ -637,7 +639,7 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
           <Dialog.Title className="m-0 flex-1 text-title font-semibold tracking-normal text-ink normal-case">{title}</Dialog.Title>
           <Dialog.Close ref={closeControl} className="ide-iconbtn" aria-label={t('start-cancel')} disabled={busy}><Icon name="close" /></Dialog.Close>
         </div>
-        {!online.length ? <div className="px-5 py-4"><p className="m-0">{t('start-no-machines')}</p></div> : <div className="start-scroll flex min-h-0 flex-col overflow-y-auto border-t border-edge min-[56rem]:flex-1">
+        {!online.length ? <div className="px-5 py-4"><p className="m-0">{t(guest && machines.length === 0 ? 'start-guest-none' : 'start-no-machines')}</p></div> : <div className="start-scroll flex min-h-0 flex-col overflow-y-auto border-t border-edge min-[56rem]:flex-1">
           {ready && <p data-start-ready-intro="" className="m-0 px-5 py-3 text-body text-muted">{t(readyIntro ?? (ready.role ? 'team-start-intro' : 'ready-start-intro'), { name: readyName(ready) })}</p>}
           {forTask && <p data-start-for-task="" dir="auto" className="mx-5 my-3 break-words rounded-m border border-line-accent bg-tint-accent px-3 py-2.5 text-body text-ink">{t('start-for-task', { title: visible(forTask.title), project: visible(forTask.project) })}</p>}
           {/* t-4533: on a wide window three columns side by side, so nothing is scrolled out of view: where, which agent, how it acts.
@@ -688,7 +690,7 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
               </div>}
               {/* One way to a folder at a time: a known one, the machine's folders, or a repository cloned there. A clone that runs holds the tabs. */}
               {tabs.length > 1 && <FolderTabs tabs={tabs} value={tab} disabled={busy || cloneRunning} onChange={pickTab} />}
-              {cloneActions && tab === 'clone' && <CloneRepo key={node} node={node} parent={absolute(path.trim())} actions={cloneActions} draft={cloneDraft.current} onCloned={cloned} onRunning={setCloneRunning} />}
+              {cloneActions && tab === 'clone' && <CloneRepo key={node} guest={guest} node={node} parent={absolute(path.trim())} actions={cloneActions} draft={cloneDraft.current} onCloned={cloned} onRunning={setCloneRunning} />}
               {browse && tab === 'browse' && <FolderBrowser listing={browse.listing} busy={browse.busy} disabled={busy} nearest={browse.nearest}
                 failed={browse.failed ? t(browse.reason ?? 'start-browse-failed') : undefined} onOpen={(p) => void look(p)}
                 newFolder={makeFolder && browse.listing ? (form) => <NewFolder node={node} parent={browse.listing?.path ?? ''} make={makeFolder} {...form} /> : undefined} />}

@@ -98,7 +98,7 @@ function useSmallPhone(): boolean {
 }
 
 // One agent: Back, its name and state, what it asks, then its terminal (with the key bar) or its conversation.
-export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untrusted, notice, boards, link = 'live', source, chatSource, sendPrompt, chooseOption, loadDiff, filesOf, helperGrants, revokeGrant, onOpen, onBack, previews, onPreview, onClipboard, onResume }: PhoneCommon & {
+export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untrusted, notice, boards, link = 'live', source, chatSource, sendPrompt, chooseOption, loadDiff, filesOf, helperGrants, revokeGrant, onOpen, onBack, previews, onPreview, onClipboard, onResume, watching }: PhoneCommon & {
   agent: AgentTileModel | undefined;
   /** t-14000: Resume, Start again or Stop it first for an agent its machine's restart interrupted, as the wide window offers. */
   onResume?: (agent: AgentTileModel, action: ResumeAction) => Promise<string | undefined>;
@@ -122,6 +122,8 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   onPreview?: () => void;
   /** S7a (t-11055): the Clipboard opens from an agent's screen (More is going). */
   onClipboard?: () => void;
+  /** t-19136 F3: a viewer's window; the terminal says once that typing is not sent. */
+  watching?: boolean;
 }) {
   const go = useContext(DemoNavigation);
   // t-14000: the same Resume as the wide window's (ADR-0060), through the same hook.
@@ -330,7 +332,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
           {agent.terminal === false ? <PromptBox bar={false} stale={stale} machineAway={awayMachine?.online === false} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} />
               : asChat && !chatSource && source ? <TerminalHistory key={agent.id} source={source} away={awayMachine?.online === false ? agent.machine : undefined} /> : asChat ? <PromptBox bar={false} stale={stale} machineAway={awayMachine?.online === false} key={`${agent.id}:chat`} agent={agent} source={chatSource} send={sendPrompt} /> : (
               <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
-                <TerminalView source={source ?? demo} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={source ? machineKey(agent) : undefined} agent={visible(agent.name)} places={typingPlaces(agent)} away={awayMachine?.online === false ? agent.machine : undefined} imageAgent={source ? agent : undefined} />
+                <TerminalView source={source ?? demo} watching={watching} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={source ? machineKey(agent) : undefined} agent={visible(agent.name)} places={typingPlaces(agent)} away={awayMachine?.online === false ? agent.machine : undefined} imageAgent={source ? agent : undefined} />
               </Suspense></PartBoundary>
             )}
           </TerminalSurface>

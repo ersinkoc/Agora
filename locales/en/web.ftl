@@ -80,6 +80,7 @@ palette-hint = Press Ctrl+K or ⌘K to search, N for the next agent that needs y
 focus-back = Back to Home
 focus-terminal = Terminal
 terminal-reconnected = Reconnected · Output while offline may be missing
+terminal-watch-only = You can only watch here: what you type is not sent.
 terminal-history-may-be-missing = Output before this may be missing
 terminal-load-missed = Reconnected · The machine's history has { $given } lines, this terminal holds { $own }.
     Loading it replaces the oldest lines.
@@ -113,6 +114,7 @@ approval-wants-delete = Wants to delete something
 approval-wants-other = Asks permission
 approval-open-agent = Open { $name }
 approval-not-trusted = This device is not trusted by that machine yet. Open Settings > Devices and trust and run the command it shows on the machine.
+approval-not-trusted-guest = That machine does not trust this browser yet. Ask the owner to trust it.
 approval-clock-off = That machine took the request as expired. Try again; if it happens again, check the clock on this device and on that machine.
 approval-failed = The answer did not go through. Try again.
 approval-unanswered = No answer came back, so your answer may have arrived. If the request is still here, answer it again.
@@ -341,7 +343,8 @@ trust-asked-answers = Asked. Approve this browser on your other device if the fi
 
 signin-title = Sign in to your Agora
 signin-locked = Locked. Agents keep running.
-signin-intro = On the machine where Agora started, run this command, then type the code it shows here.
+signin-intro = If this Agora is yours: on the machine where it started, run this command, then type the code it shows here.
+signin-invited = Were you invited? The owner can give you a new code. If you had access before, the owner may have removed it.
 signin-code = Code
 signin-action = Sign in
 signin-refused = That code did not work. It may be wrong, expired or already used. Run the command again for a new code.
@@ -1226,6 +1229,7 @@ audit-title = Activity log
 audit-link = Activity log
 
 start-no-machines = No machine is online yet.
+start-guest-none = No project has been given to you yet. Ask the owner to add you to one.
 # The titles of the start window's three parts, in order: where the agent works, which agent (ide-agent-pick), and its settings.
 start-step-where = Where
 start-step-settings = Settings
@@ -1982,6 +1986,7 @@ layout-drag = Drag onto another pane: an edge puts it beside, the middle makes i
 layout-empty-title = Choose what this pane shows
 layout-nothing-selected = Select an agent in the list to see it here.
 layout-gone = This agent is no longer here.
+layout-gone-or-access = This agent is no longer here, or your access to its project was taken away. Ask the owner if you still need it.
 layout-no-terminal = This agent is a chat; it has no terminal.
 layout-no-conversation = This agent has a terminal, not a chat.
 layout-pane = Pane: { $name }

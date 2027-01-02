@@ -77,6 +77,7 @@ palette-hint = Aramak için Ctrl+K veya ⌘K, sizi bekleyen sıradaki ajan için
 focus-back = Ana sayfaya dön
 focus-terminal = Terminal
 terminal-reconnected = Yeniden bağlandı · Kesinti sırasındaki çıktılar eksik olabilir
+terminal-watch-only = Burada yalnızca izleyebilirsiniz: yazdıklarınız gönderilmez.
 terminal-history-may-be-missing = Buradan önceki çıktılar eksik olabilir
 terminal-load-missed = Yeniden bağlandı · Makinenin geçmişinde { $given } satır var, bu terminalde { $own }.
     Yüklemek en eski satırların yerini alır.
@@ -108,6 +109,7 @@ approval-wants-delete = Bir şeyi silmek istiyor
 approval-wants-other = İzin istiyor
 approval-open-agent = { $name } ajanını aç
 approval-not-trusted = Bu cihaza o makine henüz güvenmiyor. Ayarlar > Cihazlar ve güven bölümünü açın ve gösterdiği komutu makinede çalıştırın.
+approval-not-trusted-guest = O makine bu tarayıcıya henüz güvenmiyor. Sahibinden ona güvenmesini isteyin.
 approval-clock-off = O makine isteğin süresinin dolduğunu söyledi. Yeniden deneyin; yine olursa bu cihazın ve o makinenin saatini kontrol edin.
 approval-failed = Yanıt iletilemedi. Yeniden deneyin.
 approval-unanswered = Karşılık gelmedi; yanıtınız ulaşmış olabilir. İstek hâlâ buradaysa yeniden yanıtlayın.
@@ -319,7 +321,8 @@ trust-asked-answers = İstendi. Parmak izi aynıysa bu tarayıcıyı diğer ciha
 
 signin-title = Agora’nıza giriş yapın
 signin-locked = Kilitlendi. Ajanlar çalışmaya devam ediyor.
-signin-intro = Agora’nın başladığı makinede bu komutu çalıştırın, sonra gösterdiği kodu buraya yazın.
+signin-intro = Bu Agora sizinse: başladığı makinede bu komutu çalıştırın, sonra gösterdiği kodu buraya yazın.
+signin-invited = Davet mi edildiniz? Sahibi size yeni bir kod verebilir. Daha önce erişiminiz varsa sahibi onu kaldırmış olabilir.
 signin-code = Kod
 signin-action = Giriş yap
 signin-refused = Bu kod kabul edilmedi. Kod hatalı, süresi dolmuş ya da daha önce kullanılmış olabilir. Yeni bir kod almak için komutu yeniden çalıştırın.
@@ -1149,6 +1152,7 @@ audit-link = Etkinlik günlüğü
 # t-935: changed with the English text; needs a native read.
 
 start-no-machines = Henüz çevrimiçi makine yok.
+start-guest-none = Size henüz bir proje verilmedi. Sahibinden sizi bir projeye eklemesini isteyin.
 start-step-where = Nerede
 start-step-settings = Ayarlar
 start-step-unanswered = Onayınız gerekli
@@ -1869,6 +1873,7 @@ layout-drag = Başka bir bölmenin üzerine sürükleyin: kenara bırakmak yanı
 layout-empty-title = Bu bölmede ne gösterilsin
 layout-nothing-selected = Burada görmek için listeden bir ajan seçin.
 layout-gone = Bu ajan artık yok.
+layout-gone-or-access = Bu ajan artık burada değil ya da projesine erişiminiz kaldırıldı. Hâlâ gerekiyorsa sahibine sorun.
 layout-no-terminal = Bu ajan bir sohbet; terminali yok.
 layout-no-conversation = Bu ajanın sohbeti değil, terminali var.
 layout-pane = Bölme: { $name }

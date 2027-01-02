@@ -158,7 +158,7 @@ const agentId = (agent: AgentTileModel) => agent.id;
 type CardPlace = 'waiting' | 'list';
 
 // The left panel: machine → folder → agent, like a file explorer. Opening an agent puts it in a tab.
-export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, open, current, projects, project, onProject, onToggle, onStart, onCollapse, onDismiss, everyone, forgetError, onResume, resuming, resumeError, watching, embedded, stale, addOpen: addOpenProp, onAddOpen }: {
+export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, open, current, projects, project, onProject, onToggle, onStart, onCollapse, onDismiss, everyone, forgetError, onResume, resuming, resumeError, watching, guest, embedded, stale, addOpen: addOpenProp, onAddOpen }: {
   /** Controlled open state for the single AddProjectDialog when the shell's side head also opens it (t-17932). */
   addOpen?: boolean;
   onAddOpen?: (open: boolean) => void;
@@ -188,6 +188,8 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   resumeError?: { id: string; code: string };
   // ADR-0106: a viewer's window watches: no Start button, and the empty list does not ask them to start one.
   watching?: boolean;
+  // t-19136 F1: not the owner's window (as Home's `guest`): an empty list says that no project is given to them, not that no machine is connected.
+  guest?: boolean;
   // t-3703: drawn in the window shell's second area, which has its own title, Start button and grouping tabs.
   embedded?: boolean;
   /** The phone's list: an agent's More opens its actions as a bottom sheet over the list, not by turning the card (docs/ux/agent-cards.md). */
@@ -607,7 +609,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         (a helper's name below its floor, t-4097). */}
     <nav ref={setViewport} data-agent-count={fleet.length} data-list-view={listView} data-card-lines={cardLines} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pt-1.5 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
       <HoldSight viewport={viewport} folded={folded} />
-      {machines.length === 0 && fleet.length === 0 && <p className="muted px-3 py-2">{t('machines-empty')}</p>}
+      {machines.length === 0 && fleet.length === 0 && <p className="muted px-3 py-2">{t(guest ? 'start-guest-none' : 'machines-empty')}</p>}
       {removal.line}
       {waiting.length > 0 && <section data-needs-you className="ide-group" aria-label={t('state-needs-you')}>
         <div className="ide-group__head flex items-center gap-2 px-2 py-1 font-medium"><StatusMark state="needs-you" /><span className="flex-1">{t('state-needs-you')}</span><span className="text-xs font-normal text-muted">{waiting.length}</span></div>
@@ -748,7 +750,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     {canAdd && <div className="flex-none border-t border-line p-1 max-lg:hidden">
       <button type="button" className="ide-row text-muted hover:text-ink" onClick={() => setAddOpen(true)} data-project-add-open="foot"><Icon name="plus" className="size-3.5" />{t('project-add')}</button>
     </div>}
-    {addOpen && adding && <AddProjectDialog adding={adding} onClose={() => setAddOpen(false)} />}
+    {addOpen && adding && <AddProjectDialog adding={adding} guest={guest} onClose={() => setAddOpen(false)} />}
     {removal.dialog}
   </aside>;
 }

@@ -166,7 +166,7 @@ export function useRemovedForgetsFolder(removed: boolean) {
  * Add a project: the machine, then the folder (a known one, a typed path, or Browse folders), then the machine's answer; nothing is
  * added before the person presses Add project, and nothing on the machine changes.
  */
-export function AddProjectDialog({ adding, onClose, initialNode }: { adding: ProjectAdding; onClose: () => void; initialNode?: string }) {
+export function AddProjectDialog({ adding, onClose, initialNode, guest }: { adding: ProjectAdding; onClose: () => void; initialNode?: string; guest?: boolean }) {
   const online = adding.machines.filter((m) => m.online);
   const [draft] = useState(() => {
     const saved = folderDraft();
@@ -262,7 +262,7 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
           <Dialog.Title className="m-0 flex-1 text-title font-semibold tracking-normal text-ink normal-case">{t('project-add')}</Dialog.Title>
           <Dialog.Close ref={closeControl} className="ide-iconbtn" aria-label={t('start-cancel')} disabled={busy}><Icon name="close" /></Dialog.Close>
         </div>
-        {!items.length ? <div className="px-5 py-4"><p className="m-0">{t('start-no-machines')}</p></div> : <div className="grid min-h-0 gap-5 overflow-y-auto px-5 py-4">
+        {!items.length ? <div className="px-5 py-4"><p className="m-0">{t(guest && adding.machines.length === 0 ? 'start-guest-none' : 'start-no-machines')}</p></div> : <div className="grid min-h-0 gap-5 overflow-y-auto px-5 py-4">
           <div className="grid gap-2">
             <h2 className="m-0 text-caption font-medium text-muted normal-case tracking-normal">{t('start-machine')}</h2>
             <div><SegmentedControl label={t('start-machine')} value={node} disabled={busy} onChange={(id) => { if (id !== node) changeNode(id); }}
@@ -313,7 +313,8 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
               </div>}
             </>}
           </div>
-          {error === 'approval-not-trusted' ? <p role="alert" className="m-0 break-words">
+          {error === 'approval-not-trusted' && guest ? <p role="alert" className="m-0 text-danger">{t('approval-not-trusted-guest')}</p>
+          : error === 'approval-not-trusted' ? <p role="alert" className="m-0 break-words">
             {t('project-add-trust', { machine: visible(machine?.name ?? node) })}{' '}
             <a className="font-medium text-accent underline" href="#/device/devices" onClick={onClose}>{t('shell-settings-devices')}</a>
           </p> : error && <p role="alert" className="m-0 text-danger">{t(error)}</p>}
