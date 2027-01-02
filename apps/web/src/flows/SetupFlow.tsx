@@ -3,6 +3,7 @@
 // way on when nobody runs it; machine permissions are available beside their status; the limits and the time are the owner's. Start flow
 // stays off, with its reason beside it, while the text is refused or a part has no running agent (agent-224's review).
 import './setupWords';
+import { teamMaybe, teamRefused } from '../net/teamActions';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ReviewConfirm, reviewRefusal } from '../components/BoardReviewSwitch';
@@ -339,10 +340,13 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const [busy, setBusy] = useState(false);
   // Why the flow was not started: a words key, and for a refusal with no words of its own here what the machine answered (t-11979).
   const [error, setError] = useState<{ key: string; refusal?: unknown }>();
+  const assignmentGen = useRef(0);
   const [assigning, setAssigning] = useState(false);
   const locked = busy || assigning || !!pendingSign;
   const clearPending = () => { signSeq.current++; setPendingSign(undefined); };
   useEffect(() => {
+    assignmentGen.current++;
+    setAssigning(false);
     enableGen.current += 1;
     reviewGen.current += 1;
     signingRef.current = false;
@@ -354,6 +358,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
     setReviewError(undefined);
     clearPending();
     return () => {
+      assignmentGen.current++;
       enableGen.current += 1;
       reviewGen.current += 1;
       signingRef.current = false;
@@ -717,17 +722,23 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
                         {!lastKnown && p.again && p.binding && <PartRunAgain flowKey={flowKey} binding={p.binding} />}
                         {!lastKnown && p.role && <PartRoleStart flowKey={flowKey} role={p.role} demo={source.startRole ? () => source.startRole?.(flowKey, p.role as TeamRoleName) : undefined} />}
                         {!lastKnown && p.role && !source.startRole && source.owner(flowKey) ?
-                          <RunningRole key={JSON.stringify([flowKey, p.role])} flowKey={flowKey} role={p.role} disabled={locked || !flow} fallback={other}
+                          <RunningRole key={JSON.stringify([flowKey, p.role])} flowKey={flowKey} role={p.role} disabled={locked || !flow} warnSkip={!skip && givenSlots.has(p.slot)} fallback={other}
                             assign={async (agent, give) => {
-                              const gen = enableGen.current;
+                              const gen = ++assignmentGen.current;
                               setAssigning(true);
                               try {
-                                await give();
-                                if (gen !== enableGen.current) return;
+                                try { await give(); } catch (e) {
+                                  if (gen !== assignmentGen.current) return;
+                                  if (!teamMaybe(teamRefused(e))) throw e;
+                                  setError({ key: 'team-answer-lost' });
+                                }
+                                // A lost reply never widens the choice to the whole role. Until the team shows
+                                // this exact identity, namedAgent leaves this slot empty and Start stays off.
+                                if (gen !== assignmentGen.current) return;
                                 clearPending();
                                 setChosen(prev => new Map(prev).set(p.slot, { slot: p.slot, agent }));
                                 setPinned(prev => { const next = new Map(prev); next.delete(p.slot); return next; });
-                              } finally { setAssigning(false); }
+                              } finally { if (gen === assignmentGen.current) setAssigning(false); }
                             }} /> : other}
                       </span>}
                     </span>

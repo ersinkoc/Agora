@@ -133,6 +133,7 @@ flow-part-again = yeniden çalışıyor, ama rolü önceki çalışmasında kald
 flow-part-nobody = bu rol kimsede yok
 flow-part-refused-skip = Bu ajan sormadan çalışıyor: ona görev vermek reddedilir. Aşağıdaki “İzin sormadan çalışan ajanlara da görev verebilsin” kutusunu işaretleyin ya da başka bir ajan seçin.
 flow-part-choose-one = kimin yapacağını seç
+flow-running-free = Sormadan işlem yapar
 flow-running-label = { $role } rolü için çalışan ajan
 flow-running-pick = Çalışan bir ajan seçin
 flow-running-keeps = { $agent } ekipte { $role } rolünü alır. Akışı başlatmadan çıksanız bile rol ajanda kalır. Bu adımı yalnızca bu ajan üstlenir.

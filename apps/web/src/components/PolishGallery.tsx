@@ -32,6 +32,7 @@ import { TeamChat } from './TeamChat';
 import type { NoticeRowModel } from '../net/notices';
 import type { MessageModel } from '../net/view';
 import { GuideSection, ProjectTeam } from './ProjectTeam';
+import '../flows/setupWords';
 import { PartRunAgain, RunningRole } from '../flows/PartRoleStart';
 import { reviewQueue } from '../net/homeQueue';
 import { ReviewsWait } from './ReviewsWait';

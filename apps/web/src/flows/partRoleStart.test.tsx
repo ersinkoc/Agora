@@ -38,9 +38,9 @@ let sent: { node: string; body: CommandBody }[];
 beforeEach(() => { setLanguage('en'); sent = []; host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); forgetRoleStarts(); document.body.innerHTML = ''; });
 
-function show(agents: AgentTileModel[], o: { start?: StartForTask | null; owner?: boolean; team?: TeamV; source?: FlowSource } = {}) {
+function show(agents: AgentTileModel[], o: { start?: StartForTask | null; owner?: boolean; team?: TeamV; source?: FlowSource; unanswered?: boolean } = {}) {
   const source: TeamSource = { teams: new Map([[teamKey('p', ''), o.team ?? team]]), agents, online: new Set(['m1']), speaks: () => true,
-    ...(o.owner === false ? {} : { send: async (r: { node: string; body: CommandBody }) => { sent.push(r); } }) };
+    ...(o.owner === false ? {} : { send: async (r: { node: string; body: CommandBody }) => { sent.push(r); if (o.unanswered) throw { code: "node.timeout" }; } }) };
   const start = o.start === undefined ? starter : o.start;
   const give = { agents, machines: [], send: async () => ({ ok: true, queued: false }), ...(start ? { start } : {}) } as GiveApi;
   // The live source has no startRole of its own (the demo's).
@@ -199,4 +199,33 @@ it('does not offer running agents to a viewer or with stale team data', () => {
   expect(document.querySelector('[data-flow-running]')).toBeNull();
   show([agent('agent-7')], { team: { ...team, stale: true } });
   expect(document.querySelector('[data-flow-running]')).toBeNull();
+});
+
+it('warns before giving a role to an agent that acts without asking', () => {
+  show([agent('agent-7', { skipsPermissions: true })]);
+  const choice = part('reviewer')!.querySelector<HTMLSelectElement>('[data-flow-running]')!;
+  expect(choice.options[1]?.textContent).toContain('without asking');
+  act(() => { choice.selectedIndex = 1; choice.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(part('reviewer')?.textContent).toContain('giving tasks to it will be refused');
+  expect(sent).toHaveLength(0);
+});
+
+it('a lost role reply waits for the chosen identity, never another holder of that role', async () => {
+  const base = fixedFlowSource('p', AT);
+  const a = agent('agent-7');
+  show([a], { source: base, unanswered: true });
+  const choice = part('reviewer')!.querySelector<HTMLSelectElement>('[data-flow-running]')!;
+  act(() => { choice.selectedIndex = 1; choice.dispatchEvent(new Event('change', { bubbles: true })); });
+  await click(part('reviewer')!.querySelector('[data-flow-running-give]'));
+  const current = base.team!('p')!;
+  const update = (firstRun: string) => show([a], { source: { ...base, team: () => ({ ...current, version: '5',
+    roles: [...current.roles, { role: 'reviewer', agent: { node: 'm1', name: 'another', machine: 'm1', running: true } }],
+    agents: [...current.agents, { node: 'm1', agent: 'agent-7', firstRun, name: a.name, machine: 'm1', running: true }] }) } });
+  update(hex(8));
+  const binding = () => part('reviewer')!.querySelector('select')!.value;
+  expect(binding()).toBe('');
+  expect(document.querySelector<HTMLButtonElement>('[data-flow-start]')?.disabled).toBe(true);
+  update(hex(7));
+  expect(binding()).toBe(JSON.stringify(['m1', 'agent-7', hex(7)]));
+  expect(sent).toHaveLength(1);
 });

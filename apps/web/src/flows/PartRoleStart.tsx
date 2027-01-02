@@ -1,3 +1,4 @@
+import { actsFreely } from '../components/sessionChoice';
 import { RoleBrief } from '../components/RoleBrief';
 // t-6005 (agent-224's plan b): Set up a flow's way on for a part whose role nobody runs. Start opens the Team tab's start of that role's
 // agent over Set up (`RoleStart`), which keeps its choices; the part then follows the start as the Team tab's started rows do, and once the
@@ -90,8 +91,8 @@ export function PartRoleStart({ flowKey, role, demo }: { flowKey: string; role: 
 }
 
 /** A new team member, explicitly chosen for this part. Never pick a replacement after a restart. */
-export function RunningRole({ flowKey, role, disabled, assign, fallback }: {
-  flowKey: string; role: TeamRoleName; disabled: boolean; fallback: React.ReactNode;
+export function RunningRole({ flowKey, role, disabled, assign, fallback, warnSkip }: {
+  flowKey: string; role: TeamRoleName; disabled: boolean; fallback: React.ReactNode; warnSkip?: boolean;
   assign: (agent: Extract<FlowBinding, { agent: unknown }>['agent'], give: () => Promise<unknown>) => Promise<void>;
 }) {
   const teams = useContext(TeamContext);
@@ -106,7 +107,8 @@ export function RunningRole({ flowKey, role, disabled, assign, fallback }: {
   const held = new Set(teamRows(team, teams.agents, teams.online).map(r => JSON.stringify(r.member.identity)));
   const candidates = teamCandidates(teams.agents, target, teams.online)
     .filter(c => !held.has(JSON.stringify(c.identity)))
-    .map(c => ({ ...c, value: JSON.stringify([c.identity, c.run, team?.version]),
+    .map(c => ({ ...c, free: c.agent.skipsPermissions || actsFreely(c.agent.session),
+      value: JSON.stringify([c.identity, c.run, team?.version]),
       label: t('flow-part-who', { agent: visible(c.agent.name), machine: visible(c.agent.machine) }) }));
   if (!candidates.length) return fallback;
   const selected = candidates.find(c => c.value === picked);
@@ -126,9 +128,10 @@ export function RunningRole({ flowKey, role, disabled, assign, fallback }: {
       aria-label={t('flow-running-label', { role: t(`team-role-${role}`) })} value={selected?.value ?? ''} disabled={disabled}
       onChange={event => { setPicked(event.target.value); setError(undefined); }}>
       <option value="">{t('flow-running-pick')}</option>
-      {candidates.map(c => <option key={c.value} value={c.value}>{c.label} · {visible(c.agent.id)}</option>)}
+      {candidates.map(c => <option key={c.value} value={c.value}>{c.label} · {visible(c.agent.id)}{c.free && ` · ${t('flow-running-free')}`}</option>)}
     </select>
     {selected && <>
+      {selected.free && warnSkip && <span className="basis-full text-caption text-danger">{t('flow-part-refused-skip')}</span>}
       <span className="basis-full text-caption text-muted wrap-anywhere">{t('flow-running-keeps', { agent: selected.label, role: t(`team-role-${role}`) })}</span>
       <Button size="sm" data-flow-running-give="" disabled={disabled} onClick={() => void give()}>{t('team-give-role-confirm')}</Button>
     </>}
