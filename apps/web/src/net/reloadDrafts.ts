@@ -124,7 +124,10 @@ function adopt(): void {
  *  left ones come first, newest last. */
 function collect(leaving: boolean): { entries: [string, unknown][]; budget: ImageBudget } {
   const budget = { left: DRAFT_IMAGE_BYTES };
-  const opened = [...open].map(([key, read]) => [key, read(leaving, budget)] as [string, unknown]);
+  const opened = [...open].map(([key, read]) => {
+    // A window that goes away cannot ask: a composer that cannot say what it holds does not take the other drafts with it.
+    try { return [key, read(leaving, budget)] as [string, unknown]; } catch (error) { if (!leaving) throw error; return [key, undefined] as [string, unknown]; }
+  });
   const lefts = leftNotOpen().reverse().map(([key, draft]) => [key, leftRecord(draft, budget)] as [string, unknown]).reverse();
   const tasks = [...kept].filter(([key, value]) => isTask(key) && !open.has(key) && isObject(value)).slice(-TASK_DRAFTS_MAX)
     .map(([key, value]) => [key, { ...(value as object), closed: true }] as [string, unknown]);
@@ -273,7 +276,10 @@ export function putBackDrafts(start: DraftsAtStart): void {
 /** t-19513: an error is about to take the window away, with its composers. What they hold, read while they are there; it changes nothing,
  *  since React draws the window once more and may keep it. `storeHeldDrafts` stores it once the window is really gone, for the reload. */
 export type HeldDrafts = ReturnType<typeof collect>;
-export const readHeldDrafts = (): HeldDrafts => collect(true);
+export function readHeldDrafts(): HeldDrafts | undefined {
+  // Never throws: it is asked for while the net of the window is drawn.
+  try { return collect(true); } catch { return; }
+}
 export function storeHeldDrafts({ entries, budget }: HeldDrafts): void {
   try {
     const next = Object.assign(Object.create(null), stored()) as Record<string, unknown>;

@@ -78,6 +78,17 @@ it('a draw that fails once and then goes well leaves no old draft behind, and lo
   expect(takeReloadDraft('prompt:b')).toBeUndefined();
 });
 
+// agent-305's second case: thrown while the net is drawn, an error would empty the window after all.
+it('a composer that cannot say what it holds takes neither the net nor the other drafts away', () => {
+  const end = registerReloadDraft('prompt:broken', () => { throw new Error('cannot say'); });
+  const draw = (error?: unknown) => act(() => root.render(<WindowNet><Composer words="half a thought" /><Broken error={error} /></WindowNet>));
+  draw();
+  draw(new Error('a mistake'));
+  expect(host.querySelector('[data-window-lost]')).not.toBeNull();
+  expect(takeReloadDraft('prompt:a')).toEqual({ text: 'half a thought' });
+  end();
+});
+
 it('offers the way home only away from Home, and goes there only once the page is loaded anew', () => {
   const lost = () => { act(() => root.render(<WindowNet key={window.location.hash}><Broken error={new Error('x')} /></WindowNet>)); return host.querySelector<HTMLButtonElement>('[data-window-home]'); };
   // The bare address opens the last place, which may be the one that fails.
