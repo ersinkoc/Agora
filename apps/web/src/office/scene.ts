@@ -1248,6 +1248,8 @@ export class OfficeScene {
   }
 
   private resizeToHost = () => {
+    // The Office was left: its room is out of the page, so it measures nothing. A new size would wait for all that is still being drawn.
+    if (!this.host.isConnected) return;
     this.width = Math.max(1, this.host.clientWidth);
     this.height = Math.max(1, this.host.clientHeight);
     this.camera.aspect = this.width / this.height;

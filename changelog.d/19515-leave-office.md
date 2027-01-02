@@ -1,1 +1,1 @@
-- Leaving the Office right after it opened no longer makes the window stand still on a computer without a graphics card.
+- Leaving the Office right after it opened, and opening it again at once, no longer makes the window stand still for seconds on a computer without a graphics card.

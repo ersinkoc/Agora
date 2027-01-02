@@ -179,6 +179,30 @@ try {
   await page.waitForURL('**/#/settings/terminal/terminal-history');
   check((await here()).startsWith('Settings'), 'the old preference keeps the bookmarked setting in the shell');
   await page.evaluate(() => localStorage.removeItem('agora.shell'));
+  // t-19515: an Office left before its room was measured for the first time sized its picture to a room that was out of the page (1 by 1).
+  // The browser waits for all that is still being drawn first, so the window stood still for seconds without a graphics card. Home is
+  // opened as soon as the picture's place is there; six times, as the measure sometimes comes first.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const sizes = [];
+  for (let n = 0; n < 6; n++) {
+    await page.goto(`${origin}/#/home`);
+    await page.reload();
+    await waitHere('Home');
+    await page.evaluate(() => {
+      new MutationObserver((_, seen) => {
+        const canvas = document.querySelector('.office-viewport canvas');
+        if (!canvas) return;
+        seen.disconnect();
+        window.officeLeft = { canvas, before: canvas.width };
+        setTimeout(() => { window.location.hash = '#/home'; });
+      }).observe(document.body, { childList: true, subtree: true });
+      window.location.hash = '#/office';
+    });
+    await page.waitForFunction(() => window.officeLeft && !window.officeLeft.canvas.isConnected);
+    await page.waitForTimeout(300);
+    sizes.push(await page.evaluate(() => [window.officeLeft.before, window.officeLeft.canvas.width]));
+  }
+  check(sizes.every(([before, after]) => before > 1 && after === before), `an Office left at once does not size its picture again (${sizes.map((s) => s.join(' -> ')).join(', ')})`);
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
 } catch (e) {
   console.log(`FAIL ${e.stack ?? e}`);
