@@ -39,7 +39,7 @@ Bir kısayol tek bir tuş birleşiminden veya aralarına bir boşluk koyduğunuz
 
 ```
 Stroke   = Modifier "+" ... Key
-Modifier = ctrl | alt | shift | meta              (ayrıca control, option, cmd, command)
+Modifier = ctrl | alt | shift | meta              (ayrıca control, option, opt, cmd, command, super, win)
 Key      = a ... z | 0 ... 9 | - = [ ] \ ; ' , . / `
          | f1 ... f12 | enter | escape | tab | space | backspace | delete | insert
          | home | end | pageup | pagedown | up | down | left | right

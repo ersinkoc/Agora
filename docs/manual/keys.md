@@ -39,7 +39,7 @@ A key is one stroke, or a chord of two strokes separated by one space (`ctrl+k 2
 
 ```
 Stroke   = Modifier "+" ... Key
-Modifier = ctrl | alt | shift | meta              (also control, option, cmd, command)
+Modifier = ctrl | alt | shift | meta              (also control, option, opt, cmd, command, super, win)
 Key      = a ... z | 0 ... 9 | - = [ ] \ ; ' , . / `
          | f1 ... f12 | enter | escape | tab | space | backspace | delete | insert
          | home | end | pageup | pagedown | up | down | left | right
