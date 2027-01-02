@@ -192,14 +192,16 @@ export const DOCK_DWELL_MS = ATTENTION_DWELL_MS;
 // anything it shows, its answers are held with the window), and it answers one request at a time: while its answer goes, the next request
 // it shows waits for it. Off with its reason while the link is down; the same signing answers.
 // `untrusted` (t-19125): the machine would refuse an answer from here, so what it needs first stands where the answers would.
-export function NeedsDock({ dock, count, machines, stale, untrusted, onResolve, onOpen }: { dock: Dock; count: number; machines: readonly MachineModel[]; stale: boolean; untrusted?: (node: string) => boolean; onResolve?: Resolve; onOpen: (id: string) => void }) {
+// `brief` (t-19410): the person writes with the keyboard open, so only the bar's line is drawn, a button that brings the request back. The
+// card is not there at all: nothing of it can be pressed, and it comes back from its top.
+export function NeedsDock({ dock, count, machines, stale, brief = false, untrusted, onResolve, onOpen }: { dock: Dock; count: number; brief?: boolean; machines: readonly MachineModel[]; stale: boolean; untrusted?: (node: string) => boolean; onResolve?: Resolve; onOpen: (id: string) => void }) {
   const x = dock.kind === 'answer' ? dock.approval : undefined;
   const id = x?.id;
   const who = dock.kind === 'answer' || dock.kind === 'review' ? (dock.agent?.name ?? approvalName(dock.approval)) : dock.kind === 'agent' ? dock.agent.name : t('pair-section', { count: dock.count });
   const where = dock.kind === 'answer' || dock.kind === 'review' ? (dock.agent?.machine || machineName(machines, dock.approval.node)) : dock.kind === 'agent' ? dock.agent.machine : '';
   const line = dock.kind === 'answer' ? askLine(dock.approval.action, dock.approval.detail) : '';
   const refused = !!onResolve && !!x && !!untrusted?.(x.node);
-  const guard = useAnswerGuard(id ? [id] : [], (status) => JSON.stringify([dock.kind, id ?? '', who, where, line, refused, id ? status(id) : '']), stale);
+  const guard = useAnswerGuard(id ? [id] : [], (status) => JSON.stringify([dock.kind, brief, id ?? '', who, where, line, refused, id ? status(id) : '']), stale);
   // One at a time: set at once by the press that sent (a ref, so two presses in one batch see it), cleared when that answer settles.
   const going = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -238,7 +240,7 @@ export function NeedsDock({ dock, count, machines, stale, untrusted, onResolve, 
   const avatar = dock.kind === 'answer' && <AgentAvatar agentId={dock.agent?.id} accent={dock.agent?.accent || 'var(--agent-slate)'} kind={kindOf({ kind: dock.agent?.kind, name: who })} size="s" />;
   const off = { disabled: stale || !onResolve, 'aria-disabled': busy || !(id && guard.canAnswer(id)) || undefined, 'aria-describedby': stale ? why : undefined };
   return (
-    <section ref={box} tabIndex={-1} className="phone-dock" aria-label={t('phone-needs', { count })}
+    <section ref={box} tabIndex={-1} className="phone-dock" data-brief={brief || undefined} aria-label={t('phone-needs', { count })}
       onFocus={() => { had.current = true; }} onBlur={(e) => {
         // Switching windows keeps the active element. Clicking empty space leaves the bar.
         if (!e.currentTarget.contains(document.activeElement)) had.current = e.currentTarget.contains(e.relatedTarget as Node | null);
@@ -246,7 +248,17 @@ export function NeedsDock({ dock, count, machines, stale, untrusted, onResolve, 
       {/* What is announced is in words of its own: the time left changes each second at the end, and inside a live region every change
           would read the whole bar again. */}
       <p role="status" aria-live="polite" aria-atomic="true" className="sr-only" data-dock-says="">{says}</p>
-      <div className="phone-dock__head">
+      {brief && <button type="button" className="phone-dock__brief" data-dock-brief=""
+        aria-label={[t('phone-needs', { count }), (dock.kind === 'answer' || dock.kind === 'review') && t('approval-review-for', { name: visible(who) })].filter(Boolean).join(' · ')}
+        onClick={() => {
+          // Leaving the field brings the request back (useWriting). Not every phone's browser leaves it for a press on a button.
+          (document.activeElement as HTMLElement | null)?.blur();
+          box.current?.focus({ preventScroll: true });
+        }}>
+        <span className="phone-dock__title">{t('attention-title')}<Pill tone="needs">{count}</Pill></span>
+        <Icon name="chevron" className="size-4 -rotate-90" />
+      </button>}
+      {!brief && <><div className="phone-dock__head">
         <span className="phone-dock__title">{t('attention-title')}<Pill tone="needs"><span className="sr-only">· </span>{count}</Pill></span>
         {/* Where the letters leave the title no room beside them, the two signs of the request stand here (t-19310). */}
         {dock.kind === 'answer' && <span aria-hidden className="phone-dock__signs"><span className="kit-chip kit-tone-needs"><Icon name={ASK_ICON[askKind(dock.approval)]} /></span>{avatar}</span>}
@@ -273,7 +285,7 @@ export function NeedsDock({ dock, count, machines, stale, untrusted, onResolve, 
       </ApprovalRequest>}
       {dock.kind === 'review' && <Button className="phone-dock__btn" onClick={() => (dock.agent ? onOpen(dock.agent.id) : bring(`phone-ask-${dock.approval.id}`))}>{t('fleet-review')}</Button>}
       {dock.kind === 'agent' && <Button className="phone-dock__btn" onClick={() => onOpen(dock.agent.id)}>{t('action-open')}</Button>}
-      {dock.kind === 'pair' && <Button className="phone-dock__btn" onClick={() => bring('phone-pair')}>{t('fleet-review')}</Button>}
+      {dock.kind === 'pair' && <Button className="phone-dock__btn" onClick={() => bring('phone-pair')}>{t('fleet-review')}</Button>}</>}
     </section>
   );
 }

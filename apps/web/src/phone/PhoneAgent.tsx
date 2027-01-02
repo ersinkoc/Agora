@@ -53,6 +53,8 @@ import { useDecides } from '../components/taskDecides';
 import { heldFiles } from '../net/fileview';
 import { typingPlaces } from '../terminal/typingChoice';
 import { type PhoneCommon, doingOf, machineName, PhoneShell } from './PhoneScreen';
+import { useMovesCards } from '../components/useAnswerGuard';
+import { useWriting } from './useWriting';
 import { type PhoneAsk, useAskGuard, NeedsDock, TrustCallout, PhoneRequest } from './PhoneRequests';
 
 const TerminalView = lazyPart(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
@@ -232,10 +234,13 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   const initial = useContext(InitialConnection);
   const suggestions = onPreview && agent && !agent.closed ? previewNoticeOf(previews?.state, agent.id) : [];
   const previewLabel = suggestions[0] ? t('preview-panel') + ' · ' + previewWords(suggestions[0], suggestions.length).announcement : t('preview-panel');
+  // The bar steps back while the person writes: the screen above it gets its room, so the cards there move too.
+  const writing = useWriting();
+  useMovesCards(writing);
   const title = agent ? visible(agent.name) : t(initial ? 'layout-panel-agent' : 'focus-not-found');
   return (
     <PhoneShell label={title}
-      dock={agent && dock && !agent.closed && !opened && <NeedsDock dock={dock} count={mine.length} machines={machines} stale={stale} untrusted={untrusted} onResolve={onResolve} onOpen={(id) => (id === agent.id ? unfold(mine[0]?.id, true) : onOpen(id))} />}
+      dock={agent && dock && !agent.closed && !opened && <NeedsDock dock={dock} count={mine.length} machines={machines} stale={stale} brief={writing} untrusted={untrusted} onResolve={onResolve} onOpen={(id) => (id === agent.id ? unfold(mine[0]?.id, true) : onOpen(id))} />}
       top={<>
         <button type="button" className="phone-iconbtn" onClick={readingLast || readingChat ? () => setOutputFor(undefined) : onBack} aria-label={backLabel} title={backLabel}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
         {agent && <StateAvatar agent={agent} size="s" say />}

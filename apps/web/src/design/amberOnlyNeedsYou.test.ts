@@ -55,7 +55,7 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'components/Inspector.tsx': { uses: 1, why: 'the Needs you list in the side panel' },
   'layout/TabStrip.tsx': { uses: 1, why: 'the dot on a tab whose agent needs you' },
   'layout/Workspace.tsx': { uses: 1, why: "the top ring of a pane whose agent needs you" },
-  'phone/PhoneRequests.tsx': { uses: 3, why: 'the needs tone of a request folded to one line, the kind\'s icon of the request in the bar where it stands above the title (t-19310), and the count of the bar for a request on an agent\'s screen (the Needs you count on the bottom bar is phone.css\'s badge since S7a, t-11055; request cards are ApprovalRequest)' },
+  'phone/PhoneRequests.tsx': { uses: 4, why: 'the count of the bar while one writes, when it is one line (t-19410), the needs tone of a request folded to one line, the kind\'s icon of the request in the bar where it stands above the title (t-19310), and the count of the bar for a request on an agent\'s screen (the Needs you count on the bottom bar is phone.css\'s badge since S7a, t-11055; request cards are ApprovalRequest)' },
   'phone/phone.css': { uses: 9, why: 'the needs tint and hairline of an agent that waits, the hairline of the start and switch frames, a request folded to one line on an agent (its tint, hairline and icon), and the count on Needs you in the bottom bar (t-4269)' },
   'pages/DevicePage.tsx': { uses: 1, why: 'Settings: another device of yours waiting for your approval (redesign PR 8)' },
   'shell/places/usage/usage.css': { uses: 2, why: 'the Usage place: a plan window or context meter and its percentage from 80 % (the quota warning, as the plan limits elsewhere; t-3703)' },
