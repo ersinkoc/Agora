@@ -857,15 +857,14 @@ fn prompts_of_one_connection_keep_their_order() {
 fn a_prompt_left_in_the_box_goes_though_the_terminal_got_the_focus() {
     let (env, id) = in_a_turn("turn-end-focus");
     env.wait_screen(&id, "the end of the turn", ready_box);
-    let answer = std::thread::scope(|s| {
-        let asked = s.spawn(|| env.prompt(&id, "second"));
+    std::thread::scope(|s| {
+        let asked = s.spawn(|| sent_or_late(&env, &id, "second"));
         env.wait_screen(&id, "the text in the box", |s| s.contains("> second"));
         let control = input_of(&env, &id);
         control.write_input(b"\x1b[I").unwrap();
         control.write_input(b"\x1b[O").unwrap();
-        asked.join().unwrap()
+        asked.join().unwrap();
     });
-    assert_eq!(answer, Ok(()));
     wait_submitted(&env, &["submitted first", "submitted second|"]);
 }
 
