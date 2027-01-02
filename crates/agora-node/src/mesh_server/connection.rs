@@ -1573,6 +1573,37 @@ pub(super) fn serve_line(
     finish_batch(w, &mut s.batches, last)
 }
 
+/// Whether the hook at the other end of `reader` went away, after waiting up to `d` for that, for more bytes or for `wake`. With no handle
+/// the read waits its own [`POLL`], however long `d` is.
+pub(super) fn hook_gone(
+    reader: &mut BufReader<LocalStream>,
+    wake: Option<&agora_platform::LocalWake>,
+    d: Duration,
+) -> bool {
+    if !reader.buffer().is_empty() {
+        // It wrote more than its line, which nobody reads: the end of its stream cannot be seen past that.
+        std::thread::sleep(d.min(POLL));
+        return false;
+    }
+    if let Some(wake) = wake {
+        let mut seen = reader.get_ref().wait_read(wake, d);
+        // A wake hides what else there is: a message that comes as the hook goes away must not be handed to nobody.
+        while matches!(seen, Ok(agora_platform::WakeWait::Signalled)) {
+            seen = reader.get_ref().wait_read(wake, Duration::ZERO);
+        }
+        if matches!(seen, Ok(agora_platform::WakeWait::TimedOut)) {
+            return false;
+        }
+    }
+    match reader.fill_buf() {
+        Ok(b) => b.is_empty(),
+        Err(e) => !matches!(
+            e.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+        ),
+    }
+}
+
 /// t-6331: the answer to a first line that asks to stand by ([`stand_of`]); `None` when it does not (or no taker follows reports), and
 /// [`report_reply`] answers it. A line with a `state` is reported first: a refusal or a mail verdict is its answer, and only a plain
 /// acceptance goes on to stand. The hook going away is seen as the end of its stream.
@@ -1611,15 +1642,12 @@ fn stand_reply(
         typed: links.typed,
         typed_at: links.typed_at,
         stands: links.stands,
+        replaced: &|| links.inbox_wakes.wake(agent),
         open: links.stands_open,
     };
-    let mut hung_up = || match reader.fill_buf() {
-        Ok(b) => b.is_empty(),
-        Err(e) => !matches!(
-            e.kind(),
-            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
-        ),
-    };
+    let wake = links.inbox_wakes.enter(agent);
+    let mut hung_up =
+        |d: Duration| hook_gone(reader, wake.as_ref().map(inbox_wakes::Entered::handle), d);
     Some(stand_wait(
         id,
         agent,
@@ -1668,13 +1696,8 @@ fn ask_reply(
         Err(reason) => return Some(refused(id, reason)),
     };
     ask.held = arrived.elapsed();
-    let mut hung_up = || match reader.fill_buf() {
-        Ok(b) => b.is_empty(),
-        Err(e) => !matches!(
-            e.kind(),
-            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
-        ),
-    };
+    let mut hung_up =
+        |wake: Option<&agora_platform::LocalWake>, d: Duration| hook_gone(reader, wake, d);
     Some(ask_wait(id, agent, peer, reports, &ask, stop, &mut hung_up))
 }
 
@@ -1726,20 +1749,21 @@ fn prompt_reply(
     Some((answer, held))
 }
 
-/// How long an agent that waits in `inbox_wait` may sleep: until the first of its calls runs out, at most [`inbox_wakes::NET`].
-fn until_deadline(waits: &[InboxWait]) -> Duration {
-    let first = waits.iter().map(|w| w.deadline_ms).min();
+/// How long an agent that waits in `inbox_wait` or for the answer to an `ask` may sleep: until the first of its calls runs out, at most
+/// [`inbox_wakes::NET`].
+fn until_deadline(waits: &[InboxWait], asks: &[WaitingAsk]) -> Duration {
+    let calls = waits.iter().map(|w| w.deadline_ms);
+    let first = calls.chain(asks.iter().map(|a| a.2)).min();
     first.map_or(inbox_wakes::NET, |at| {
         Duration::from_millis(at.saturating_sub(now_ms())).min(inbox_wakes::NET)
     })
 }
 
 impl Session<'_> {
-    /// No call is open but `inbox_wait`s.
+    /// No call is open but `inbox_wait`s and `ask`s: the answer to an `ask` comes into the asker's inbox too, so it wakes the same way.
     fn only_mail_awaited(&self) -> bool {
         self.conn.initialized()
-            && self.waiting.is_empty()
-            && self.owned.ids.is_empty()
+            && self.owned.ids.len() == self.waiting.len()
             && self.spawn_waits.is_empty()
             && self.job_wait.is_none()
             && self.batches.is_empty()
@@ -2015,7 +2039,7 @@ pub(super) fn serve(
         // F518450: unregister shuts the stream down even just before the read.
         // Do not infer the run's mode from the absence of a pending notice.
         let mail_only = line.is_empty() && reader.buffer().is_empty() && s.only_mail_awaited();
-        let waits = !s.inbox_waits.is_empty();
+        let waits = !s.inbox_waits.is_empty() || !s.waiting.is_empty();
         let quiet = mail_only && (waits || cfg!(unix));
         if quiet && !plain && checked.is_none_or(|last| last.elapsed() >= Duration::from_secs(5)) {
             // A busy supervisor can give a temporary negative at startup.
@@ -2027,11 +2051,12 @@ pub(super) fn serve(
                     .is_some_and(|gate| gate.plain_mesh_run(agent, run))
             });
         }
-        // t-13368: with nothing open but `inbox_wait` it sleeps until mail, a person's input, the call's end or the client wakes it.
+        // t-13368: with nothing open but `inbox_wait` and `ask` it sleeps until mail, a person's input, the call's end or the client
+        // wakes it.
         let read = if quiet && plain && waits {
             match &woken {
                 Some(w) => {
-                    if w.wait(reader.get_ref(), until_deadline(&s.inbox_waits)) {
+                    if w.wait(reader.get_ref(), until_deadline(&s.inbox_waits, &s.waiting)) {
                         read_mesh_line(&mut reader, &mut line, room, false, &mut long)
                     } else {
                         Err(io::ErrorKind::WouldBlock.into())

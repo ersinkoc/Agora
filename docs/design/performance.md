@@ -249,7 +249,8 @@ A connection with nothing open sleeps up to five seconds on Linux and macOS. One
 100 ms. It now sleeps until something wakes it: whatever puts a message in the inbox (all of it goes through one function of the
 broker), a person's input, another request, the call's end or the agent's. The change comes first, then the wake, then the look. A look
 a second stays as a net. The handle costs **two descriptors for each connection that has waited** on Linux and macOS and one event on
-Windows; without it, with another call open, or in a host-mode run, the connection looks every 100 ms as before.
+Windows; without it, with another call open (but an `ask`, [since t-19198](#other-waits-t-19198)), or in a host-mode run, the connection
+looks every 100 ms as before.
 
 Measured on gmktec, Linux only. A was `dfa45df57` with t-13637, B the change on it. Release builds, a node without a hub, 40 fake
 agents that all wait, 12 seconds to settle, 45 seconds each, in the order B A A B. Percentages of one core:
@@ -268,6 +269,30 @@ With the same agents idle instead of waiting, B's node took 1.090, so the node s
 | `agora agent prompt` started → the wait ends | 30, 30 | 79.8 → 3.4 | 102.6 → 4.1 | 106.9 → 4.3 |
 
 The node had 449 → 529 descriptors open with 40 waiting agents and 1,309 with 100 in B; it asks for a limit of 10,240.
+
+#### Other waits (t-19198)
+
+Three more waits sleep the same way, each still with a look a second as a net:
+
+- **An open `ask`.** Its answer comes into the asker's inbox too, so it has the same wake. One that ends without mail is seen at the next
+  look.
+- **A run that stands by in its `Stop` hook.** It is looked at once a second, as before; a person's input, a newer stand, the hook going
+  away and the agent's end wake it in between.
+- **A permission hook that waits for the person.** The answer and every other end of its question wake it. Only a card that went without
+  its question being closed is seen at the next look.
+
+A stand costs the same handle as a waiting connection, a question one of its own. Without one they look every 100 ms as before.
+
+Measured on macOS 27.2.1 (Apple silicon), debug test build, one process with the Mesh server and 10 agents that all wait, 8 seconds to
+settle, 30 seconds each, two runs each; B was built and run after A. With the 10 agents connected and nothing open it was 6.4 wake-ups a second in both.
+
+| 10 agents | Wake-ups a second A → B | CPU of one core A → B |
+| --- | ---: | ---: |
+| `ask` | 102.7 → 14.4 | 0.46 → 0.06 |
+| Standing by in `Stop` | 100.3 → 14.4 | 0.28 → 0.03 |
+| Permission hook | 100.4 → 14.4 | 0.33 → 0.03 |
+
+What is left is the one look a second of each. Linux and Windows are not measured.
 
 #### What does Agora cost on a Mac laptop while nothing happens? (t-13731, 2026-12-23)
 

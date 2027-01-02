@@ -853,6 +853,8 @@ pub fn permission_ask_of(p: Option<&Value>) -> Result<PermissionAsk<'_>, &'stati
 pub struct AskTicket {
     pub approval_id: String,
     pub answer: std::sync::mpsc::Receiver<crate::hook_ask::AskDecision>,
+    /// Signalled once `answer` holds something; `None` when the system has no handle left.
+    pub wake: Option<Arc<agora_platform::LocalWake>>,
     pub wait: Duration,
 }
 
@@ -1185,8 +1187,8 @@ pub fn stand_of(v: &Value) -> Option<StandAsk<'_>> {
 
 /// A stand-only line waits this long before its first look, so the turn's own `Stop` report, sent beside it, is taken first.
 pub const STAND_GRACE: Duration = Duration::from_secs(2);
-/// How often a standing run is looked at (the broker and the supervisor are asked); a person's key, the endpoint closing and the
-/// hook going away are seen every [`POLL`].
+/// How often a standing run is looked at (the broker and the supervisor are asked). A person's key, a newer stand, the endpoint closing
+/// and the hook going away wake it in between (t-19198), or are seen every [`POLL`] on a system with no handle left.
 pub const STAND_LOOK: Duration = Duration::from_secs(1);
 
 /// The clock a stand waits on: the real one, or a test's.
@@ -1194,8 +1196,12 @@ pub trait StandClock {
     fn now(&self) -> Instant;
     /// The same moment in Unix ms.
     fn now_ms(&self) -> u64;
-    fn sleep(&self, d: Duration);
+    /// Waits up to `d` for something that may end the stand, and says whether the hook went away ([`HungUp`]).
+    fn rest(&self, d: Duration, hung_up: &mut HungUp<'_>) -> bool;
 }
+
+/// Whether the hook at the other end went away. It waits up to the given time for that, for more bytes or for a wake, whichever is first.
+pub type HungUp<'a> = dyn FnMut(Duration) -> bool + 'a;
 
 /// The system's clock.
 pub struct RealClock;
@@ -1207,8 +1213,8 @@ impl StandClock for RealClock {
     fn now_ms(&self) -> u64 {
         now_ms()
     }
-    fn sleep(&self, d: Duration) {
-        std::thread::sleep(d);
+    fn rest(&self, d: Duration, hung_up: &mut HungUp<'_>) -> bool {
+        hung_up(d)
     }
 }
 
@@ -1222,6 +1228,8 @@ pub struct StandSignals<'a> {
     pub typed_at: &'a AtomicU64,
     /// The agent's stands so far: a stand that is no longer the last one was replaced.
     pub stands: &'a AtomicU64,
+    /// Wakes the agent's other stand, once `stands` says that it was replaced.
+    pub replaced: &'a dyn Fn(),
     /// The node's stands open now, of every agent: at most [`MAX_STANDS`].
     pub open: &'a AtomicUsize,
 }
@@ -1253,7 +1261,7 @@ pub fn stand_wait(
     reports: &dyn StateReports,
     ask: &StandAsk<'_>,
     signals: &StandSignals<'_>,
-    hung_up: &mut dyn FnMut() -> bool,
+    hung_up: &mut HungUp<'_>,
     clock: &dyn StandClock,
 ) -> Message {
     use crate::hook_mail::StandEnd;
@@ -1284,13 +1292,15 @@ pub fn stand_wait(
     };
     let typed_then = signals.typed.load(Ordering::Acquire);
     let mine = signals.stands.fetch_add(1, Ordering::AcqRel) + 1;
+    (signals.replaced)();
     let mut next_look = start;
+    let mut gone = hung_up(Duration::ZERO);
     // The run and its last report's seq at the first look.
     let mut run: Option<(Option<[u8; 16]>, u64)> = None;
     // t-6331 S4: while it is parked its reach says `waiting`; given back however the stand ends.
     let mut _reach: Option<StandReach<'_>> = None;
     let end = loop {
-        if signals.stop.load(Ordering::Acquire) || hung_up() {
+        if signals.stop.load(Ordering::Acquire) || gone {
             break StandEnd::Closed;
         }
         if signals.typed.load(Ordering::Acquire) != typed_then {
@@ -1357,7 +1367,7 @@ pub fn stand_wait(
                 Ok(StandLook::Block(_)) => {
                     // t-16690: re-check hangup right before committing so a client that went away
                     // during the wait is never told a message was delivered (nothing lost, nothing marked read).
-                    if signals.stop.load(Ordering::Acquire) || hung_up() {
+                    if signals.stop.load(Ordering::Acquire) || hung_up(Duration::ZERO) {
                         break StandEnd::Closed;
                     }
                     // Kept only if the commit still finds it (another hook of the run may have told it meanwhile).
@@ -1375,7 +1385,8 @@ pub fn stand_wait(
             }
             next_look = now + STAND_LOOK;
         }
-        clock.sleep(POLL);
+        let until = next_look.min(deadline);
+        gone = clock.rest(until.saturating_duration_since(clock.now()), hung_up);
     };
     if run.is_some() {
         let secs = clock.now().saturating_duration_since(start).as_secs();
@@ -1398,10 +1409,10 @@ pub fn ask_wait(
     reports: &dyn StateReports,
     ask: &PermissionAsk<'_>,
     stop: &AtomicBool,
-    hung_up: &mut dyn FnMut() -> bool,
+    hung_up: &mut dyn FnMut(Option<&agora_platform::LocalWake>, Duration) -> bool,
 ) -> Message {
     use crate::hook_ask::{AskDecision, AskEnd};
-    use std::sync::mpsc::RecvTimeoutError;
+    use std::sync::mpsc::TryRecvError;
     let start = Instant::now();
     let reply = |d: AskDecision| Message::Response {
         id: id.clone(),
@@ -1429,21 +1440,26 @@ pub fn ask_wait(
         armed: true,
     };
     let deadline = start + ticket.wait.saturating_sub(ask.held);
+    let mut gone = false;
     loop {
-        let end = match ticket.answer.recv_timeout(POLL) {
+        let end = match ticket.answer.try_recv() {
             Ok(decision) => {
                 open.armed = false;
                 return reply(decision);
             }
-            Err(RecvTimeoutError::Disconnected) => AskEnd::Closed,
-            Err(RecvTimeoutError::Timeout) => {
-                if stop.load(Ordering::Acquire) || hung_up() {
+            Err(TryRecvError::Disconnected) => AskEnd::Closed,
+            Err(TryRecvError::Empty) => {
+                if stop.load(Ordering::Acquire) || gone {
                     AskEnd::Closed
                 } else if Instant::now() >= deadline {
                     AskEnd::Expired
                 } else if !reports.ask_pending(&ticket.approval_id) {
                     AskEnd::Closed
                 } else {
+                    // t-19198: the answer, the hook going away and the endpoint closing wake it. A card that went without its question
+                    // being closed is seen at the next look.
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    gone = hung_up(ticket.wake.as_deref(), left.min(inbox_wakes::NET));
                     continue;
                 }
             }

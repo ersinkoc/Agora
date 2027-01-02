@@ -57,6 +57,7 @@ impl StateReports for Taker {
         Ok(AskTicket {
             approval_id: "ap-1".into(),
             answer,
+            wake: None,
             wait: self.wait,
         })
     }
@@ -101,7 +102,10 @@ fn wait(taker: &Taker, stop: &AtomicBool, hung_up: &mut dyn FnMut() -> bool) -> 
         taker,
         &ask(&input),
         stop,
-        hung_up,
+        &mut |_, d| {
+            std::thread::sleep(d.min(Duration::from_millis(20)));
+            hung_up()
+        },
     )
 }
 

@@ -82,6 +82,10 @@ pub(super) struct Entered {
 }
 
 impl Entered {
+    pub(super) fn handle(&self) -> &agora_platform::LocalWake {
+        &self.wake
+    }
+
     /// Waits for bytes, the end of the stream or a wake, at most `timeout`; whether `stream` is to be read. A wait that fails leaves it
     /// to the read, which says what is wrong or waits its own short time.
     pub(super) fn wait(&self, stream: &LocalStream, timeout: Duration) -> bool {

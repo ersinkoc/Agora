@@ -31,8 +31,10 @@ impl StandClock for TestClock {
     fn now_ms(&self) -> u64 {
         BASE_MS + u64::try_from((self.at.get() - self.base).as_millis()).unwrap()
     }
-    fn sleep(&self, d: Duration) {
-        self.at.set(self.at.get() + d);
+    /// In steps of [`POLL`], each told to the hook's side, so a test's `hung_up` may change something at a moment of its own.
+    fn rest(&self, d: Duration, hung_up: &mut HungUp<'_>) -> bool {
+        self.at.set(self.at.get() + d.min(POLL));
+        hung_up(Duration::ZERO)
     }
 }
 
@@ -119,7 +121,7 @@ fn stand(
     reports: &dyn StateReports,
     ask: &StandAsk<'_>,
     signals: &StandSignals<'_>,
-    hung_up: &mut dyn FnMut() -> bool,
+    hung_up: &mut HungUp<'_>,
     clock: &TestClock,
 ) -> (Value, Duration) {
     let start = clock.now();
@@ -167,6 +169,7 @@ impl Sig {
             typed: &self.typed,
             typed_at: &self.typed_at,
             stands: &self.stands,
+            replaced: &|| (),
             open: &self.open,
         }
     }
@@ -183,7 +186,7 @@ fn a_stand_ends_with_the_block_once_an_item_comes_and_keeps_it_once() {
         })
     });
     let (sig, clock) = (Sig::new(), TestClock::new());
-    let (out, took) = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+    let (out, took) = stand(&r, &ask(1800, true), &sig.signals(), &mut |_| false, &clock);
     assert_eq!(
         out,
         json!({"accepted": true, "mail": {"say": "block", "count": 2}}),
@@ -210,7 +213,7 @@ fn a_stand_ends_with_the_block_once_an_item_comes_and_keeps_it_once() {
 fn a_stand_runs_out_short_of_the_hooks_own_deadline() {
     let r = scripted(|_, _, _| Ok(StandLook::Park(RUN, 4)));
     let (sig, clock) = (Sig::new(), TestClock::new());
-    let (out, took) = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+    let (out, took) = stand(&r, &ask(1800, true), &sig.signals(), &mut |_| false, &clock);
     assert_eq!(out, json!({"accepted": true, "stood": "deadline"}));
     assert!(
         took >= Duration::from_secs(1790) && took < Duration::from_secs(1791),
@@ -220,7 +223,7 @@ fn a_stand_runs_out_short_of_the_hooks_own_deadline() {
         &r,
         &ask(86_400, true),
         &sig.signals(),
-        &mut || false,
+        &mut |_| false,
         &clock,
     );
     assert_eq!(out["stood"], "deadline");
@@ -244,7 +247,7 @@ fn a_stand_the_node_held_before_reading_its_line_ends_that_much_sooner() {
         held: Duration::from_secs(90),
         ..ask(1800, true)
     };
-    let (out, took) = stand(&r, &held, &sig.signals(), &mut || false, &clock);
+    let (out, took) = stand(&r, &held, &sig.signals(), &mut |_| false, &clock);
     assert_eq!(out, json!({"accepted": true, "stood": "deadline"}));
     assert!(
         took >= Duration::from_secs(1700) && took < Duration::from_secs(1701),
@@ -256,7 +259,7 @@ fn a_stand_the_node_held_before_reading_its_line_ends_that_much_sooner() {
 fn a_short_stand_is_answered_at_once_without_a_look() {
     let r = scripted(|_, _, _| Ok(StandLook::Park(RUN, 4)));
     let (sig, clock) = (Sig::new(), TestClock::new());
-    let (out, took) = stand(&r, &ask(29, true), &sig.signals(), &mut || false, &clock);
+    let (out, took) = stand(&r, &ask(29, true), &sig.signals(), &mut |_| false, &clock);
     assert_eq!(out, json!({"accepted": true, "stood": "short"}));
     assert_eq!(took, Duration::ZERO);
     assert!(r.looks.lock().unwrap().is_empty());
@@ -273,7 +276,7 @@ fn a_persons_key_a_newer_stand_the_hook_going_away_and_the_endpoint_closing_end_
         let r = scripted(park);
         let (sig, clock) = (Sig::new(), TestClock::new());
         let at = clock.now() + Duration::from_secs(5);
-        let mut hung_up = || {
+        let mut hung_up = |_: Duration| {
             if clock.now() >= at {
                 match end {
                     0 => {
@@ -314,7 +317,7 @@ fn a_typed_count_moved_before_the_stand_began_does_not_end_it() {
     let (sig, clock) = (Sig::new(), TestClock::new());
     sig.typed.store(3, Ordering::Release);
     sig.stands.store(8, Ordering::Release);
-    let (out, _) = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+    let (out, _) = stand(&r, &ask(1800, true), &sig.signals(), &mut |_| false, &clock);
     assert_eq!(out["mail"]["say"], "block");
     assert_eq!(
         sig.stands.load(Ordering::Acquire),
@@ -339,7 +342,7 @@ fn a_stand_ends_when_the_run_works_again_ends_or_is_replaced_by_another_run() {
             })
         });
         let (sig, clock) = (Sig::new(), TestClock::new());
-        let (out, _) = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+        let (out, _) = stand(&r, &ask(1800, true), &sig.signals(), &mut |_| false, &clock);
         assert_eq!(out, json!({"accepted": true, "stood": word}), "{later:?}");
     }
     // A later look that is refused (the token or the run went away) ends it as gone; the first one refuses the stand.
@@ -352,7 +355,7 @@ fn a_stand_ends_when_the_run_works_again_ends_or_is_replaced_by_another_run() {
     });
     let (sig, clock) = (Sig::new(), TestClock::new());
     assert_eq!(
-        stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock).0["stood"],
+        stand(&r, &ask(1800, true), &sig.signals(), &mut |_| false, &clock).0["stood"],
         "gone"
     );
 }
@@ -367,7 +370,7 @@ fn a_run_id_first_unknown_is_taken_as_it_becomes_known() {
         })
     });
     let (sig, clock) = (Sig::new(), TestClock::new());
-    let (out, _) = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+    let (out, _) = stand(&r, &ask(1800, true), &sig.signals(), &mut |_| false, &clock);
     assert_eq!(out["mail"]["say"], "block");
 }
 
@@ -376,7 +379,7 @@ fn a_first_look_refused_is_refused_as_a_report_and_only_a_refusal_of_the_runs_ow
 ) {
     let r = scripted(|_, _, _| Err("token"));
     let (sig, clock) = (Sig::new(), TestClock::new());
-    let (out, took) = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+    let (out, took) = stand(&r, &ask(1800, true), &sig.signals(), &mut |_| false, &clock);
     assert_eq!(
         out,
         json!({"code": "agent.report_refused", "reason": "token"})
@@ -388,7 +391,7 @@ fn a_first_look_refused_is_refused_as_a_report_and_only_a_refusal_of_the_runs_ow
         "not the run's own: no trace"
     );
     let r = scripted(|_, _, _| Ok(StandLook::Refused("consent")));
-    let (out, _) = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+    let (out, _) = stand(&r, &ask(1800, true), &sig.signals(), &mut |_| false, &clock);
     assert_eq!(out, json!({"accepted": true, "stood": "consent"}));
     assert!(r.notes.lock().unwrap().is_empty(), "never parked");
     assert_eq!(*r.refused.lock().unwrap(), ["consent"], "a trace of why");
@@ -406,7 +409,13 @@ fn a_stand_only_line_judges_no_block_and_no_work_within_the_grace() {
             })
         });
         let (sig, clock) = (Sig::new(), TestClock::new());
-        let (out, took) = stand(&r, &ask(1800, false), &sig.signals(), &mut || false, &clock);
+        let (out, took) = stand(
+            &r,
+            &ask(1800, false),
+            &sig.signals(),
+            &mut |_| false,
+            &clock,
+        );
         assert!(
             took >= STAND_GRACE && took < STAND_GRACE + STAND_LOOK,
             "{later:?}: {took:?}"
@@ -423,7 +432,7 @@ fn a_stand_only_line_judges_no_block_and_no_work_within_the_grace() {
                 later
             })
         });
-        let (_, took) = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+        let (_, took) = stand(&r, &ask(1800, true), &sig.signals(), &mut |_| false, &clock);
         assert!(
             took >= STAND_LOOK && took < STAND_LOOK * 2,
             "{later:?}: {took:?}"
@@ -443,13 +452,25 @@ fn a_stand_only_line_waits_the_grace_for_the_first_turns_end() {
     };
     let r = scripted(late);
     let (sig, clock) = (Sig::new(), TestClock::new());
-    let (out, _) = stand(&r, &ask(1800, false), &sig.signals(), &mut || false, &clock);
+    let (out, _) = stand(
+        &r,
+        &ask(1800, false),
+        &sig.signals(),
+        &mut |_| false,
+        &clock,
+    );
     assert_eq!(out["mail"]["say"], "block", "{out}");
     assert!(r.refused.lock().unwrap().is_empty());
     // No turn's end within the grace: refused, with one trace.
     let r = scripted(|_, _, _| Ok(StandLook::Refused("first_turn")));
     let (sig, clock) = (Sig::new(), TestClock::new());
-    let (out, took) = stand(&r, &ask(1800, false), &sig.signals(), &mut || false, &clock);
+    let (out, took) = stand(
+        &r,
+        &ask(1800, false),
+        &sig.signals(),
+        &mut |_| false,
+        &clock,
+    );
     assert_eq!(out["stood"], "first_turn");
     assert!(
         took >= STAND_GRACE && took < STAND_GRACE + STAND_LOOK,
@@ -460,7 +481,7 @@ fn a_stand_only_line_waits_the_grace_for_the_first_turns_end() {
     for (ask, word) in [(ask(1800, true), "first_turn"), (ask(1800, false), "row")] {
         let r = scripted(move |_, _, _| Ok(StandLook::Refused(word)));
         let (sig, clock) = (Sig::new(), TestClock::new());
-        let (out, took) = stand(&r, &ask, &sig.signals(), &mut || false, &clock);
+        let (out, took) = stand(&r, &ask, &sig.signals(), &mut |_| false, &clock);
         assert_eq!((&out["stood"], took), (&json!(word), Duration::ZERO));
     }
 }
@@ -477,7 +498,7 @@ fn a_block_the_commit_no_longer_finds_leaves_the_stand_parked() {
         })
     });
     let (sig, clock) = (Sig::new(), TestClock::new());
-    let (out, _) = stand(&r, &ask(60, true), &sig.signals(), &mut || false, &clock);
+    let (out, _) = stand(&r, &ask(60, true), &sig.signals(), &mut |_| false, &clock);
     assert_eq!(out["stood"], "deadline");
 }
 
@@ -493,7 +514,7 @@ fn no_stand_begins_within_the_quiet_time_after_a_persons_key_and_one_begins_afte
     let (sig, clock) = (Sig::new(), TestClock::new());
     // A key 119 s ago.
     sig.typed_at.store(BASE_MS - 119_000, Ordering::Release);
-    let (out, took) = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+    let (out, took) = stand(&r, &ask(1800, true), &sig.signals(), &mut |_| false, &clock);
     assert_eq!(out, json!({"accepted": true, "stood": "person"}));
     assert_eq!(took, Duration::ZERO);
     assert!(r.notes.lock().unwrap().is_empty(), "never parked");
@@ -504,7 +525,7 @@ fn no_stand_begins_within_the_quiet_time_after_a_persons_key_and_one_begins_afte
         &refused,
         &ask(1800, true),
         &sig.signals(),
-        &mut || false,
+        &mut |_| false,
         &clock,
     );
     assert_eq!(out["reason"], "token");
@@ -518,7 +539,7 @@ fn no_stand_begins_within_the_quiet_time_after_a_persons_key_and_one_begins_afte
         })
     });
     let clock = TestClock::new();
-    let (out, _) = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+    let (out, _) = stand(&r, &ask(1800, true), &sig.signals(), &mut |_| false, &clock);
     assert_eq!(out["mail"]["say"], "block");
 }
 
@@ -535,7 +556,7 @@ fn a_node_holds_at_most_its_stands_and_one_more_is_answered_busy_at_once() {
         })
     });
     let mut seen_open = 0;
-    let mut hung_up = || {
+    let mut hung_up = |_: Duration| {
         seen_open = seen_open.max(sig.open.load(Ordering::Acquire));
         false
     };
@@ -550,7 +571,7 @@ fn a_node_holds_at_most_its_stands_and_one_more_is_answered_busy_at_once() {
     // Every place taken: answered at once, nothing looked at, no place taken.
     sig.open.store(MAX_STANDS, Ordering::Release);
     let r = scripted(|_, _, _| Ok(StandLook::Park(RUN, 4)));
-    let (out, took) = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+    let (out, took) = stand(&r, &ask(1800, true), &sig.signals(), &mut |_| false, &clock);
     assert_eq!(out, json!({"accepted": true, "stood": "busy"}));
     assert_eq!(took, Duration::ZERO);
     assert!(r.looks.lock().unwrap().is_empty());
@@ -562,7 +583,7 @@ fn a_node_holds_at_most_its_stands_and_one_more_is_answered_busy_at_once() {
     // A stand refused at its first look gives its place back too.
     sig.open.store(0, Ordering::Release);
     let r = scripted(|_, _, _| Err("token"));
-    let _ = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+    let _ = stand(&r, &ask(1800, true), &sig.signals(), &mut |_| false, &clock);
     assert_eq!(sig.open.load(Ordering::Acquire), 0);
 }
 
@@ -579,20 +600,20 @@ fn a_parked_stand_makes_the_reach_waiting_until_it_ends_and_a_refused_one_never_
         })
     });
     let (sig, clock) = (Sig::new(), TestClock::new());
-    let (out, _) = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+    let (out, _) = stand(&r, &ask(1800, true), &sig.signals(), &mut |_| false, &clock);
     assert_eq!(out["mail"]["say"], "block");
     assert_eq!(*r.reach.lock().unwrap(), [true, false]);
     // Ended by its deadline.
     let r = scripted(|_, _, _| Ok(StandLook::Park(RUN, 4)));
-    let (out, _) = stand(&r, &ask(60, true), &sig.signals(), &mut || false, &clock);
+    let (out, _) = stand(&r, &ask(60, true), &sig.signals(), &mut |_| false, &clock);
     assert_eq!(out["stood"], "deadline");
     assert_eq!(*r.reach.lock().unwrap(), [true, false]);
     // Refused at its first look: never parked, never waiting.
     let r = scripted(|_, _, _| Ok(StandLook::Refused("consent")));
-    let _ = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+    let _ = stand(&r, &ask(1800, true), &sig.signals(), &mut |_| false, &clock);
     assert!(r.reach.lock().unwrap().is_empty());
     let r = scripted(|_, _, _| Err("token"));
-    let _ = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+    let _ = stand(&r, &ask(1800, true), &sig.signals(), &mut |_| false, &clock);
     assert!(r.reach.lock().unwrap().is_empty());
 }
 
@@ -614,7 +635,7 @@ fn a_hook_that_hung_up_before_commit_never_commits_the_mail() {
     });
     let (sig, clock) = (Sig::new(), TestClock::new());
     let checks = std::cell::Cell::new(0usize);
-    let mut hung_up = || {
+    let mut hung_up = |_: Duration| {
         let n = checks.get() + 1;
         checks.set(n);
         // Alive during look 1 & 2's top checks, gone right before look 2's commit.

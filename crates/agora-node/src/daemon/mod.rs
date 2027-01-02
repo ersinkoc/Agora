@@ -1498,6 +1498,7 @@ impl crate::mesh_server::StateReports for HookReports {
         Ok(crate::mesh_server::AskTicket {
             approval_id: opened.approval_id,
             answer: opened.answer,
+            wake: opened.wake,
             wait: Duration::from_millis(ttl_ms),
         })
     }

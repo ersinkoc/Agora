@@ -4860,6 +4860,258 @@ mod server_tests {
         done(server, dir);
     }
 
+    /// t-19198: an `ask` that waits alone sleeps like `inbox_wait`, and its answer, its own end and another request wake it.
+    #[test]
+    fn an_agent_that_waits_for_an_answer_sleeps_until_it_comes() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        const SOON: Duration = Duration::from_secs(5);
+        let (server, dir, a, b) = two_agents("asks");
+        server.set_take_next_gate(Arc::new(PlainRuns));
+        let (mut ca, mut cb) = (Wire::open(&a), Wire::open(&b));
+        ca.initialize("2025-06-18");
+        cb.initialize("2025-06-18");
+        let ask = |c: &mut Wire, id: u64, secs: u64| {
+            c.send(&json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"ask","arguments":{"to": "b1", "question": "q", "timeout_s": secs}}}).to_string());
+            let end = Instant::now() + Duration::from_secs(10);
+            while server.inbox_wakes.waiting() == 0 {
+                assert!(Instant::now() < end, "no handle");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(c.next(Duration::from_millis(150)).is_none(), "nothing yet");
+        };
+        for id in [10, 11] {
+            ask(&mut ca, id, 60);
+            ca.send(&json!({"jsonrpc":"2.0","id":99,"method":"ping"}).to_string());
+            assert_eq!(within(&mut ca, SOON, "the ping")["id"], 99);
+            cb.send(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"inbox","arguments":{}}}).to_string());
+            let mail = agora_mesh::mcp::tool_result_value(&cb.answer()["result"]).unwrap();
+            let asked = mail.as_array().unwrap().last().unwrap()["message_id"].clone();
+            cb.send(&json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"send_message","arguments":{"to": "a1", "body": "yes", "reply_to": asked}}}).to_string());
+            assert_eq!(cb.answer()["id"], 4);
+            let got = within(&mut ca, SOON, "woken by the answer");
+            assert_eq!(got["id"], id);
+            assert!(got.to_string().contains("yes"), "{got}");
+        }
+        ask(&mut ca, 12, 2);
+        assert_eq!(within(&mut ca, SOON, "its own end")["id"], 12);
+        done(server, dir);
+    }
+
+    /// A taker for hooks that wait on a connection of their own: each stand parks, each question is a real one.
+    struct HookTaker {
+        asks: crate::hook_ask::HookAsks,
+        looks: AtomicU64,
+        ended: Mutex<Vec<String>>,
+    }
+
+    struct NoKeys;
+    impl crate::approvals::Verifier for NoKeys {
+        fn verify(&self, _: &str, _: &[u8], _: &[u8]) -> bool {
+            false
+        }
+    }
+    struct NoCards;
+    impl crate::hook_ask::CardEvents for NoCards {
+        fn raised(&self, _: &crate::approvals::Pending) {}
+        fn withdrawn(&self, _: &str) {}
+    }
+
+    impl StateReports for HookTaker {
+        fn report(
+            &self,
+            _: &AgentId,
+            _: Option<u32>,
+            _: &str,
+            _: &str,
+            _: u64,
+            _: Option<&str>,
+        ) -> Result<(), &'static str> {
+            Ok(())
+        }
+        fn stand_look(
+            &self,
+            _: &AgentId,
+            _: Option<u32>,
+            _: &StandAsk<'_>,
+            _: Option<u64>,
+            _: bool,
+        ) -> Result<StandLook, &'static str> {
+            self.looks.fetch_add(1, Ordering::AcqRel);
+            Ok(StandLook::Park(Some([7; 16]), 1))
+        }
+        /// A stand parks right after a person typed.
+        fn quiet(&self) -> Duration {
+            Duration::ZERO
+        }
+        fn stand_noted(&self, _: &AgentId, end: Option<(crate::hook_mail::StandEnd, u64)>) {
+            if let Some((end, _)) = end {
+                self.ended.lock().unwrap().push(end.word().to_string());
+            }
+        }
+        fn ask_permission(
+            &self,
+            agent: &AgentId,
+            _: Option<u32>,
+            ask: &PermissionAsk<'_>,
+        ) -> Result<AskTicket, AskNot> {
+            let o = self
+                .asks
+                .open(agent, ask.tool, "ls", now_ms(), 60_000)
+                .map_err(AskNot::Ended)?;
+            Ok(AskTicket {
+                approval_id: o.approval_id,
+                answer: o.answer,
+                wake: o.wake,
+                wait: Duration::from_secs(60),
+            })
+        }
+        fn ask_pending(&self, _: &str) -> bool {
+            true
+        }
+        fn ask_close(&self, id: &str, end: crate::hook_ask::AskEnd) {
+            self.ended.lock().unwrap().push(end.word().to_string());
+            self.asks.close(id, end);
+        }
+    }
+
+    fn hook_taker(server: &MeshServer) -> Arc<HookTaker> {
+        let approvals = Arc::new(crate::approvals::NodeApprovals::new("n", Box::new(NoKeys)));
+        let taker = Arc::new(HookTaker {
+            asks: crate::hook_ask::HookAsks::new(approvals, Arc::new(NoCards)),
+            looks: AtomicU64::new(0),
+            ended: Mutex::new(Vec::new()),
+        });
+        server.set_state_reports(Arc::clone(&taker) as Arc<dyn StateReports>);
+        taker
+    }
+
+    fn until(what: &str, wait: Duration, done: impl Fn() -> bool) {
+        let end = Instant::now() + wait;
+        while !done() {
+            assert!(Instant::now() < end, "not in time: {what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// t-19198: a wake given in the moment the hook goes away does not hide that it went, so no message is counted as told to nobody.
+    #[test]
+    fn a_hook_that_goes_away_as_it_is_woken_is_seen_gone() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-gone-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("s");
+        let listener = agora_platform::local_listen(&sock).unwrap();
+        let client = agora_platform::local_connect(&sock).unwrap();
+        let served = listener.accept().unwrap();
+        served.set_read_timeout(Some(POLL)).unwrap();
+        let mut reader = BufReader::new(served);
+        let wake = agora_platform::LocalWake::new().unwrap();
+        assert!(!hook_gone(&mut reader, Some(&wake), Duration::ZERO));
+        wake.signal();
+        assert!(!hook_gone(&mut reader, Some(&wake), Duration::ZERO));
+        drop(client);
+        wake.signal();
+        assert!(hook_gone(&mut reader, Some(&wake), Duration::from_secs(5)));
+        drop((reader, listener));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// t-19198: a run that stands by in its `Stop` hook sleeps from one look to the next ([`STAND_LOOK`]), and a person's input, a newer
+    /// stand and the hook going away end it at once. Each comes right after a look, so without its wake it is seen a second later.
+    #[test]
+    fn a_stand_sleeps_between_its_looks_and_is_woken_by_what_ends_it() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let soon = STAND_LOOK / 2;
+        let (server, dir, a, _) = two_agents("stands");
+        let taker = hook_taker(&server);
+        let a1 = AgentId::new("a1");
+        let line = json!({"jsonrpc":"2.0","id":5,"method":REPORT_STATE_METHOD,"params":{"token":"t","event":"Stop","seq":1,"stand_s":1800}}).to_string();
+        let stand = || {
+            let mut c = Wire::open(&a);
+            c.send(&line);
+            c
+        };
+        let after_a_look = || {
+            let n = taker.looks.load(Ordering::Acquire);
+            until("a look", Duration::from_secs(10), || {
+                taker.looks.load(Ordering::Acquire) >= n + 2
+            });
+        };
+        let mut c = stand();
+        after_a_look();
+        server.person_input(&a1);
+        let got = within(&mut c, soon, "woken by the person");
+        assert_eq!(got["result"]["stood"], "person");
+        // The newer one's first look is its own; the older ends before its next.
+        let mut old = stand();
+        after_a_look();
+        let new = stand();
+        let got = within(&mut old, soon, "woken by the newer stand");
+        assert_eq!(got["result"]["stood"], "replaced");
+        after_a_look();
+        drop(new);
+        until("the hook went away", soon, || {
+            taker
+                .ended
+                .lock()
+                .unwrap()
+                .last()
+                .is_some_and(|w| w == "closed")
+        });
+        // No handle left: it looks at short intervals, as before.
+        *server.inbox_wakes.none_left.lock().unwrap() = Some(0);
+        let mut c = stand();
+        after_a_look();
+        server.person_input(&a1);
+        assert_eq!(
+            within(&mut c, soon, "seen without a handle")["result"]["stood"],
+            "person"
+        );
+        done(server, dir);
+    }
+
+    /// t-19198: a permission hook that waits for the person sleeps until its question ends, the hook goes away or the agent leaves.
+    /// Without the wake it would sleep a minute here ([`inbox_wakes::NET`]).
+    #[test]
+    fn a_waiting_question_sleeps_until_something_ends_it() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        const SOON: Duration = Duration::from_secs(5);
+        let (server, dir, a, _) = two_agents("questions");
+        let taker = hook_taker(&server);
+        let a1 = AgentId::new("a1");
+        let line = json!({"jsonrpc":"2.0","id":6,"method":REQUEST_PERMISSION_METHOD,"params":{"token":"t","seq":1,"hook":"b","tool":"Bash","input":{"command":"ls"}}}).to_string();
+        let question = || {
+            let mut c = Wire::open(&a);
+            c.send(&line);
+            until("the question", SOON, || taker.asks.open_count() == 1);
+            assert!(c.next(Duration::from_millis(150)).is_none(), "nothing yet");
+            c
+        };
+        let mut c = question();
+        assert!(taker
+            .asks
+            .close_agent(&a1, crate::hook_ask::AskEnd::Elsewhere));
+        let got = within(&mut c, SOON, "woken by the question's end");
+        assert_eq!(got["result"]["ended"], "elsewhere");
+        drop(question());
+        until("the hook went away", SOON, || taker.asks.open_count() == 0);
+        assert_eq!(*taker.ended.lock().unwrap(), ["closed"]);
+        let _c = question();
+        let start = Instant::now();
+        server.unregister(&a1);
+        assert!(start.elapsed() < SOON);
+        until("the agent left", SOON, || taker.asks.open_count() == 0);
+        done(server, dir);
+    }
+
     /// t-13368: when the system has no handle left for the wake, a waiting agent still gets its message and a person's input still ends
     /// its wait: the connection looks at short intervals then.
     #[test]

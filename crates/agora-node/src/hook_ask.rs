@@ -262,6 +262,18 @@ impl CardEvents for crate::daemon::EventSink {
 struct OpenAsk {
     approval_id: String,
     sender: SyncSender<AskDecision>,
+    /// Wakes the hook's connection, after the message is in its channel.
+    wake: Option<Arc<agora_platform::LocalWake>>,
+}
+
+impl OpenAsk {
+    fn tell(&self, decision: AskDecision) {
+        // Never full: one message is ever sent, and only as the question leaves the map.
+        let _ = self.sender.try_send(decision);
+        if let Some(wake) = &self.wake {
+            wake.signal();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -275,6 +287,8 @@ struct Inner {
 pub struct Opened {
     pub approval_id: String,
     pub answer: Receiver<AskDecision>,
+    /// Signalled once `answer` holds something; `None` when the system has no handle left.
+    pub wake: Option<Arc<agora_platform::LocalWake>>,
 }
 
 /// Why [`HookAsks::answer`] gave no answer to the hook.
@@ -332,11 +346,13 @@ impl HookAsks {
             .ok_or(AskEnd::NoOne)?;
         // One message ever goes through it: the answer, or why it ended, sent as the question leaves the map.
         let (sender, answer) = sync_channel(1);
+        let wake = agora_platform::LocalWake::new().map(Arc::new);
         inner.open.insert(
             agent.clone(),
             OpenAsk {
                 approval_id: p.id.clone(),
                 sender,
+                wake: wake.clone(),
             },
         );
         self.count.store(inner.open.len(), Ordering::Release);
@@ -344,6 +360,7 @@ impl HookAsks {
         Ok(Opened {
             approval_id: p.id,
             answer,
+            wake,
         })
     }
 
@@ -382,8 +399,7 @@ impl HookAsks {
             Verdict::Denied => AskDecision::Deny,
         };
         if let Some(ask) = inner.open.remove(&agent) {
-            // Never full: one message is ever sent, here or by a close, and only as the question leaves the map.
-            let _ = ask.sender.try_send(decision);
+            ask.tell(decision);
         }
         self.forget(&mut inner, approval_id);
         Ok(resolution)
@@ -431,7 +447,7 @@ impl HookAsks {
         let Some(ask) = inner.open.remove(agent) else {
             return false;
         };
-        let _ = ask.sender.try_send(AskDecision::Ended(end));
+        ask.tell(AskDecision::Ended(end));
         // Told withdrawn only when this close took it out: a stop or a cancelled turn may have withdrawn and told it already.
         let waiting = self.approvals.is_pending(&ask.approval_id);
         self.approvals.withdraw(&ask.approval_id);
