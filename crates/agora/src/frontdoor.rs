@@ -3556,6 +3556,11 @@ mod tests {
         assert!(line.contains("Automatic takeover is on"), "{line}");
         assert!(line.contains("hears 3 of its 3 machines"), "{line}");
         assert!(line.contains("only connected is not counted"), "{line}");
+        // On, the machines counted are the signed list's, which have standby enabled already: no command to give.
+        assert!(
+            line.contains("Of these, it hears") && !line.contains("standby enable"),
+            "{line}"
+        );
         let paused = Observed {
             enforced: true,
             would_serve: false,
