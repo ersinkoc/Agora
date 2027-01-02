@@ -60,6 +60,8 @@
     {"id": "phone.home.more-focus", "steps": [{"demoNeeds": true}, {"focus": "[data-phone-needs-unfold]"}, {"key": "Enter"}], "expect": "[data-phone-needs] [id^='phone-ask-']:nth-child(4):focus"}
   ],
   "pausedFlow": [
+    {"id": "gallery.chat-old-turn", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-chat=old-turn] [data-steps]:not([data-flag])", "wait": 60000, "when": "A read four prompts before a later permission request never borrows that request's Waiting for you state, including in a fresh window."},
+    {"id": "gallery.chat-stopping", "steps": [{"hash": "#/gallery"}, {"click": "[data-polish-chat=stop-turn] [data-stop-turn]"}], "expect": "[data-polish-chat=stop-turn] [data-turn-stop-status]:text-is(\"Stopping…\")", "wait": 60000, "when": "The gallery acknowledges cancellation immediately without ending its fake turn: progress stays visible after acknowledgement until the bounded wait ends."},
     {"id": "gallery.flow-hand", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-flow-hand] [data-flow-hand] [data-used=person]", "wait": 60000},
     {"id": "gallery.flow-hand-stop", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-flow-hand] .flow-task .flow-hand-title button", "wait": 60000},
     {"id": "gallery.flow-hand-report", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-flow-hand] .flow-task button [data-flow-run=review]", "wait": 60000},

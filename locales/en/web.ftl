@@ -3788,6 +3788,7 @@ queue-drop-yes = Drop and stop the turn
 queue-drop-no = Keep them
 slash-menu = Commands the agent offers
 turn-stop = Stop turn
+turn-stopping = Stopping…
 turn-stop-hint = Ends this turn only. The agent keeps running and you can send it another message.
 turn-stop-failed = The turn did not stop.
 turn-stop-not-stopped = The turn was not stopped.

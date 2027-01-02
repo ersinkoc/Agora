@@ -3543,6 +3543,7 @@ queue-drop-yes = Sırayı boşalt ve turu durdur
 queue-drop-no = Kalsınlar
 slash-menu = Ajanın sunduğu komutlar
 turn-stop = Turu durdur
+turn-stopping = Tur durduruluyor…
 turn-stop-hint = Yalnızca bu turu bitirir. Ajan çalışmaya devam eder ve ona başka bir mesaj gönderebilirsiniz.
 turn-stop-failed = Tur durmadı.
 turn-stop-not-stopped = Tur durdurulmadı.

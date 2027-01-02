@@ -83,6 +83,8 @@ const PAGE = 120;
 /** #908: how long the agent must be out of its turn before a call that never said it finished is drawn stopped: longer than the node's
  *  150 ms coalescing of a call's updates and the skew between the state and the conversation streams. */
 export const STOP_GRACE_MS = 1000;
+/** After an acknowledged stop, allow a retry if the turn's end never reaches this window (the node's cancel grace is five seconds). */
+export const STOP_FEEDBACK_MS = 8000;
 // t-11614: below this width of the composer (a phone) its settings are one chip (SessionBar `compact`).
 const COMPOSER_NARROW_PX = 380;
 // t-16001: the box is the large one by itself once its text takes more rows than this.
@@ -260,7 +262,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const [slashAt, setSlashAt] = useState(0);
   const [slashOff, setSlashOff] = useState(false);
   // Stopping the turn, and dropping the queue (which asks first, because it also stops the turn).
-  const [stopping, setStopping] = useState<'busy' | undefined>();
+  const [stopping, setStopping] = useState<'busy' | 'accepted' | undefined>();
   const [stopFailed, setStopFailed] = useState<string | undefined>(); // the words of why the turn did not stop
   const [dropAsk, setDropAsk] = useState(false);
   const log = useRef<HTMLDivElement>(null);
@@ -367,12 +369,14 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const waiting = busy && waitingFor === agent.id;
   // A stop's own count (audit F274): a prompt sent while a stop is on its way does not strand the stop's answer.
   const stopGen = useRef(0);
-  const stopBusyRef = useRef(false);
+  const stopPhase = useRef<'busy' | 'accepted' | undefined>(undefined);
+  const stopTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => {
     sendGen.current++;
     stopGen.current++;
     busyRef.current = false;
-    stopBusyRef.current = false;
+    stopPhase.current = undefined;
+    clearTimeout(stopTimer.current);
   }, []);
   // Another agent in the same box: what was being sent, typed, asked or prepared by a plugin belongs to the one before. Declared before
   // the drafts effects so it runs first: the box is empty again when the new agent's waiting draft is picked, and that draft stays. Not on
@@ -384,7 +388,9 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     sendGen.current++;
     stopGen.current++;
     busyRef.current = false;
-    stopBusyRef.current = false;
+    stopPhase.current = undefined;
+    clearTimeout(stopTimer.current);
+    stopTimer.current = undefined;
     textNow.current = '';
     setBusy(false);
     setImagesSending(0);
@@ -958,6 +964,18 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   }, [view.items, turnOver]);
   // Rows before this one belong to a turn that is over: a later prompt of the person's was sent.
   const lastSent = rows.reduce((n, { row }, i) => (row.kind === 'user' && !row.line.queued ? i : n), -1);
+  // A stop belongs to the prompt it tried to end, including when a later turn begins before its answer arrives. Use the whole held
+  // conversation: showing earlier rows, or a long turn pushing its prompt out of the visible window, does not start a different turn.
+  const turnPrompt = all.reduce<string | undefined>((id, item) => item.kind === 'user' && !item.line.queued ? item.id : id, undefined);
+  useEffect(() => {
+    stopGen.current++;
+    stopPhase.current = undefined;
+    clearTimeout(stopTimer.current);
+    stopTimer.current = undefined;
+    setStopping(undefined);
+    setStopFailed(undefined);
+    setDropAsk(false);
+  }, [inTurn, turnPrompt]);
   // The call that runs now is drawn in the last turn's work line when that line ends the log; the line at the log's end then only tells it.
   const newestTurn = [...rows].reverse().find((r) => r.row.kind === 'turn');
   const atEnd = newestTurn?.items?.[newestTurn.items.length - 1];
@@ -974,22 +992,39 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const rich = isRich(lines) || !!actions.rich?.has(agent.id) || !!agent.session?.config?.length || commands.length > 0;
   const canStop = !!actions.cancelTurn && rich && working;
   const stopTurn = async (dropQueue: boolean) => {
-    if (!actions.cancelTurn || stopBusyRef.current) return;
-    stopBusyRef.current = true;
+    // Once a plain stop is accepted, a person may still drop the queue before its first prompt goes. Only another plain stop waits.
+    if (!actions.cancelTurn || stopPhase.current === 'busy' || (!dropQueue && stopPhase.current === 'accepted')) return;
+    clearTimeout(stopTimer.current);
+    stopTimer.current = undefined;
+    stopPhase.current = 'busy';
     // An answer for an agent no longer shown, or for an earlier stop, changes nothing here; a rejection reads as a failed stop.
     const gen = ++stopGen.current;
     setStopping('busy');
     setStopFailed(undefined);
+    let accepted = false;
     try {
       const r = await actions.cancelTurn(agent.id, dropQueue);
       if (stopGen.current !== gen) return;
       // Its own words where it has them (t-13602), else what happened from the shared words, and whether the turn was stopped.
       if (r !== true) setStopFailed(turnStopWords(typeof r === 'string' || (typeof r === 'object' && 'code' in r) ? r : '', agent.machine || undefined));
-      if (r === true) setDropAsk(false);
+      if (r === true) {
+        // The adapter acknowledged the command before telling the agent. Wait for this turn's end, with a bounded wait if its state
+        // never arrives. Expiry permits a retry; it is not evidence that the stop failed.
+        accepted = true;
+        stopPhase.current = 'accepted';
+        setStopping('accepted');
+        setDropAsk(false);
+        stopTimer.current = setTimeout(() => {
+          if (stopGen.current !== gen) return;
+          stopPhase.current = undefined;
+          stopTimer.current = undefined;
+          setStopping(undefined);
+        }, STOP_FEEDBACK_MS);
+      }
     } catch {
       if (stopGen.current === gen) setStopFailed(t('turn-stop-failed'));
     } finally {
-      if (stopGen.current === gen) { stopBusyRef.current = false; setStopping(undefined); }
+      if (stopGen.current === gen && !accepted) { stopPhase.current = undefined; setStopping(undefined); }
     }
   };
 
@@ -1157,7 +1192,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
               // A group right before a request that waits for you, or whose agent ended with an error, opens and says so.
               const draw = (item: TurnItem, i: number) => <Item key={item.id} item={item} running={working && !over && item === end} live={working && !over && item === end} ended={item.kind === 'steps' && item.lines.some((l) => endedCalls.has(l.id))} diffs={attached}
                 lastReply={over && item === end && !changed?.length} tookMs={over && item === end ? took : undefined}
-                flag={item.kind === 'steps' ? flagOf(agent, item === newestSteps, item.lines, items[i + 1]) : undefined} onShowRequest={showRequest} onReview={review} notice={drawNotice} />;
+                flag={item.kind === 'steps' ? flagOf(agent, item === newestSteps && at > lastSent, item.lines, over ? undefined : items[i + 1]) : undefined} onShowRequest={showRequest} onReview={review} notice={drawNotice} />;
               return <Turn key={row.id} name={agent.name}>{items.map(draw)}<FilesChanged lines={changed ?? []} onGo={goFile} onReview={review} /></Turn>;
             })}
             {working && lines.length > 0 && <WorkingLine lines={lines} drawn={drawnLive} />}
@@ -1314,7 +1349,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             : null)}
           {/* One line, always there and empty until it speaks: a screen reader may miss one that comes together with its words. */}
           <span role="status" data-send-wait="" className={waiting ? 'text-xs text-muted' : said ? `text-xs ${sent === 'ok' || sent === 'queued' ? 'text-finished' : 'text-danger'}` : 'sr-only'}>{waiting ? t('prompt-waiting-confirmation') : said}</span>
-          {stopFailed && <span role="status" className="text-xs text-danger">{stopFailed}</span>}
+          <span role="status" data-turn-stop-status="" className={stopping ? 'text-xs text-muted' : stopFailed ? 'text-xs text-danger' : 'sr-only'}>{stopping ? t('turn-stopping') : stopFailed}</span>
           {send && !agent.closed && <span id={hintId} className="sr-only" data-prompt-hint>{t('prompt-hint')}</span>}
           {!send && agent.closed && <span className="text-xs text-muted" data-prompt-hint>{t('prompt-closed')}</span>}
         </div>
@@ -1323,7 +1358,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
               where it always is. Stop turn ends this turn only: the agent stays and can be asked again, not the same as stopping the
               agent. Their names stay in words for a screen reader and in the tooltip. */}
           <div className="flex flex-none items-center gap-1.5">
-          {canStop && <button key="stop" type="button" className={`${ROUND} bg-ink text-surface-1 hover:opacity-85`} ref={stopButton} aria-disabled={stopping === 'busy' || undefined} title={t('turn-stop-hint')} aria-label={`${t('turn-stop')}. ${t('turn-stop-hint')}`} onClick={() => void stopTurn(false)} data-stop-turn>
+          {canStop && <button key="stop" type="button" className={`${ROUND} bg-ink text-surface-1 hover:opacity-85`} ref={stopButton} aria-disabled={!!stopping || undefined} title={t('turn-stop-hint')} aria-label={`${t('turn-stop')}. ${t('turn-stop-hint')}`} onClick={() => void stopTurn(false)} data-stop-turn>
               <svg aria-hidden viewBox="0 0 16 16" className="size-3 fill-current"><rect x="3" y="3" width="10" height="10" rx="1.5" /></svg><span className="sr-only">{t('turn-stop')}</span>
             </button>}
           {send && !agent.closed && (!canStop || !!text.trim() || imagesAlone) && <button key="send" type="submit" className={`${ROUND} chat-send hover:brightness-110 disabled:bg-surface-2 disabled:text-muted disabled:hover:brightness-100`} title={`${t('prompt-send')}. ${t('prompt-hint')}`} disabled={imagesBlocked || images.reading || busy || (!text.trim() && !imagesAlone) || agent.closed || pluginHolds || machineAway} data-send>

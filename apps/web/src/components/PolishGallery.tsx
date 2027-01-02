@@ -23,6 +23,7 @@ import { TeamContext, type TeamSource } from './teamSource';
 import { AgentMenuContext } from './agentMenu';
 import type { BoardEditApi } from '../net/boardEdit';
 import { PromptBox } from './PromptBox';
+import { ChatActionsContext } from './chatActions';
 import { AgentQuotaButton, AgentQuotaDetails, QuotaGroupWordsContext, QuotaProvider, QuotaSection } from './Quota';
 import { SideUsage } from '../shell/places/usage';
 import { BoardColumns } from './BoardBody';
@@ -95,6 +96,21 @@ const idle = source([
 const asking = source([line(1, 'user', 'Run the login tests.'), line(2, 'agent', 'run_command', { kind: 'permission', approvalId: 'polish/1', outcome: 'pending' })]);
 const free = source([line(1, 'user', 'Switch to the mode that does not ask, then fix the lint warnings.'), line(2, 'agent', 'Switched. Fixing the warnings now.')]);
 const ask: ApprovalModel = { id: 'polish/1', node: 'laptop', localId: '1', agentId: 'polish/needs', agentName: 'claude · amber', action: 'run_command', detail: 'cargo test login', expiresAtMs: 0 };
+
+// The old read must not acquire the state of a permission request four prompts later, including on a fresh page.
+const oldTurn = source([
+  line(1, 'user', 'Read the session store.'),
+  line(2, 'agent', '{"tool":"Read","arguments":{"file_path":"src/session.rs"}}', { kind: 'tool', callId: 'old-read', status: 'completed' }),
+  ...[3, 5, 7, 9].flatMap(id => [line(id, 'user', 'Continue.'), line(id + 1, 'agent', 'The session store is ready.')]),
+  line(11, 'user', 'Run the login tests.'),
+  line(12, 'agent', 'run_command', { kind: 'permission', approvalId: 'polish/old-turn', outcome: 'pending' }),
+]);
+const stopTurnSample = source([
+  line(1, 'user', 'Run the login tests.'),
+  line(2, 'agent', '{"tool":"Bash","arguments":{"command":"cargo test login"}}', { kind: 'tool', callId: 'slow-call', status: 'in_progress' }),
+]);
+// Gallery only: acknowledge at once without a real agent's turn-end event, exercising the bounded progress state after acknowledgement.
+const pendingStop = { cancelTurn: async () => true };
 
 const board: BoardModel = {
   projectId: 'polish', project: 'login-fix', shared: true, folders: [], leases: [],
@@ -380,6 +396,12 @@ export function PolishGallery() {
   return (
     <div data-polish className="grid grid-cols-1 gap-4">
       <div data-polish-chat="idle" className="h-[22rem] max-w-2xl"><PromptBox agent={chatAgent({})} source={idle} send={async () => true} choose={async () => true} /></div>
+      <div data-polish-chat="old-turn" className="h-[26rem] max-w-2xl">
+        <PromptBox agent={chatAgent({ id: 'polish/old-turn', state: 'needs-you' })} source={oldTurn} send={async () => true} />
+      </div>
+      <div data-polish-chat="stop-turn" className="h-[22rem] max-w-2xl">
+        <ChatActionsContext.Provider value={pendingStop}><PromptBox agent={chatAgent({ id: 'polish/stop-turn', state: 'working' })} source={stopTurnSample} send={async () => true} /></ChatActionsContext.Provider>
+      </div>
       {/* Taller on a phone: the pinned request card is taller there, and the log above it still shows an entry whole. */}
       <div data-polish-chat="needs-you" className="h-[26rem] max-w-2xl max-md:h-[32rem]">
         <PromptBox agent={chatAgent({ id: 'polish/needs', state: 'needs-you' })} source={asking} send={async () => true} choose={async () => true} approvals={<ApprovalBanner approval={ask} onResolve={() => {}} pinned />} />
