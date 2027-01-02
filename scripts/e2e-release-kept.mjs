@@ -52,8 +52,10 @@ const url = `http://127.0.0.1:${host.address().port}/download`;
 process.env.AGORA_RELEASE_URL = url;
 
 // Machines speaks of kept releases only while a machine takes updates, so each node here is told that a supervisor runs it, as an
-// installed one is. The program an update would swap is a path in this run's folder, where nothing stands; never the real program.
-const nodeEnv = { AGORA_SUPERVISOR: 'update-v1', AGORA_PROGRAM: join(dir, 'programs', 'agora') };
+// installed one is. The program an update would swap is a path in this run's folder, where nothing stands; never the real program. This
+// process starts the nodes, so its own number is the supervisor's: a node on Linux and macOS believes the two words only beside it, as
+// `agora supervise` gives them.
+const nodeEnv = { AGORA_SUPERVISOR: 'update-v1', AGORA_SUPERVISOR_PID: String(process.pid), AGORA_PROGRAM: join(dir, 'programs', 'agora') };
 
 const row = { phone: '[data-phone-machine-row]', desktop: '[data-machine-health-row]' };
 // Where the first machine's row stands, frame by frame from its first drawing on, and what the page said meanwhile.

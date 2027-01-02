@@ -22,9 +22,11 @@ const shots = process.env.AGORA_SCREENSHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 let stack;
 // Machines says "this Agora keeps no release" only while a machine takes updates, so this node is told that a supervisor runs it, as an
-// installed one is. The program an update would swap is a path in a folder of this run, where nothing stands; never the real program.
+// installed one is. The program an update would swap is a path in a folder of this run, where nothing stands; never the real program. This
+// process starts the node, so its own number is the supervisor's: a node on Linux and macOS believes the two words only beside it, as
+// `agora supervise` gives them.
 const programs = mkdtempSync(join(tmpdir(), 'agt-program-'));
-const nodeEnv = { AGORA_SUPERVISOR: 'update-v1', AGORA_PROGRAM: join(programs, 'agora') };
+const nodeEnv = { AGORA_SUPERVISOR: 'update-v1', AGORA_SUPERVISOR_PID: String(process.pid), AGORA_PROGRAM: join(programs, 'agora') };
 
 // Whether the phone's screen scrolls sideways (something wider than the phone pushes the rest off it).
 const sideways = (page) => page.evaluate(() => { const m = document.querySelector('.phone__main'); return !!m && m.scrollWidth > m.clientWidth + 1; });
