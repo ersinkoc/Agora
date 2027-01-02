@@ -1,0 +1,1 @@
+- Fixed: giving a task right after its board became shared could be refused with "This task is no longer on the board."

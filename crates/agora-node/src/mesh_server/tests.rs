@@ -5941,6 +5941,163 @@ mod server_tests {
         }
     }
 
+    /// t-19503: a stale "not shared" cache entry younger than LOCAL_FOR must not make a give say
+    /// `task.not_found` for a card that lives on the hub's shared board; a link error on the fresh
+    /// ask is `board.unavailable`; a fresh "not shared" answer keeps `task.not_found` and asks only
+    /// once; and a node with no link returns `task.not_found` immediately.
+    #[test]
+    fn a_dispatch_asks_the_hub_anew_when_not_shared_is_cached_and_local_misses() {
+        let dir = std::env::temp_dir().join(format!("agora-t19503-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        let info = |id: &str| AgentInfo {
+            id: AgentId::new(id),
+            kind: "fixture".into(),
+            node: "local".into(),
+            project: "p".into(),
+            label: String::new(),
+            worktree: String::new(),
+            state: "idle".into(),
+        };
+        let (w, author) = (AgentId::new("w"), AgentId::new("author"));
+        server.mesh().lock().unwrap().register(info("w"));
+        let mut hub = Mesh::new(Limits::default());
+        hub.register(info("w"));
+        hub.register(info("author"));
+        let t1 = hub.task_create(&author, "Shared", "detail", &[]).unwrap();
+
+        // 1. Stale "not shared" cache + shared board holding the card: succeeds on first give.
+        server.shares.set_not_shared_since("p", Instant::now());
+        server.set_remote(Arc::new(BoardLink(Mutex::new(hub))));
+        let claim = server.dispatch_claim("p", &w, t1.as_str(), None).unwrap();
+        assert!(claim.shared);
+
+        // 2. Stale "not shared" cache + link error on the fresh ask: BoardUnavailable, not TaskNotFound.
+        struct ErrLink;
+        impl RemoteLink for ErrLink {
+            fn post(
+                &self,
+                _from_agent: &str,
+                _to: &str,
+                _body: &str,
+                _refs: &[String],
+                done: Box<dyn FnOnce(Result<(), String>) + Send>,
+            ) {
+                done(Err("offline".into()));
+            }
+            fn board(
+                &self,
+                _agent: &str,
+                _project: &str,
+                _tool: &str,
+                _args_json: &str,
+                done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
+            ) {
+                done(Err(BoardError::Link("offline")));
+            }
+        }
+        server.shares.set_not_shared_since("p", Instant::now());
+        server.set_remote(Arc::new(ErrLink));
+        let err = server.dispatch_claim("p", &w, "missing", None).unwrap_err();
+        assert_eq!(err.code, agora_protocol::ErrorCode::BoardUnavailable);
+
+        // 3. Hub freshly answers "not shared": keeps TaskNotFound and asks only once.
+        struct CountingNotSharedLink(std::sync::atomic::AtomicUsize);
+        impl RemoteLink for CountingNotSharedLink {
+            fn post(
+                &self,
+                _from_agent: &str,
+                _to: &str,
+                _body: &str,
+                _refs: &[String],
+                done: Box<dyn FnOnce(Result<(), String>) + Send>,
+            ) {
+                done(Err("offline".into()));
+            }
+            fn board(
+                &self,
+                _agent: &str,
+                _project: &str,
+                _tool: &str,
+                _args_json: &str,
+                done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
+            ) {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                done(Ok(BoardReply {
+                    shared: false,
+                    result_json: String::new(),
+                }));
+            }
+        }
+        let counting = Arc::new(CountingNotSharedLink(std::sync::atomic::AtomicUsize::new(
+            0,
+        )));
+        server.shares.set_not_shared_since("p", Instant::now());
+        server.set_remote(counting.clone());
+        let err = server.dispatch_claim("p", &w, "missing", None).unwrap_err();
+        assert_eq!(err.code, agora_protocol::ErrorCode::TaskNotFound);
+        assert_eq!(counting.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // 4. No remote link: keeps TaskNotFound immediately (no wait).
+        let server_offline = MeshServer::new(&dir, Limits::default()).unwrap();
+        server_offline.mesh().lock().unwrap().register(info("w"));
+        server_offline
+            .shares
+            .set_not_shared_since("p", Instant::now());
+        let started = Instant::now();
+        let err = server_offline
+            .dispatch_claim("p", &w, "missing", None)
+            .unwrap_err();
+        assert_eq!(err.code, agora_protocol::ErrorCode::TaskNotFound);
+        assert!(started.elapsed() < Duration::from_secs(1));
+
+        // 5. Nothing cached + link error on the first ask: BoardUnavailable and exactly 1 ask.
+        struct CountingErrLink(std::sync::atomic::AtomicUsize);
+        impl RemoteLink for CountingErrLink {
+            fn post(
+                &self,
+                _from_agent: &str,
+                _to: &str,
+                _body: &str,
+                _refs: &[String],
+                done: Box<dyn FnOnce(Result<(), String>) + Send>,
+            ) {
+                done(Err("offline".into()));
+            }
+            fn board(
+                &self,
+                _agent: &str,
+                _project: &str,
+                _tool: &str,
+                _args_json: &str,
+                done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
+            ) {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                done(Err(BoardError::Link("offline")));
+            }
+        }
+        let dir_uncached =
+            std::env::temp_dir().join(format!("agora-t19503-uncached-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir_uncached);
+        std::fs::create_dir_all(&dir_uncached).unwrap();
+        let server_uncached = MeshServer::new(&dir_uncached, Limits::default()).unwrap();
+        server_uncached.mesh().lock().unwrap().register(info("w"));
+        let err_counting = Arc::new(CountingErrLink(std::sync::atomic::AtomicUsize::new(0)));
+        server_uncached.set_remote(err_counting.clone());
+        let err = server_uncached
+            .dispatch_claim("p", &w, "missing", None)
+            .unwrap_err();
+        assert_eq!(err.code, agora_protocol::ErrorCode::BoardUnavailable);
+        assert_eq!(err_counting.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        drop(server_uncached);
+        drop(server_offline);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(dir_uncached);
+    }
+
     /// ADR-0158: a connection on an agent's socket is served only when the node admits the process that connected (its peer
     /// credentials, read from the socket). A refused one gets one `mesh.outside_agent` answer (-32001, no id) and is closed, before
     /// anything it sent is served; a judge that is busy is asked again, never waited on.

@@ -5,6 +5,17 @@ use super::*;
 /// t-10672: how long a durable record's write may hold its agent's newer items back before the node's log says so.
 const SLOW_DURABLE_WRITE_MS: u64 = 10_000;
 
+/// What the first call to the hub did when `board_route_checked` returned `BoardRoute::Local`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoardAsk {
+    /// The hub was not asked (negative cache, durable local board, or no remote link).
+    NotAsked,
+    /// The hub was asked and freshly answered `shared: false`.
+    NotShared,
+    /// The hub was asked and timed out or returned a link error.
+    NoAnswer,
+}
+
 impl MeshServer {
     /// `dir` holds the per-agent sockets. Keep its path short: Unix socket paths are limited to about 100 bytes.
     pub fn new(dir: &Path, limits: Limits) -> io::Result<Self> {
@@ -3998,13 +4009,34 @@ impl MeshServer {
         project: &str,
         ask: impl FnOnce(&Arc<dyn RemoteLink>, Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>),
     ) -> BoardRoute {
+        self.board_route_checked(project, false, ask).0
+    }
+
+    /// [`Self::board_route`] asking the hub even while `LOCAL_FOR` caches "not shared", and
+    /// returning [`BoardRoute::Unavailable`] instead of [`BoardRoute::Local`] on timeout or link
+    /// error (t-19503).
+    pub(super) fn board_route_fresh(
+        &self,
+        project: &str,
+        ask: impl FnOnce(&Arc<dyn RemoteLink>, Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>),
+    ) -> BoardRoute {
+        self.board_route_checked(project, true, ask).0
+    }
+
+    /// What the first call to the hub did when [`Self::board_route_checked`] returned `BoardRoute::Local`.
+    fn board_route_checked(
+        &self,
+        project: &str,
+        fresh: bool,
+        ask: impl FnOnce(&Arc<dyn RemoteLink>, Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>),
+    ) -> (BoardRoute, BoardAsk) {
         if self
             .mesh
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .durable_board(project)
         {
-            return BoardRoute::Local;
+            return (BoardRoute::Local, BoardAsk::NotAsked);
         }
         if self
             .local_board_refused
@@ -4012,7 +4044,7 @@ impl MeshServer {
             .unwrap_or_else(|e| e.into_inner())
             .contains(project)
         {
-            return BoardRoute::Unavailable;
+            return (BoardRoute::Unavailable, BoardAsk::NotAsked);
         }
         let known = self.shares.get(project);
         let Some(link) = self
@@ -4021,14 +4053,17 @@ impl MeshServer {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
         else {
-            return if matches!(known, Some((true, _))) {
-                BoardRoute::Unavailable
-            } else {
-                BoardRoute::Local
-            };
+            return (
+                if matches!(known, Some((true, _))) {
+                    BoardRoute::Unavailable
+                } else {
+                    BoardRoute::Local
+                },
+                BoardAsk::NotAsked,
+            );
         };
-        if matches!(known, Some((false, at)) if at.elapsed() < LOCAL_FOR) {
-            return BoardRoute::Local;
+        if !fresh && matches!(known, Some((false, at)) if at.elapsed() < LOCAL_FOR) {
+            return (BoardRoute::Local, BoardAsk::NotAsked);
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let asked = Instant::now();
@@ -4041,18 +4076,23 @@ impl MeshServer {
         match rx.recv_timeout(BOARD_WAIT) {
             Ok(Ok(r)) if r.shared => {
                 self.shares.set(project, true);
-                serde_json::from_str(&r.result_json)
-                    .map_or(BoardRoute::Unavailable, BoardRoute::Shared)
+                (
+                    serde_json::from_str(&r.result_json)
+                        .map_or(BoardRoute::Unavailable, BoardRoute::Shared),
+                    BoardAsk::NotShared,
+                )
             }
             Ok(Ok(_)) => {
                 if self.shares.is_promoted(project) {
-                    return BoardRoute::Unavailable;
+                    return (BoardRoute::Unavailable, BoardAsk::NotShared);
                 }
                 self.shares.set_not_shared_since(project, asked);
-                BoardRoute::Local
+                (BoardRoute::Local, BoardAsk::NotShared)
             }
-            _ if matches!(known, Some((true, _))) => BoardRoute::Unavailable,
-            _ => BoardRoute::Local,
+            _ if fresh || matches!(known, Some((true, _))) => {
+                (BoardRoute::Unavailable, BoardAsk::NoAnswer)
+            }
+            _ => (BoardRoute::Local, BoardAsk::NoAnswer),
         }
     }
 
@@ -4647,12 +4687,45 @@ impl MeshServer {
             Ok(text.to_string())
         };
         // Only the one task (an older hub ignores `task_id` and answers the whole board; the task is found in it the same way).
-        let list =
-            match self.board_call(agent, project, "task_list", &json!({ "task_id": task_id })) {
-                BoardRoute::Local => return local(),
-                BoardRoute::Unavailable => return Err(board_unavailable(project)),
-                BoardRoute::Shared(v) => answer(&v)?,
-            };
+        let list_args = json!({ "task_id": task_id }).to_string();
+        let (route, ask_state) = self.board_route_checked(project, false, |link, done| {
+            link.board(agent.as_str(), project, "task_list", &list_args, done)
+        });
+        let list = match route {
+            BoardRoute::Local => match local() {
+                Err(e)
+                    if e.code == agora_protocol::ErrorCode::TaskNotFound
+                        && ask_state == BoardAsk::NoAnswer =>
+                {
+                    return Err(board_unavailable(project));
+                }
+                Err(e)
+                    if e.code == agora_protocol::ErrorCode::TaskNotFound
+                        && ask_state == BoardAsk::NotAsked
+                        && self
+                            .remote
+                            .lock()
+                            .unwrap_or_else(|l| l.into_inner())
+                            .is_some()
+                        && !self
+                            .mesh
+                            .lock()
+                            .unwrap_or_else(|l| l.into_inner())
+                            .durable_board(project) =>
+                {
+                    match self.board_route_fresh(project, |link, done| {
+                        link.board(agent.as_str(), project, "task_list", &list_args, done)
+                    }) {
+                        BoardRoute::Local => return Err(e),
+                        BoardRoute::Unavailable => return Err(board_unavailable(project)),
+                        BoardRoute::Shared(v) => answer(&v)?,
+                    }
+                }
+                other => return other,
+            },
+            BoardRoute::Unavailable => return Err(board_unavailable(project)),
+            BoardRoute::Shared(v) => answer(&v)?,
+        };
         let tasks: Value = serde_json::from_str(&list).map_err(|_| board_unavailable(project))?;
         let task = tasks
             .as_array()
