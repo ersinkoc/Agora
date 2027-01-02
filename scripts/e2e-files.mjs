@@ -154,6 +154,30 @@ try {
   await list.getByRole('option').filter({ hasText: 'keep.txt' }).waitFor();
   check(await list.getByRole('option').count() === 4 && await newer.count() === 0, 'read again, it lists all four');
   if (shut) check(await page.getByText('could not be opened on its machine').count() === 1, 'and says why one of them has no lines');
+  // A wide window can still give Changes only half the space beside an agent.
+  const layout = () => list.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    const code = el.nextElementSibling.nextElementSibling.getBoundingClientRect();
+    const selected = el.querySelector('[aria-selected=true]')?.getBoundingClientRect();
+    return { stacked: code.top >= box.bottom - 1 && code.width >= box.width - 1,
+      visible: selected && selected.top >= box.top - 1 && selected.bottom <= box.bottom + 1,
+      active: document.activeElement === el, code: code.width, selected: el.getAttribute('aria-activedescendant') };
+  });
+  const original = page.viewportSize();
+  await page.setViewportSize({ width: 2400, height: 900 });
+  await list.focus();
+  await list.press('End');
+  const wide = await layout();
+  check(!wide.stacked && wide.code >= 300, 'a wide pane keeps the list beside the code');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const narrow = await layout();
+  check(narrow.stacked && narrow.visible && narrow.active && narrow.selected === wide.selected, 'a narrow pane keeps focus and the selected file above the code');
+  await page.keyboard.press('k');
+  check((await layout()).selected !== narrow.selected, 'k selects the previous file');
+  await page.keyboard.press('j');
+  check((await layout()).selected === narrow.selected, 'j selects the next file again');
+  await page.setViewportSize(original);
   await page.locator('[data-pane]').last().locator('[data-pane-view="files"]').click();
   await paneTree.waitFor();
 

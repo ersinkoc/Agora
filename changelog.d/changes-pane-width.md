@@ -1,0 +1,1 @@
+- Changes stacks the file list above the code in narrow panes, keeps the selected file in view and leaves room to read the diff when resizing.

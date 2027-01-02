@@ -76,6 +76,8 @@ export function ChangesView({ load, read, changed, mark, since }: {
   const [layout, setLayoutState] = useState<Layout>(readLayout);
   const [wrap, setWrap] = useState(false);
   const [listWidth, setListWidth] = useState(288);
+  const [listMax, setListMax] = useState(560);
+  const fileList = useRef<HTMLDivElement>(null);
   const [closedFolders, setClosedFolders] = useState<Set<string>>(new Set());
   // Per file path: the gaps shown (by `Gap.before`), the whole file shown, the file's current text, a file loaded on its own.
   // Maps, not objects: a file may be named `constructor` or `__proto__`.
@@ -167,9 +169,28 @@ export function ChangesView({ load, read, changed, mark, since }: {
     }
     body.current?.scrollTo({ top: 0 });
   }, []);
+  // The same list can go from full height to eleven rem while a file is selected.
+  // Limit the divider as well as the visible width, keeping the preferred width for a wider pane.
+  useLayoutEffect(() => {
+    const list = fileList.current;
+    const pane = list?.parentElement;
+    if (!list || !pane || typeof ResizeObserver === 'undefined') return;
+    let height = list.clientHeight;
+    const measure = () => {
+      setListMax(Math.max(200, Math.min(560, Math.floor(pane.clientWidth / 2))));
+      if (list.clientHeight < height) list.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+      height = list.clientHeight;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(pane);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [files.length]);
+  const shownListWidth = Math.min(listWidth, listMax);
   // The selected file stays in view in the list; after the render, since its folder may just have been opened.
   useEffect(() => {
-    if (selected !== undefined) document.getElementById(optionId(selected))?.scrollIntoView({ block: 'nearest' });
+    if (selected !== undefined) fileList.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
   }, [selected, closedFolders]);
   // The selection as the list shows it: none while its folder is closed (its option is not drawn).
   const folderOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
@@ -254,7 +275,7 @@ export function ChangesView({ load, read, changed, mark, since }: {
   const filters: Filter[] = ['all', 'modified', 'added', 'deleted', 'renamed'];
 
   return (
-    <div className="@container/changes h-full min-h-0"><div className="flex h-full min-h-0 flex-col max-md:@max-[20.5rem]/changes:overflow-y-auto" onKeyDown={onKey}>
+    <div className="@container/changes h-full min-h-0"><div className="flex h-full min-h-0 flex-col @max-[20.5rem]/changes:overflow-y-auto" onKeyDown={onKey}>
       <div className="ide-bar flex-none flex-wrap gap-y-1.5 border-b py-1.5">
         <span className="me-1 text-xs text-muted">{t('changes-summary', { count: files.length })} {totals.counted > 0 && <><Counts {...totals} />{totals.incomplete && <> · {t('changes-known-counts')}</>}</>}</span>
         <div role="radiogroup" aria-label={t('changes-filter')} className="flex flex-wrap items-center gap-1">
@@ -278,10 +299,10 @@ export function ChangesView({ load, read, changed, mark, since }: {
       {(diff.truncated || (diff.named && files.some((f) => f.unread))) && <p role="status" className="m-0 flex-none border-b border-edge bg-tint-accent px-3 py-1.5 text-xs text-ink">{diff.named ? namedText(files, diff.truncated) : truncatedText(files.length, changed)}</p>}
 
       {/* On a phone 320 px wide, and with large text, the list and the tools fill the window: the whole view scrolls then, and the file keeps its own room. */}
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row max-md:@max-[20.5rem]/changes:flex-none">
-        <div role="listbox" tabIndex={0} aria-label={t('changes-list')} aria-activedescendant={activeOption}
-          onKeyDown={onListKey} style={{ ['--list-w' as string]: `${listWidth}px` }}
-          className="max-h-44 flex-none overflow-auto border-b border-line py-1 outline-none focus-visible:ring-1 focus-visible:ring-accent md:max-h-none md:w-[var(--list-w)] md:border-b-0">
+      <div className="flex min-h-0 flex-1 flex-col @min-[40rem]/changes:flex-row @max-[20.5rem]/changes:flex-none">
+        <div ref={fileList} role="listbox" tabIndex={0} aria-label={t('changes-list')} aria-activedescendant={activeOption}
+          onKeyDown={onListKey} style={{ ['--list-w' as string]: `${shownListWidth}px` }}
+          className="max-h-44 flex-none overflow-auto border-b border-line py-1 outline-none focus-visible:ring-1 focus-visible:ring-accent @min-[40rem]/changes:max-h-none @min-[40rem]/changes:w-[var(--list-w)] @min-[40rem]/changes:border-b-0">
           {groups.length === 0 && <p className="muted px-3 py-2">{t('changes-no-match')}</p>}
           {groups.map((g) => {
             const closed = closedFolders.has(g.folder);
@@ -315,9 +336,9 @@ export function ChangesView({ load, read, changed, mark, since }: {
             );
           })}
         </div>
-        <div className="hidden md:block"><Resizer side="start" value={listWidth} min={200} max={560} onChange={setListWidth} /></div>
+        <div className="hidden @min-[40rem]/changes:block"><Resizer side="start" value={shownListWidth} min={200} max={listMax} onChange={setListWidth} /></div>
 
-        <div className="@container/file flex min-h-0 min-w-0 flex-1 flex-col border-line md:border-s max-md:@max-[20.5rem]/changes:h-72 max-md:@max-[20.5rem]/changes:flex-none">
+        <div className="@container/file flex min-h-0 min-w-0 flex-1 flex-col border-line @min-[40rem]/changes:border-s @max-[20.5rem]/changes:h-72 @max-[20.5rem]/changes:flex-none">
           {!file ? <p className="muted p-4">{t('changes-pick')}</p> : (
             <>
               <div className="ide-bar flex-none border-b py-1.5 max-md:@max-[23rem]/file:flex-wrap max-md:@max-[23rem]/file:gap-y-0 @max-[16.3rem]/file:flex-wrap @max-[16.3rem]/file:gap-x-1 @max-[16.3rem]/file:gap-y-0">
