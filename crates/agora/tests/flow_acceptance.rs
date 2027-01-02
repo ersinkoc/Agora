@@ -898,7 +898,10 @@ impl<'a> Row<'a> {
             }));
             return;
         }
-        // On a machine's own board the owner's device signs it.
+        // On a machine's own board the owner's device signs it. Rows run side by side and share that device: the time alone gave two
+        // decisions of one millisecond the same nonce, and the node refused the second.
+        use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         let mut decide = v1::LocalTaskReviewDecide {
             project_id,
             task_id,
@@ -906,7 +909,11 @@ impl<'a> Row<'a> {
             decision,
             authorization: Some(v1::DirectoryAuthorization {
                 device_id: "dev-1".into(),
-                nonce: format!("{:032x}", server::now_ms()),
+                nonce: format!(
+                    "{:016x}{:016x}",
+                    server::now_ms(),
+                    NEXT.fetch_add(1, Relaxed)
+                ),
                 expires_at_ms: server::now_ms() + 60_000,
                 signature: Vec::new(),
             }),
