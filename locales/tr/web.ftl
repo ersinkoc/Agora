@@ -6169,8 +6169,8 @@ machine-updates-page-update-label = Güncelle: { $name }, { $version }
 machine-updates-page-held = Son alınan bilgiler gösteriliyor. Programlara bakmak veya güncellemek için bu pencere ve makine bağlı olmalı.
 machine-updates-page-unavailable = Bu pencerede ajan programlarına bakılamıyor ve güncelleme yapılamıyor.
 
-# Jobs could not load, without evidence of a replacement build. Retry keeps the window and drafts.
-part-unavailable = İşler yüklenemedi
+# A part of the window could not load, without evidence of a replacement build. Retry keeps the window and drafts.
+part-unavailable = Bu bölüm yüklenemedi
 
 # Personal agent appearance, kept in this browser.
 agent-look-choose = Karakter seç…

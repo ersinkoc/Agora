@@ -3,7 +3,7 @@
 // 1. a wide window fetches them once it is idle, so made narrow while the hub is away it draws the phone at once and keeps what is typed,
 //    there and back;
 // 2. a window opened as narrow as a phone asks for them beside the window's own code, and never shows its frame without its screen;
-// 3. a first visit whose fetch of them fails says so in the screen's place, and Reload brings them;
+// 3. a first visit whose fetch of them fails says so in the screen's place, and its button brings them (the same build: no update, t-19463);
 // 4. a wide window whose fetch ahead failed says nothing; made narrow after the hub was updated, it says so in the screen's place, with
 //    the bar still there, and Reload brings the draft back.
 // Green in Playwright's WebKit on a Mac (build 2388) says nothing about Reload after a file that truly answered 404: that build asks again
@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { nextBuild, root, startStack } from './browser-harness.mjs';
+import { bringPart, nextBuild, root, startStack } from './browser-harness.mjs';
 
 const web = join(root, 'apps/web/dist');
 const shots = process.argv[2] ? resolve(process.argv[2]) : undefined;
@@ -83,17 +83,18 @@ try {
     let tries = 0;
     await gone.route(PART, (r) => { tries += 1; return refuse(r); });
     await gone.goto(`${origin}/#/`);
-    await gone.locator('[data-part-updated]').waitFor();
+    const note = gone.locator('[data-part-unavailable]');
+    await note.waitFor();
+    assert.equal(await gone.locator('[data-part-updated], [data-updated-notice]').count(), 0, `${why}: a file that did not come was called an update`);
     assert.ok(await gone.locator('.phone__bottom').isVisible(), `${why}: the bar went with the screen`);
     await shot(gone, `opened-narrow-${why.replaceAll(' ', '-')}`);
     console.log(`  ${why}: asked ${tries} time(s) before it was said`);
     await gone.unroute(PART);
-    await gone.locator('[data-part-updated] button').click();
-    await gone.locator('.phone__main').waitFor();
-    assert.equal(await gone.locator('[data-part-updated]').count(), 0, `${why}: still said after Reload`);
+    console.log(`  ${why}: ${await bringPart(note, gone.locator('.phone__main'))} press(es) brought the screens`);
+    assert.equal(await note.count(), 0, `${why}: still said after the screens came`);
     await other.close();
   }
-  console.log('PASS: a first visit whose phone screens do not come says so, and Reload brings them.');
+  console.log('PASS: a first visit whose phone screens do not come says so, and its button brings them.');
   console.log('PASS: a narrow window asks for its screen beside its code and draws it with its frame.');
 
   // 1: narrowed while the hub is away.

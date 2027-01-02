@@ -4,7 +4,6 @@ import { t } from '../i18n';
 import { JOB_CAPABILITY, jobsInOrder } from '../net/jobs';
 import { PartBoundary } from './UpdatedNotice';
 import { jobPart } from './JobPart';
-import { pageLeaving } from '../net/preloadError';
 import './machineJobs.css';
 
 type Props = ComponentProps<typeof import('./MachineJobs').MachineJobs>;
@@ -13,7 +12,6 @@ let ready: ComponentType<Props> | undefined;
 let loading: Promise<unknown> | undefined;
 const fetched = async () => {
   const module = await load();
-  if (pageLeaving()) throw new Error('the Jobs load ended while leaving');
   const View = module?.MachineJobs;
   if (!View) throw new Error('the Jobs part loaded as an empty module');
   ready = View;

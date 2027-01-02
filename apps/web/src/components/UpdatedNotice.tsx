@@ -1,7 +1,9 @@
-import { Component, lazy, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
+import { Component, createContext, lazy, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { t } from '../i18n';
-import { appUpdated } from '../net/preloadError';
+import { WindowCutOff } from '../net/agentLife';
+import { verifyPartFiles } from '../net/partFiles';
+import { appUpdated, pageLeaving, pageRemains } from '../net/preloadError';
 import { askAnew } from '../net/reloadPage';
 import { useDiscardChanges } from './kit/useDiscardChanges';
 import { hasUnsavedForm, leftImagesNotKept, onDraftMoved, saveReloadDrafts } from '../net/reloadDrafts';
@@ -13,6 +15,8 @@ import { usePhoneNoticeDocked } from './phoneNoticeContext';
 // t-5444: a window left open while its hub was updated asks for parts of itself (a terminal, the Office) under file names the hub no
 // longer has. Without a boundary the rejected import unmounted the whole window. Now the part that failed says, in its place, that
 // Agora was updated, with Reload; the rest of the window stays as it is, and the toast below says it once for the whole window.
+// t-19463: a file that did not come is no proof of that. The hub is asked first, and only another build is called an update; with the same
+// build the part is fetched once more, and if it still does not come its place says so and offers another try.
 // Nothing reloads by itself: an unsent draft must survive (agent-204's decision).
 
 /** The error a lazy part's load ends in when its file is gone: only this one is drawn as "Agora was updated". */
@@ -23,19 +27,91 @@ export class PartMissing extends Error {
   }
 }
 
-/** `React.lazy` whose failed load marks the window as updated and ends in `PartMissing`, for `PartBoundary` to draw. A load that
- *  resolves to no module counts as failed too: Vite's preload resolves to nothing when its error was taken (net/preloadError.ts takes
- *  it only while the page is leaving or for a stylesheet, but an empty module must never reach `lazy`, which would fail on it). */
+/** What `PartBoundary` puts around the words that stand in a part's place, for a part that says itself that it did not come. */
+const PartPlace = createContext<{ screen?: boolean; around?: (note: ReactNode) => ReactNode }>({});
+
+/** `React.lazy` for a part whose file may not come. Another build on the hub: `PartMissing`, for `PartBoundary` to draw. The same build, or a
+ *  hub that does not answer: one more try, then the part's place says so and tries again on the button, when the network is back and when
+ *  the page returns; one that stays away after the button was pressed offers a reload of the window. React keeps what a lazy load ended in,
+ *  so the part that comes late is drawn by `Recover`, not by a second load. A load that resolves to no module counts as failed too: Vite's
+ *  preload resolves to nothing when its error was taken (net/preloadError.ts).
+ *  `atOnce`: the place says so at the first failure, while the second try goes on (Jobs, a list a person is waiting for). */
 // `any` is lazy's own bound: a component of any props.
-export function lazyPart<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
-  const missing = (reason: unknown): never => {
-    appUpdated.mark();
-    throw new PartMissing(reason);
+export function lazyPart<T extends ComponentType<any>>(load: () => Promise<{ default: T }>, atOnce = false) {
+  let ready: T | undefined, pending: Promise<void> | undefined, reason: unknown;
+  let version = 0, attempt = 0, failure = 0, changed = false, unreachable = false, provenRetryUsed = false, pressed = false, stuck = false;
+  const listeners = new Set<() => void>();
+  const notify = () => { version++; for (const listener of [...listeners]) listener(); };
+  const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+  const read = () => version;
+  // What came is drawn even while the page seems to be leaving: a mailto: link, a download or a stopped load begins to leave and stays.
+  const fetchPart = async () => {
+    const module = await load() as { default: T } | undefined;
+    if (!module?.default) throw new Error('the part loaded as an empty module');
+    return module;
   };
-  return lazy(() => load().then(
-    (m: { default: T } | undefined) => (m?.default ? m : missing(new Error('the part loaded as an empty module'))),
-    missing,
-  ));
+  const retry = () => {
+    if (pending || ready || changed || pageLeaving()) return;
+    attempt++;
+    pending = fetchPart().then(module => { ready = module.default; }, error => { reason = error; failure++; })
+      .finally(() => { pending = undefined; notify(); });
+    notify();
+  };
+  const tryAgain = () => { provenRetryUsed = false; retry(); };
+  function Recover(props: any) {
+    useSyncExternalStore(subscribe, read);
+    const cutOff = useContext(WindowCutOff), wasCutOff = useRef(cutOff), Ready = ready;
+    const { screen, around } = useContext(PartPlace), { reload, problem, question } = useReload();
+    useEffect(() => {
+      if (Ready || changed || pageLeaving()) return;
+      const generation = attempt; let current = true;
+      void verifyPartFiles().then(result => {
+        if (!current || generation !== attempt || ready || pageLeaving()) return;
+        if (result === 'updated') { changed = true; appUpdated.mark(); notify(); }
+        else {
+          if (unreachable !== (result === 'unreachable')) { unreachable = result === 'unreachable'; notify(); }
+          // Online may precede the transport. A successful response permits one further try, never an idle loop.
+          if (result === 'same' && !cutOff && navigator.onLine && !provenRetryUsed) { provenRetryUsed = true; retry(); }
+          // Asked for by hand, twice more, and the hub answers: this engine keeps the failed load (WebKit does), so only a reload brings it.
+          else if (result === 'same' && pressed && !stuck) { stuck = true; notify(); }
+        }
+      });
+      return () => { current = false; };
+    }, [failure, Ready]);
+    useEffect(() => {
+      if (Ready || changed) return;
+      const online = tryAgain;
+      const shown = (event: PageTransitionEvent) => { if (event.persisted) tryAgain(); };
+      window.addEventListener('online', online); window.addEventListener('pageshow', shown);
+      return () => { window.removeEventListener('online', online); window.removeEventListener('pageshow', shown); };
+    }, [Ready]);
+    useEffect(() => { if (wasCutOff.current && !cutOff) tryAgain(); wasCutOff.current = cutOff; }, [cutOff]);
+    // Opened again later, it may try once more by itself.
+    useEffect(() => () => { provenRetryUsed = false; }, []);
+    if (changed) throw new PartMissing(reason);
+    if (Ready) return <Ready {...props} />;
+    const away = cutOff || !navigator.onLine || unreachable, last = stuck && !away;
+    const note = <div className={screen ? 'part-updated part-updated--screen' : 'part-updated'} data-part-unavailable="" role="status">
+      <Callout icon="info" title={t(away ? 'link-offline' : 'part-unavailable')}
+        actions={<Button variant="primary" size="sm" disabled={!!pending} onClick={() => { if (last) { reload(); return; } pageRemains(); pressed = true; tryAgain(); }}>
+          {t(last ? 'app-updated-reload' : 'link-retry')}</Button>}>{problem && <span>{problem}</span>}</Callout>
+      {question}
+    </div>;
+    return around ? around(note) : note;
+  }
+  return lazy(async () => {
+    try { return await fetchPart(); } catch (error) { reason = error; failure++; }
+    if (!atOnce && !pageLeaving()) {
+      const result = await verifyPartFiles();
+      if (result === 'updated') { appUpdated.mark(); throw new PartMissing(reason); }
+      unreachable = result === 'unreachable';
+      if (!unreachable) {
+        provenRetryUsed = true;
+        try { return await fetchPart(); } catch (error) { reason = error; failure++; }
+      }
+    }
+    return { default: Recover as unknown as T };
+  });
 }
 
 function useReload() {
@@ -74,7 +150,7 @@ export class PartBoundary extends Component<{ children: ReactNode; screen?: bool
   static getDerivedStateFromError(error: unknown) { return { error }; }
   render() {
     const { error } = this.state;
-    if (error === undefined) return this.props.children;
+    if (error === undefined) return <PartPlace.Provider value={this.props}>{this.props.children}</PartPlace.Provider>;
     if (error instanceof PartMissing) {
       const note = <PartUpdated screen={this.props.screen} />;
       return this.props.around ? this.props.around(note) : note;

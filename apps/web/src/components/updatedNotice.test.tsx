@@ -10,6 +10,13 @@ import { clearReloadDrafts, keepDraft, keepLeftDraft } from '../net/reloadDrafts
 import { canRun, runCommand } from '../keys/registry';
 import { lazyPart, PartBoundary, PartMissing, UpdatedNotice, UpdatedToast } from './UpdatedNotice';
 
+// The hub's page names another build for the parts below (t-19463: latePart.test.tsx has the same build); the first test asks for real.
+const hub = vi.hoisted(() => ({ asked: false }));
+vi.mock('../net/partFiles', async (original) => {
+  const real = await original<typeof import('../net/partFiles')>();
+  return { ...real, verifyPartFiles: () => (hub.asked ? real.verifyPartFiles() : Promise.resolve('updated' as const)) };
+});
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLElement;
@@ -29,6 +36,7 @@ it('keeps the confirmed update toast for a script preload event outside lazyPart
   const marker = '<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg" type="image/svg+xml"><div id="root"></div>';
   const boot = document.createElement('div'); boot.innerHTML = `${marker}<script type="module" src="/assets/index-old.js"></script>`;
   document.body.append(boot);
+  hub.asked = true;
   const events = new EventTarget(); installPreloadErrorHandler(events as unknown as Window);
   vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(new Response(`${marker}<script type="module" src="/assets/index-new.js"></script>`, { headers: { 'content-type': 'text/html' } }))));
   try {
@@ -42,7 +50,7 @@ it('keeps the confirmed update toast for a script preload event outside lazyPart
     expect(toasts()[0]?.textContent).toContain('Reload to continue.');
     expect(toasts()[0]?.querySelector('[data-updated-reload]')).not.toBeNull();
     expect(host.querySelector('[data-ready]')).toBe(ready);
-  } finally { boot.remove(); vi.unstubAllGlobals(); }
+  } finally { hub.asked = false; boot.remove(); vi.unstubAllGlobals(); }
 });
 
 // What caught an error before PartBoundary existed: here a boundary of the test's own.

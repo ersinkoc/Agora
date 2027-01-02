@@ -26,6 +26,9 @@ vi.mock('./scene', () => ({
 import { Renderer, preloadRenderer } from './rendererPart';
 import Office, { activeRepositoryNode, type OfficeState } from './Office';
 
+// A missing part is called an update only when the hub's page names another build (t-19463).
+vi.mock('../net/partFiles', () => ({ capturePartFiles: () => {}, verifyPartFiles: async () => 'updated' }));
+
 let host: HTMLDivElement;
 let root: Root;
 

@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { startStack } from './browser-harness.mjs';
+import { bringPart, startStack } from './browser-harness.mjs';
 import { goPlace } from './e2e-frame.mjs';
 
 const shots = process.argv[2] ? resolve(process.argv[2]) : undefined;
@@ -73,21 +73,22 @@ try {
     const { own, p } = await visit(viewport);
     await p.route(PART, (r) => r.fulfill(GONE));
     await p.goto(address);
-    const note = p.locator('[data-part-updated]');
+    // The hub has the same build, so this is no update (t-19463): the place says so and its button brings the pages.
+    const note = p.locator('[data-part-unavailable]');
     await note.waitFor();
+    assert.equal(await p.locator('[data-part-updated], [data-updated-notice]').count(), 0, `${name}: a file that did not come was called an update`);
     assert.equal(await note.count(), 1, `${name}: said once in the page`);
     assert.ok(await p.locator('[data-project-view="columns"]').isVisible(), `${name}: the project's tabs went with its page`);
     await shot(p, `part-refused-${name}`);
     await p.unroute(PART);
-    await note.getByRole('button').click();
-    await columns(p).waitFor();
-    assert.equal(await note.count(), 0, `${name}: still said after Reload`);
+    console.log(`  ${name}: ${await bringPart(note, columns(p))} press(es) brought the pages`);
+    assert.equal(await note.count(), 0, `${name}: still said after the pages came`);
     await own.close();
   }
-  console.log("PASS: a project whose pages do not come says so, and Reload brings them.");
+  console.log("PASS: a project whose pages do not come says so, and its button brings them.");
 
   // 4: the project's dialog, pressed before the part is in: its frame answers the press, with the project's name and a close; the dialog
-  // takes its place when the part comes. Its file gone (the hub was updated), the frame says so and closes.
+  // takes its place when the part comes. Its file not there, the frame says so and closes.
   {
     let { own, p } = await visit(WIDE);
     let letThrough = () => {};
@@ -128,8 +129,8 @@ try {
     await p.route(PART, (r) => r.fulfill(GONE));
     await p.goto(`${origin}/#/`);
     button = await press();
-    await frame.locator('[data-part-updated] button').waitFor();
-    await shot(p, 'dialog-updated');
+    await frame.locator('[data-part-unavailable] button').waitFor();
+    await shot(p, 'dialog-unavailable');
     await frame.getByRole('button', { name: 'Close', exact: true }).click();
     await frame.waitFor({ state: 'detached' });
     assert.ok(await p.locator('nav.shell-bar').isVisible(), 'The window stays');

@@ -175,6 +175,15 @@ const noteTrouble = (page) => {
 /** The page's lines since the last call. */
 export const takeTroubles = (page) => troubles.get(page)?.splice(0) ?? [];
 
+/** Presses the button in the place of a part that did not come until the part is there. An engine that keeps the failed load (WebKit) needs
+ *  the second press: the button then reloads the window (apps/web/src/components/UpdatedNotice.tsx, t-19463). */
+export async function bringPart(note, part) {
+  for (let press = 1; ; press += 1) {
+    await note.getByRole('button').click();
+    try { await part.waitFor({ timeout: press < 3 ? 8000 : 30000 }); return press; } catch (e) { if (press === 3) throw e; }
+  }
+}
+
 // The page's errors into `errors`. WebKit reports a fetch that a navigation cancelled (the sign-in's reload, a goto) as a page error, "Fetch API
 // cannot load <url> due to access control checks", although the window caught the rejection, and Playwright gives no `requestfailed`
 // for it. Such an error within two seconds of the page's own navigation is not an error of the page (t-10821); any other page error,

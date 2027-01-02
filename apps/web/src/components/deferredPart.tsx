@@ -1,6 +1,6 @@
 // A place of the window as a part of its own (t-15604): its code is fetched once the window is drawn and the browser is idle, or at the
-// latest when it is opened. Drawn at once when it is in; until then its room is kept (`LoadingPane`, nothing for 300 ms). A part whose file is
-// gone (the hub was updated) says so in its place (`PartBoundary`).
+// latest when it is opened. Drawn at once when it is in; until then its room is kept (`LoadingPane`, nothing for 300 ms). A part whose file does
+// not come says so in its place (`lazyPart`).
 import { Suspense, useState, type ComponentProps, type ComponentType, type ReactNode } from 'react';
 import { quietly } from '../net/preloadError';
 import { LoadingPane } from '../shell/LoadingShape';
