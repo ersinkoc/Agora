@@ -47,3 +47,15 @@ it.each(['en', 'tr'] as const)('uses the same project in Projects and Team chat 
     expect(toLabel(post)).toContain('p-beta');
   }
 });
+
+// t-19136 (DECISION PENDING, the maintainer's): a member is told what their agent writes to another project's agent, and the row names
+// that agent by its bare hub-wide id, which this window does not list. Change this test only with that decision.
+it('names another project\'s recipient by its bare id today (decision pending)', () => {
+  const v = fromSnapshot({ pos: 1, agents: [{ agentId: 'laptop/agent-1', nodeId: 'laptop', kind: 'fake-adapter', running: true }] });
+  applyEvent(v, 2, agora.v1.Event.create({ producerId: 'laptop', seq: 2, atMs: 2000, messagePosted: {
+    messageId: 'm-1', fromAgentId: 'agent-1', to: 'agent-2', body: 'ping',
+  } }));
+  const row = recentMessages(v)[0]!;
+  expect(row.toId).toBe('laptop/agent-2');
+  expect(toLabel(row)).toBe('to laptop/agent-2');
+});

@@ -3838,6 +3838,45 @@ mod tests {
         assert!(!r.admit(&posted("n2", "n1/a1", "b1")));
     }
 
+    /// t-19136 (DECISION PENDING, the maintainer's): on one machine, a member of p is told what p's agent writes to q's agent, and
+    /// `to` still names q's agent (the window shows it as its bare id); what q's agent writes to p's agent is not told. ADR-0103 places a
+    /// message by its sender; whether a scoped window should get "another project" in place of the name is open. Change this test only
+    /// with that decision. A channel post is not part of the question: a channel is the sender's own project's.
+    #[test]
+    fn a_members_window_is_told_the_other_projects_recipient_decision_pending() {
+        let mut s = scope(&["n1/mine"]);
+        for e in [agent("n1", "a1", "mine"), agent("n1", "b1", "theirs")] {
+            s.admit(&e);
+        }
+        let posted = |from: &str, to: &str| {
+            ev(
+                "n1",
+                Body::MessagePosted(v1::MessagePosted {
+                    message_id: "m-1".into(),
+                    from_agent_id: from.into(),
+                    to: to.into(),
+                    body: "ping".into(),
+                }),
+            )
+        };
+        let to_theirs = posted("a1", "b1");
+        assert!(s.admit(&to_theirs), "p's agent's own words are p's");
+        // What the window is sent is made one step later (server/client.rs): `None` there means the event goes as it is.
+        let sent = s.redact_helper_parent(&to_theirs).unwrap_or(to_theirs);
+        assert!(
+            matches!(&sent.body, Some(Body::MessagePosted(m)) if m.to == "b1"),
+            "the recipient's name is passed on as it is (pending)"
+        );
+        assert!(
+            !s.admit(&posted("b1", "a1")),
+            "what q's agent writes to p's agent is never told"
+        );
+        assert!(
+            s.admit(&posted("a1", "#project")),
+            "a channel reaches the sender's own project only (broker.rs), so it is p's room"
+        );
+    }
+
     /// ADR-0103: the hub's board writes mesh events with hub-wide agent keys. A member who owns both ends sees the hub's copy just
     /// as they see the node's copy with local ids; an end outside the grant is still hidden.
     #[test]
