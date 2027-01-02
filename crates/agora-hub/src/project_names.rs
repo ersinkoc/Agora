@@ -3,9 +3,10 @@
 //! way the window does and this module finds its ids in the hub's view. Pure: the caller hands it the view (`View::rebuild(..).shown()`).
 //!
 //! The window names a project by the last part of its folder: a workspace's repository root (or its folder when it is no repository),
-//! a checkout's folder (`apps/web/src/net/view.ts`). A machine is named by its host name; where two machines share one, by its id, as
-//! the window does. One project may have several folders (two clones of one repository), and two projects may share a name: a name that
-//! matches more than one project is refused with the candidates, and a folder's full path names one.
+//! a checkout's folder (`apps/web/src/net/view.ts`). A machine is named by its shown name (the name you gave it, else its host name);
+//! where two machines share one, or a given name holds `/`, by its id. One project may have several folders (two clones of one
+//! repository), and two projects may share a name: a name that matches more than one project is refused with the candidates, and a
+//! folder's full path names one.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,13 +15,14 @@ use crate::projection::{split_key, View};
 /// One folder of a project, as the hub knows it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Folder {
-    /// What the owner types for the machine: its host name, or its id where the host name does not tell it apart.
+    /// What the owner types for the machine: its shown name (the name you gave it, else its host name), or its id where that name
+    /// does not tell it apart or holds `/`.
     pub machine: String,
     /// The project's name: the last part of `path`.
     pub name: String,
     /// The folder.
     pub path: String,
-    /// The machine's host name (empty when it never said).
+    /// The machine's shown name (the name you gave it, else its host name; empty when it never said).
     pub host: String,
     /// The node id and project id a grant stores.
     pub node: String,
@@ -64,12 +66,19 @@ fn trimmed(path: &str) -> &str {
     }
 }
 
-/// Every node the view knows of → its host name (empty when it never said).
+/// Every node the view knows of → its shown name (`display_name` when set, else its host name; empty when it never said).
 fn hosts(view: &View) -> BTreeMap<String, String> {
     let mut out: BTreeMap<String, String> = view
         .nodes
         .iter()
-        .map(|(id, n)| (id.clone(), n.hostname.clone()))
+        .map(|(id, n)| {
+            let name = if !n.display_name.trim().is_empty() {
+                n.display_name.trim()
+            } else {
+                &n.hostname
+            };
+            (id.clone(), name.to_string())
+        })
         .collect();
     for (key, (node, _, _)) in &view.checkouts {
         let node = split_key(key).map_or(node.as_str(), |(n, _)| n);
@@ -86,7 +95,8 @@ fn hosts(view: &View) -> BTreeMap<String, String> {
     out
 }
 
-/// What the owner types for each machine: the host name when no other machine has it as its name or id, otherwise the id.
+/// What the owner types for each machine: its shown name when no other machine has it as its name or id and it holds no `/`
+/// (`grant USER MACHINE/PROJECT` cuts at the first `/`), otherwise the id.
 fn machine_labels(hosts: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let mut count: BTreeMap<&str, usize> = BTreeMap::new();
     for h in hosts.values().filter(|h| !h.is_empty()) {
@@ -96,6 +106,7 @@ fn machine_labels(hosts: &BTreeMap<String, String>) -> BTreeMap<String, String> 
         .iter()
         .map(|(id, h)| {
             let unique = !h.is_empty()
+                && !h.contains('/')
                 && count.get(h.as_str()) == Some(&1)
                 && hosts.keys().all(|other| other == id || other != h);
             (id.clone(), if unique { h.clone() } else { id.clone() })
@@ -151,8 +162,9 @@ pub fn folders(view: &View) -> Vec<Folder> {
     out
 }
 
-/// Finds the project `project` on `machine`, as the owner typed them. `machine` is a node id or a host name (an id first, since ids are
-/// unique). `project` is the project's id, its name, or the full path of one of its folders; an id wins over a name.
+/// Finds the project `project` on `machine`, as the owner typed them. `machine` is a node id, a shown name (the name you gave it,
+/// else its host name), or a former host name, tried in that order (each only when the one before found nothing). `project` is the
+/// project's id, its name, or the full path of one of its folders; an id wins over a name.
 pub fn resolve(view: &View, machine: &str, project: &str) -> Resolved {
     // ADR-0189 (and ADR-0115): an id the owner typed in a former spelling (a repository that moved) names the project the view holds
     // under its id now; a name or a path is unchanged by the fold.
@@ -162,11 +174,20 @@ pub fn resolve(view: &View, machine: &str, project: &str) -> Resolved {
     let nodes: BTreeSet<&str> = if hosts.contains_key(machine) {
         BTreeSet::from([machine])
     } else {
-        hosts
+        let shown: BTreeSet<&str> = hosts
             .iter()
             .filter(|(_, h)| h.as_str() == machine)
             .map(|(id, _)| id.as_str())
-            .collect()
+            .collect();
+        if !shown.is_empty() {
+            shown
+        } else {
+            view.nodes
+                .iter()
+                .filter(|(_, n)| n.hostname == machine)
+                .map(|(id, _)| id.as_str())
+                .collect()
+        }
     };
     if nodes.is_empty() {
         return Resolved::UnknownMachine;
@@ -494,5 +515,96 @@ mod tests {
             shown_grant(&f, "n1", "#b"),
             ("laptop/api".into(), Some("/b/api".into()))
         );
+    }
+
+    #[test]
+    fn a_renamed_machine_is_shown_and_resolved_by_its_display_name() {
+        let renamed = |node: &str, name: &str| {
+            let mut e = ev(
+                crate::ca::RESERVED_HUB_ID,
+                Body::NodeRenamed(v1::NodeRenamed {
+                    node_id: node.into(),
+                    display_name: name.into(),
+                }),
+            );
+            e.producer_id = crate::ca::RESERVED_HUB_ID.into();
+            e
+        };
+        let v = view(&[
+            online("n1", "host-1"),
+            renamed("n1", "Studio"),
+            checkout("n1", "c1", "#r", "/a/web"),
+        ]);
+        let f = folders(&v);
+        assert_eq!(
+            f.iter().map(Folder::shown).collect::<Vec<_>>(),
+            ["Studio/web"]
+        );
+        assert_eq!(shown_grant(&f, "n1", "#r"), ("Studio/web".into(), None));
+        assert_eq!(resolve(&v, "Studio", "web"), one("n1", "#r"));
+        // The OS hostname still resolves when unambiguous.
+        assert_eq!(resolve(&v, "host-1", "web"), one("n1", "#r"));
+        // Two machines colliding via display_name and hostname are ambiguous, never silently picked.
+        let v_colliding = view(&[
+            online("n1", "host-1"),
+            renamed("n1", "Studio"),
+            checkout("n1", "c1", "#r1", "/a/web"),
+            online("n2", "Studio"),
+            checkout("n2", "c2", "#r2", "/b/web"),
+        ]);
+        let Resolved::Ambiguous(c) = resolve(&v_colliding, "Studio", "web") else {
+            panic!("two machines match Studio")
+        };
+        assert_eq!(c.len(), 2);
+
+        // Shown name beats another machine's old OS host name.
+        let v_both = view(&[
+            online("n1", "host-1"),
+            renamed("n1", "Studio"),
+            checkout("n1", "c1", "#r1", "/a/web"),
+            online("n2", "Studio"),
+            renamed("n2", "Desk"),
+            checkout("n2", "c2", "#r2", "/b/web"),
+        ]);
+        assert_eq!(resolve(&v_both, "Studio", "web"), one("n1", "#r1"));
+        assert_eq!(resolve(&v_both, "Desk", "web"), one("n2", "#r2"));
+        for f in folders(&v_both) {
+            assert_eq!(
+                resolve(&v_both, &f.machine, &f.name),
+                one(&f.node, &f.project)
+            );
+        }
+
+        // If n1 has no `web`, n2's `web` must NOT be granted under n1's shown name `Studio`.
+        let v_only_n2 = view(&[
+            online("n1", "host-1"),
+            renamed("n1", "Studio"),
+            online("n2", "Studio"),
+            renamed("n2", "Desk"),
+            checkout("n2", "c2", "#r2", "/b/web"),
+        ]);
+        assert_eq!(
+            resolve(&v_only_n2, "Studio", "web"),
+            Resolved::UnknownProject
+        );
+        assert_eq!(resolve(&v_only_n2, "Desk", "web"), one("n2", "#r2"));
+
+        // A given name containing '/' cannot be used as a `MACHINE/PROJECT` label; the node id is shown instead.
+        let v_slash = view(&[
+            online("n1", "host-1"),
+            renamed("n1", "lab/1"),
+            checkout("n1", "c1", "#r", "/a/web"),
+        ]);
+        let slash_folders = folders(&v_slash);
+        assert_eq!(
+            slash_folders.iter().map(Folder::shown).collect::<Vec<_>>(),
+            ["n1/web"]
+        );
+        for f in slash_folders {
+            assert_eq!(
+                resolve(&v_slash, &f.machine, &f.name),
+                one(&f.node, &f.project)
+            );
+        }
     }
 }

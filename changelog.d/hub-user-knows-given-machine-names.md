@@ -1,0 +1,1 @@
+- `agora hub user grant`, `revoke`, `projects` and `list` know the name you gave a machine.
