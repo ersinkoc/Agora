@@ -16,7 +16,7 @@
 // offered (it needs a second enrollment code).
 import './own-git.mjs';
 import { chooseFrame, goPlace, shellShown } from './e2e-frame.mjs';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import { connect, createServer } from 'node:net';
 import { closeSync, cpSync, existsSync, mkdtempSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -193,6 +193,22 @@ async function openTunnel(bin, port, hubDir, children) {
   return `http://127.0.0.1:${line.slice(7)}`;
 }
 
+// The three seconds a node had before a script went on, in which it also reaches the hub, and then until it answers a command: a debug
+// build on a busy machine opens its control socket after more than three, and the script's first command was refused (t-19118).
+const NODE_ANSWERS_MS = 60000;
+async function nodeAnswers(bin, env, child) {
+  const end = Date.now() + NODE_ANSWERS_MS;
+  await new Promise((resolve) => setTimeout(resolve, 3000));
+  for (;;) {
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`a node ended (${child.exitCode ?? child.signalCode}) before it answered`);
+    // One that takes the connection and says nothing is asked again after ten seconds.
+    const said = await new Promise((resolve) => execFile(bin, ['agent', 'list'], { env, timeout: 10000 }, (e, _out, err) => resolve(e ? String(err || e) : '')));
+    if (!said) return;
+    if (Date.now() > end) throw new Error(`a node did not answer within ${NODE_ANSWERS_MS / 1000} s: ${said}`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
 export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], shellManifest = '', manifests = {}, nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {}, logDir, beforeLoad, atSignIn, localAlias = false, nodeRelay, browserRelay } = {}) {
   const bin = binary ?? process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora');
   // The manifest names a file the node checks for, so it needs the `.exe` that Windows process creation would add.
@@ -358,7 +374,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     const nodeVars = nodeEnv.HOME && !nodeEnv.USERPROFILE ? { ...scratchHomeEnv(nodeEnv.HOME), ...nodeEnv } : nodeEnv;
     const node = spawn(bin, ['node', 'run', '--project', proj, ...projects.flatMap(path => ['--project', path])], { env: { ...env, ...nodeVars }, detached, stdio: output('node') });
     children.push(node);
-    await new Promise((r) => setTimeout(r, 3000));
+    await nodeAnswers(bin, { ...env, ...nodeVars }, node);
     browser = webkit
       ? await launchWebKit(pw)
       : await pw.chromium.launch({ executablePath: exe, args: ['--no-sandbox', ...aliasArgs, ...(headed ? ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] : [])], headless: !headed,
@@ -507,13 +523,13 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
         children.push(child);
       };
       launch();
-      await new Promise(resolve => setTimeout(resolve, 3000));
+      await nodeAnswers(bin, nodeEnv, child);
       nodeRun(['node', 'trust', trust[3], trust[4]]);
       const restart = async (between) => {
         await stopChild(child);
         await between?.();
         launch();
-        await new Promise(resolve => setTimeout(resolve, 3000));
+        await nodeAnswers(bin, nodeEnv, child);
       };
       const startStandby = () => {
         children.push(spawn(bin, ['hub', 'standby', 'run'], { env: nodeEnv, detached, stdio: output(`standby-${id}`) }));
