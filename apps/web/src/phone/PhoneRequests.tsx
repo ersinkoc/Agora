@@ -235,6 +235,7 @@ export function NeedsDock({ dock, count, machines, stale, untrusted, onResolve, 
     dock.kind === 'answer' && visible(line), visible(where),
     dock.kind === 'answer' && (!onResolve ? t('approval-watching') : refused ? t('phone-untrusted-machines', { machines: visible(where || dock.approval.node), count: 1 }) : stale ? t('fleet-stale-no-answer') : sent && t('approval-sent')),
   ].filter(Boolean).join(' · ');
+  const avatar = dock.kind === 'answer' && <AgentAvatar agentId={dock.agent?.id} accent={dock.agent?.accent || 'var(--agent-slate)'} kind={kindOf({ kind: dock.agent?.kind, name: who })} size="s" />;
   const off = { disabled: stale || !onResolve, 'aria-disabled': busy || !(id && guard.canAnswer(id)) || undefined, 'aria-describedby': stale ? why : undefined };
   return (
     <section ref={box} tabIndex={-1} className="phone-dock" aria-label={t('phone-needs', { count })}
@@ -247,6 +248,8 @@ export function NeedsDock({ dock, count, machines, stale, untrusted, onResolve, 
       <p role="status" aria-live="polite" aria-atomic="true" className="sr-only" data-dock-says="">{says}</p>
       <div className="phone-dock__head">
         <span className="phone-dock__title">{t('attention-title')}<Pill tone="needs"><span className="sr-only">· </span>{count}</Pill></span>
+        {/* Where the letters leave the title no room beside them, the two signs of the request stand here (t-19310). */}
+        {dock.kind === 'answer' && <span aria-hidden className="phone-dock__signs"><span className="kit-chip kit-tone-needs"><Icon name={ASK_ICON[askKind(dock.approval)]} /></span>{avatar}</span>}
         {/* The request the bar answers says who and where in its own card; anything else says it here. */}
         {dock.kind !== 'answer' && <span className="min-w-0 flex-1 truncate text-caption text-muted">{dock.kind === 'review' ? <>{visible(where)}<AskTimes approval={dock.approval} lead={where ? ' · ' : undefined} asked /></> : <>{visible(who)}{where ? ` · ${visible(where)}` : ''}</>}</span>}
       </div>
@@ -254,7 +257,7 @@ export function NeedsDock({ dock, count, machines, stale, untrusted, onResolve, 
       {dock.kind === 'review' && <p className="m-0 font-semibold break-words" data-dock-ask="">{askTitle(dock.approval, visible(who))}</p>}
       {/* The one request component in its row density, stacked (redesign PR 13): the ask whole, then Deny and Allow, 52 px. */}
       {dock.kind === 'answer' && <ApprovalRequest density="row" stacked className="phone-dock__req" icon={ASK_ICON[askKind(dock.approval)]}
-        avatar={<AgentAvatar agentId={dock.agent?.id} accent={dock.agent?.accent || 'var(--agent-slate)'} kind={kindOf({ kind: dock.agent?.kind, name: who })} size="s" />}
+        avatar={avatar}
         title={askTitle(dock.approval, visible(who))} where={<span className="phone-req__where">{/* Refused, the line under it names the machine; on a small phone its button needs this room. */}{where && !refused && <bdi>{visible(where)}</bdi>}<AskTimes approval={dock.approval} className="phone-req__times" lead={where && !refused ? ' · ' : undefined} asked /></span>}
         actions={onResolve && !refused && <AnswerButtons approval={dock.approval} off={off} onDeny={() => answer(false)} onAllow={() => answer(true)} />}
         foot={!onResolve

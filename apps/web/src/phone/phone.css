@@ -635,6 +635,18 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 @media (max-height: 500px) { .phone-dock { max-height: 60dvh; } }
 /* t-19125: with the way to be trusted in it, half the screen, so that its button stands whole at 320 x 568. */
 @media (min-height: 501px) { .phone-dock:has([data-trust-first]) { max-height: 50dvh; } }
+/* t-19310: in a bar narrower than 17 of the window's own letters (320 px at 125 %, 390 px at 150 %) the title takes the whole width, the
+   kind's icon and the agent's sign stand in the line above it, and the bar may be higher, so that the ask and its answers stand in sight
+   together. What does not fit even so scrolls, its answers under it: they never stand in sight before the ask. */
+.phone__foot:has(> .phone-dock) { container: phone-foot / inline-size; }
+.phone-dock__signs { display: none; }
+@container phone-foot (width < 17rem) {
+  /* Of what is seen of the page: iOS lays its keyboard over it and leaves dvh as it was. A lower window keeps the 60 % above. */
+  @media (min-height: 501px) { .phone-dock, .phone-dock:has([data-trust-first]) { max-height: calc(var(--phone-height, 100dvh) * 0.62); } }
+  .phone-dock__signs { display: flex; align-items: center; gap: var(--space-2); margin-inline-start: auto; }
+  .phone-dock__req > .kit-chip, .phone-dock__req .approval-req__title > .kit-avatar { display: none; }
+  .phone-dock__req > .approval-req__title { grid-column: 1 / -1; }
+}
 /* t-5395: the Agents list's Machine / Project / Agent / State tabs and Board's column tabs take a finger (--tap) both ways on the phone. */
 .phone .agent-list-head__tabs { flex-wrap: wrap; }
 .phone .agent-list-head__tabs [role='tab'] { display: inline-flex; align-items: center; justify-content: center; min-height: var(--tap); min-width: var(--tap); padding-block: 0; }

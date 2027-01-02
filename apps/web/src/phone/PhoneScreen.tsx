@@ -2,6 +2,7 @@
 import { useScrollFocus } from '../components/useScrollFocus';
 import { InitialConnection } from '../net/agentLife';
 import { PublicReach } from '../components/SignedIn';
+import { useMovesCards } from '../components/useAnswerGuard';
 import { useContext, type ReactNode } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
@@ -25,10 +26,13 @@ export function PhoneShell({ focusScroll = false, top, bottom, dock, children, l
   const initial = useContext(InitialConnection);
   const inPlaces = useContext(InPhonePlaces);
   const { height, top: offset } = useVisibleHeight(!inPlaces);
+  // The keyboard coming or going moves the bar and its answers (phone.css takes the bar's height from this one): an Allow that comes to
+  // stand under the finger that pressed Send waits out its pause first (t-19310).
+  useMovesCards(height);
   useRootMark('phone', !inPlaces);
   // Only an agent screen has a dock. It has no place bar and keeps its own footer.
   return (
-    <div className={inPlaces ? 'contents' : 'phone'} style={!inPlaces && height ? { height, top: offset } : undefined}>
+    <div className={inPlaces ? 'contents' : 'phone'} style={!inPlaces && height ? { height, top: offset, ['--phone-height' as string]: `${height}px` } : undefined}>
       <WindowHeader className={navigation ? 'ide-bar page-frame__phonebar sticky top-0 z-10 border-b' : 'phone__top'} data-tip-below="" {...topDrag()}>{top}</WindowHeader>
       {navigation && <div className="phone-machine-tabs mx-auto w-full max-w-5xl">{navigation}</div>}
       <main {...focus} className="phone__main" aria-label={label}>{useContext(PhoneLinkRow)}<PublicReach variant="row" />

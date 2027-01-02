@@ -1,0 +1,1 @@
+- On a small phone with large text, a waiting request shows what it asks and both answers together, without scrolling.

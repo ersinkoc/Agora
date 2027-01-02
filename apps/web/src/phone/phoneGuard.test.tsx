@@ -57,6 +57,39 @@ const openAll = () => {
   for (const b of host.querySelectorAll<HTMLButtonElement>('.phone-dock__btn, .phone-fold__btn')) act(() => b.click());
 };
 
+// t-19310: the touch keyboard goes, the bar grows, and its Allow can come to stand where Send was pressed.
+describe('the seen height of an agent\'s screen changes', () => {
+  const view = Object.assign(new EventTarget(), { height: 308, offsetTop: 0 });
+  beforeEach(() => { view.height = 308; vi.stubGlobal('visualViewport', view); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const allow = () => [...host.querySelectorAll<HTMLButtonElement>('.phone-dock button')].find((b) => b.textContent === 'Allow') as HTMLButtonElement;
+  const draw = (sent: string[]) => act(() => root.render(<AnswerHoldsProvider listed={['r1']}>
+    <PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={[plain('r1', 'a.rs')]} onResolve={(x) => { sent.push(x.id); }} link="live" onOpen={() => {}} onBack={() => {}} /></AnswerHoldsProvider>));
+  it.each([['the keyboard goes', 568], ['the keyboard comes', 200]])('%s: the answers of the bar wait out their pause again', (_what, height) => {
+    const sent: string[] = [];
+    draw(sent);
+    dwell();
+    expect(allow().hasAttribute('aria-disabled')).toBe(false);
+    act(() => { view.height = height; view.dispatchEvent(new Event('resize')); });
+    expect(host.querySelector<HTMLElement>('.phone')?.style.getPropertyValue('--phone-height')).toBe(`${height}px`);
+    act(() => allow().click());
+    dwell(ATTENTION_DWELL_MS - 1);
+    act(() => allow().click());
+    expect(sent).toEqual([]);
+    dwell(1);
+    act(() => allow().click());
+    expect(sent).toEqual(['r1']);
+  });
+  it('a scroll of the seen part that leaves its height as it was holds nothing back', () => {
+    const sent: string[] = [];
+    draw(sent);
+    dwell();
+    act(() => { view.offsetTop = 12; view.dispatchEvent(new Event('scroll')); });
+    act(() => allow().click());
+    expect(sent).toEqual(['r1']);
+  });
+});
+
 describe.each(surfaces)('request cards on %s keep T44 (#1048 item 4)', (_name, draw) => {
   // On an agent's screen the bar at the bottom holds the first request and any other is one line (t-19125): these cases are about the
   // cards' buttons, so each card is opened as the person would, from the bar's Review or a tap on its line (which is itself a change the
