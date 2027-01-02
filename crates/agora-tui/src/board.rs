@@ -478,7 +478,8 @@ pub fn project_label(s: &Snapshot, project_id: &str) -> String {
 pub fn agent_name(s: &Snapshot, a: &AgentSnapshot) -> String {
     let name = crate::split::agent_name(&a.agent_id, crate::render::shown_kind(a));
     let twin = s.agents.iter().any(|o| {
-        o.agent_id != a.agent_id && crate::split::agent_name(&o.agent_id, &o.kind) == name
+        o.agent_id != a.agent_id
+            && crate::split::agent_name(&o.agent_id, crate::render::shown_kind(o)) == name
     });
     if twin {
         let number = local(&a.agent_id).trim_start_matches("agent-");
@@ -4556,6 +4557,51 @@ mod tests {
         assert_eq!(
             cannot_take_text(&s, "gone", &lacking, &text),
             "tui-give-target-gone"
+        );
+    }
+
+    #[test]
+    fn agent_name_checks_shown_kind_for_twins() {
+        let mk = |id: &str, kind: &str, runs_inside: &str| AgentSnapshot {
+            agent_id: id.into(),
+            kind: kind.into(),
+            runs_inside: runs_inside.into(),
+            running: true,
+            ..Default::default()
+        };
+        // Pick two distinct ids that produce the same displayed name for "codex".
+        let id_a = "m/agent-1";
+        let same = crate::split::agent_name(id_a, "codex");
+        let id_b = (2..200)
+            .map(|n| format!("m/agent-{n}"))
+            .find(|id| crate::split::agent_name(id, "codex") == same)
+            .unwrap();
+        let a = mk(id_a, "codex", "");
+        let b = mk(&id_b, "shell", "codex");
+        let s = Snapshot {
+            agents: vec![a.clone(), b.clone()],
+            ..Default::default()
+        };
+        let na = agent_name(&s, &a);
+        let nb = agent_name(&s, &b);
+        assert!(na.ends_with(" 1"), "expected numbered twin for a: {na:?}");
+        assert!(
+            nb.ends_with(&format!(" {}", id_b.rsplit('-').next().unwrap())),
+            "expected numbered twin for b: {nb:?}"
+        );
+        // Negative control: plain shell of same colour is not a twin of codex.
+        let plain_shell = mk(&id_b, "shell", "");
+        let s_plain = Snapshot {
+            agents: vec![a.clone(), plain_shell.clone()],
+            ..Default::default()
+        };
+        assert_eq!(
+            agent_name(&s_plain, &a),
+            crate::split::agent_name(id_a, "codex")
+        );
+        assert_eq!(
+            agent_name(&s_plain, &plain_shell),
+            crate::split::agent_name(&id_b, "shell")
         );
     }
 }
