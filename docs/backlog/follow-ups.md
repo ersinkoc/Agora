@@ -862,12 +862,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `an_adapter_agents_start_holds_no_lock_through_its_handshake`, "the adapter never started";
   `a_start_refused_at_its_put_back_ends_its_process_and_gives_its_worktree_back`, "the process runs on";
   `more_than_eight_changes_at_once_are_saved_on_the_next_ticks`, an unwrap on `None`). All five were green six of six on round 83's
-  tree, three alone and three beside the same load without the foreign build. In one loaded pass on round 83 (716 s), two more:
-  `daemon::tests::rest_tests::folders_on_a_slow_drive_are_counted_too` (`assert_eq`) and
-  `control::tests::prompt_line_tests::a_prompt_into_a_program_that_does_not_read_never_holds_the_start_or_the_prompt_call`, whose third
-  prompt was refused `agent.blocked` (`typed`) where the test takes only `Ok` or `agent.queue_full` on Windows. That one reads as the
-  test's: the program never reads, Windows' console host keeps the earlier prompts' text in the box, and the test already takes a
-  `typed` refusal for the first two prompts on Windows; since t-18956 it takes it for the third one too.
+  tree, three alone and three beside the same load without the foreign build. In one loaded pass on round 83 (716 s) one more:
+  `daemon::tests::rest_tests::folders_on_a_slow_drive_are_counted_too` (`assert_eq`). Read since (t-19097): none of these presses a key
+  or looks after a fixed time. `more_than_eight_changes_at_once_are_saved_on_the_next_ticks` ran on a tree from before round 82, whose
+  test started each held program before the next agent, so the fake agent's 120 s life could run out (round 82 starts every agent first);
+  the others wait with a deadline (20 s, 60 s) or bound the product's own time (`< 8 s` around a 3 s limit), which heavy load can still
+  pass. Nothing is mended for them.
 - **The phone's Machines tabs were measured 11 px apart once** (`phone.machine-fleet.tabs-stay`, 390 light, AERO,
   2026-12-29): All at 47, Map at 36. In 100 later page states, 12,438 drawn frames, the row stood at 72 in every one, so both values came
   from another layout. The check waits now for theme and fonts on every page and prints the geometry when it is red. Cause not found.
