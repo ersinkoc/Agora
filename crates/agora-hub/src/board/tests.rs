@@ -37,8 +37,14 @@ mod board_tests {
                     .lock()
                     .unwrap()
                     .insert("p".into(), mesh.clone());
+                let record = stored.snapshot("p", 10).unwrap();
+                // t-19270: and it is stored in the very bytes it always was.
+                assert!(
+                    record == stored.snapshot_whole("p", 10, 0, None).unwrap(),
+                    "{way:?}"
+                );
                 let again = Boards::new();
-                again.load("p", &stored.snapshot("p", 10).unwrap(), 10);
+                again.load("p", &record, 10);
                 if of(&again) != of(&stored) {
                     lost.push((way.to_vec(), of(&stored), of(&again)));
                 }

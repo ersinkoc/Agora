@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 use agora_core::lease::{fold_path, normalize_acquire_path, paths_overlap};
 use agora_core::{AgentId, LeaseError, LeaseTable, TaskId};
-use agora_mesh::broker::{AgentInfo, Limits, LiveLeaseBatch, Mesh, ReviewReport};
+use agora_mesh::broker::{AgentInfo, Limits, LiveLeaseBatch, Mesh, ReviewReport, TaskEntry};
 use agora_mesh::mcp::{
     channel_text, protocol_error_result, send_message_args, team_board_tool, SendMessageArgs,
     BOARD_TOOLS, SUBTASK_TOOL, TEAM_ROLE_TOOL, TEAM_STATUS_TOOL,
@@ -258,6 +258,65 @@ fn positions_of(v: &Value) -> BTreeMap<String, u64> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The bytes of a board's record: `head` as `serde_json` writes it, with each card in the place of its empty `tasks`. The cards are built
+/// and written one at a time (t-19270): a board holds tens of thousands, and one changed card stores the record anew.
+fn write_record(head: &Value, tasks: impl Iterator<Item = TaskEntry>) -> Option<Vec<u8>> {
+    let mut tasks = Some(tasks);
+    let mut out = vec![b'{'];
+    for (i, (key, value)) in head.as_object()?.iter().enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        // Writing a value into memory does not fail.
+        serde_json::to_writer(&mut out, key).ok()?;
+        out.push(b':');
+        match tasks.take_if(|_| key == "tasks") {
+            Some(tasks) => {
+                out.push(b'[');
+                for (i, task) in tasks.enumerate() {
+                    if i > 0 {
+                        out.push(b',');
+                    }
+                    serde_json::to_writer(&mut out, &task_json(&task)).ok()?;
+                }
+                out.push(b']');
+            }
+            None => serde_json::to_writer(&mut out, value).ok()?,
+        }
+    }
+    out.push(b'}');
+    Some(out)
+}
+
+/// One card of a board's record.
+fn task_json(t: &TaskEntry) -> Value {
+    use agora_mesh::broker::TaskStatus;
+    let mut row = json!({
+        "id": t.id.as_str(), "title": t.title, "detail": t.detail,
+        "depends_on": t.depends_on.iter().map(agora_core::TaskId::as_str).collect::<Vec<_>>(),
+        "parent_task_id": t.parent_task_id.as_ref().map(TaskId::as_str),
+        "done": t.status == TaskStatus::Done,
+        "owner": t.owner.as_ref().map(AgentId::as_str),
+        "creator": t.creator.as_ref().map(AgentId::as_str),
+        "summary": t.summary,
+        "review": t.review.as_ref().map(review_json),
+    });
+    if let Some(fields) = &t.fields {
+        row["fields"] = json!(fields.encode_to_vec());
+    }
+    // ADR-0155 (t-2931 slice 3d-1): its review provenance, so a restart keeps who may not review it.
+    if let Some(reviews) = &t.reviews {
+        row["reviews"] = json!(reviews.as_str());
+    }
+    if let Some(holders) = provenance::holders_json(&t.holders) {
+        row["holders"] = holders;
+    }
+    if let Some(authors) = provenance::holders_json(&t.authors) {
+        row["authors"] = authors;
+    }
+    row
 }
 
 // Reuse the metadata's protobuf encoding inside the board's JSON snapshot.
@@ -1030,7 +1089,6 @@ impl Boards {
         through: u64,
         hub_seq: Option<u64>,
     ) -> Option<Vec<u8>> {
-        use agora_mesh::broker::TaskStatus;
         let g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
         let mesh = g.get(project)?;
         // Not synced since it was restored: its registrations still date from the position it was stored through (each holder's
@@ -1050,7 +1108,7 @@ impl Boards {
                     .collect()
             });
         let through = loaded.map_or(through, |l| through.min(l.through));
-        let (next, tasks) = mesh.export_tasks();
+        let (next, tasks) = mesh.each_task();
         // ADR-0040 decision 3 (t-3451): a lease keeps its id across a hub restart on every shared board, so its holder's release
         // (and its node's next renewal) still finds it; ids come from the board's own counter, below `next`.
         let mut lease_ids = BTreeMap::new();
@@ -1071,38 +1129,7 @@ impl Boards {
                 row
             })
             .collect();
-        let tasks: Vec<Value> = tasks
-            .iter()
-            .filter(|t| t.project == project)
-            .map(|t| {
-                let mut row = json!({
-                    "id": t.id.as_str(), "title": t.title, "detail": t.detail,
-                    "depends_on": t.depends_on.iter().map(agora_core::TaskId::as_str).collect::<Vec<_>>(),
-                    "parent_task_id": t.parent_task_id.as_ref().map(TaskId::as_str),
-                    "done": t.status == TaskStatus::Done,
-                    "owner": t.owner.as_ref().map(AgentId::as_str),
-                    "creator": t.creator.as_ref().map(AgentId::as_str),
-                    "summary": t.summary,
-                    "review": t.review.as_ref().map(review_json),
-                });
-                if let Some(fields) = &t.fields {
-                    row["fields"] = json!(fields.encode_to_vec());
-                }
-                // ADR-0155 (t-2931 slice 3d-1): its review provenance, so a restart keeps who may not review it.
-                if let Some(reviews) = &t.reviews {
-                    row["reviews"] = json!(reviews.as_str());
-                }
-                if let Some(holders) = provenance::holders_json(&t.holders) {
-                    row["holders"] = holders;
-                }
-                if let Some(authors) = provenance::holders_json(&t.authors) {
-                    row["authors"] = authors;
-                }
-                row
-            })
-            .collect();
-        let mut stored =
-            json!({"next": next, "tasks": tasks, "leases": leases, "through": through});
+        let mut stored = json!({"next": next, "tasks": [], "leases": leases, "through": through});
         stored[provenance::MARKER] = json!(1);
         if mesh.pinned_shared_board() {
             stored["durable_writer"] = json!(true);
@@ -1128,7 +1155,7 @@ impl Boards {
             }
             stored["team"] = team_json;
         }
-        Some(stored.to_string().into_bytes())
+        write_record(&stored, tasks.filter(|t| t.project == project))
     }
 
     /// ADR-0115: one stored board from several of one project's boards (an older hub kept one per spelling of a
@@ -3124,6 +3151,8 @@ pub(crate) fn behind_cards(view: &View, project: &str, stored: Option<&[u8]>) ->
     behind
 }
 
+#[cfg(test)]
+mod record_tests;
 #[cfg(test)]
 mod tests;
 

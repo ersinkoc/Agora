@@ -4275,9 +4275,15 @@ impl Mesh {
 
     /// Every task of every project, and the id counter, for a store that outlives this broker (ADR-0039).
     pub fn export_tasks(&self) -> (u64, Vec<TaskEntry>) {
+        let (next, tasks) = self.each_task();
+        (next, tasks.collect())
+    }
+
+    /// What [`export_tasks`](Self::export_tasks) gives, one task at a time, for a caller that needs no copy of them all.
+    pub fn each_task(&self) -> (u64, impl Iterator<Item = TaskEntry> + '_) {
         (
             self.next,
-            self.tasks.iter().map(|(id, t)| self.entry(id, t)).collect(),
+            self.tasks.iter().map(|(id, t)| self.entry(id, t)),
         )
     }
 

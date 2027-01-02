@@ -2626,6 +2626,21 @@ used too. "A piece" is one more piece of an answer, from the call to the end of 
 
 A letter typed into the search takes 64 ms the first time (every message is folded once) and 6 to 11 ms after that, and changes no element of the log.
 
+### One call on a board of 19,000 cards (t-19270, 2027-01-01, Mac)
+
+Agents call the project's board all day, and each call runs under the hub's lock. `board_call_measure` (ignored, in
+`crates/agora-hub/tests/`) fills a board with 19,000 cards of about 2.1 KB each, then reads one card, claims it and gives it back. It
+counts the live Rust memory a call needs beside what the hub already holds, at its peak, and the call's time. Release build; the same
+numbers in both runs, the times of the later calls:
+
+| Call | Before | Record written card by card |
+|---|---|---|
+| A claim | 322 MB, 138 to 141 ms | 264 MB, 119 ms |
+| A card read | 140 MB, 24 ms | unchanged |
+
+The stored record is now written card by card into its one buffer, instead of from a list of all cards and a JSON tree of them. Its
+bytes are the same: the store compares each card's with the row it holds.
+
 ## 2. Tactics
 
 ### Data path
