@@ -261,6 +261,11 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
   loading placeholder's slow pulse. Never in
   the terminal or a hot path, never in the way of input; all of it off under reduced motion (the durations become 0). Main reaches
   this vocabulary through the slices S1–S7 of t-10263; until then the older tokens still exist.
+- **One page frame (t-19487):** the page's own scroll area (`.shell-scroll`) alone decides its edges. Every page and every tab fills it from
+  edge to edge; none centres, caps or pads itself again. Title rows are equally high, with one gap under them. Wide room goes to columns of
+  cards (Settings' from 72rem in two, read across; rows in a wide card end at 50rem); long prose keeps about 70 characters inside its card. Only
+  the agents' panes, the Office, the Map and the chat's lines use the whole area. A part that holds its own column elsewhere (the phone, a
+  dialog) is a `.page-part`.
 - **Icons:** one outline icon set, one stroke width: Lucide (ISC), vendored into `components/iconSet.ts` by `scripts/vendor-icons.mjs`
   with no runtime package, on its 24-unit grid. The marks of the systems a machine runs (Windows, macOS, Linux) are our own, on a
   16-unit grid (t-3703).

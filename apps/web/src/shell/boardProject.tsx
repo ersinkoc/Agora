@@ -33,7 +33,7 @@ export { ProjectGitHub } from '../components/ProjectGitHub';
 export function BoardProjectPage({ board, page, machines, phone, onTasks }: { board: BoardModel; page: ProjectSection; machines: readonly { id: string; name: string }[]; phone?: boolean; onTasks?: () => void }) {
   if (page === 'flow') return <FlowPage board={board} phone={phone} onOpenBoard={onTasks} />;
   if (page === 'github') return <ProjectGitHub projectId={board.projectId} showDrafts folderNodes={board.folders.map((f) => f.nodeId)} onInvestigated={() => onTasks?.()} />;
-  if (page === 'settings') return <div className="grid max-w-3xl content-start gap-4">
+  if (page === 'settings') return <div className="grid content-start gap-4">
     <AppliesTo scope={visible(board.project)} />
     <BoardReviewSwitch projectId={board.projectId} enabled={!!board.reviewEnabled} />
     {board.reviewEnabled && <BoardNotices projectId={board.projectId} />}

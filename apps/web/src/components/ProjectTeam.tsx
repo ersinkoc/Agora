@@ -500,7 +500,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   const coordinatorRun = leader?.state === 'live' && !team?.stale ? leader.member.boundRun : undefined;
   const canCoordinate = !!startGrant && !!coordinatorRun && coordinatorMachines.some(startGrantOffered);
   // `data-team-version`: the team's version this window holds, which a change it sends expects (e2e-team waits for the writer's).
-  return <div className="mx-auto grid w-full max-w-3xl content-start gap-4 p-4" data-project-team={board.projectId} data-team-version={team?.version ?? ''}>
+  return <div className="page-part mx-auto grid w-full max-w-3xl content-start gap-4 p-4" data-project-team={board.projectId} data-team-version={team?.version ?? ''}>
     {/* F518996: while the link is away the tab is shown as it was, its changes off; dialogs (portals) keep what was typed in them. */}
     {source?.away && <p className="m-0 text-sm text-muted" role="status" data-team-away="">{t('link-offline')}</p>}
     <fieldset disabled={!!source?.away} className="contents">

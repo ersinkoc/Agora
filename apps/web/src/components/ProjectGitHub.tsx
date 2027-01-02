@@ -267,7 +267,7 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
     : summary.state === State.GIT_HUB_POLL_STATE_UNAUTHORIZED && result.readOnly ? 'github-unauthorized'
     : summary.state === State.GIT_HUB_POLL_STATE_UNAVAILABLE ? 'github-unavailable' : !checkedAt ? 'github-first-check'
     : summary.state === State.GIT_HUB_POLL_STATE_WAITING || Date.now() - checkedAt > 6 * 60_000 || checkedAt - Date.now() > 2 * 60_000 ? 'github-stale' : undefined;
-  return <div ref={panel} tabIndex={-1} className="mx-auto grid w-full max-w-5xl content-start gap-4 p-4">
+  return <div ref={panel} tabIndex={-1} className="page-part mx-auto grid w-full max-w-5xl content-start gap-4 p-4">
     <header className="flex flex-wrap items-start justify-between gap-2">
       <div className="grid min-w-0 gap-1">
         {repository && <a className="break-all font-semibold text-accent pointer-coarse:min-h-11 pointer-coarse:content-center" href={repository} target="_blank" rel="noreferrer noopener">{summary.repository}</a>}

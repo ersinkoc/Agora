@@ -274,6 +274,14 @@
   .shell-end[data-open='true'] .shell-end__resize { display: block; }
 }
 .shell-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-4) var(--space-6); }
+/* The page frame (t-19487): this padding alone decides a page's edges. A page fills it from edge to edge, no page or tab centres, caps or
+   pads itself again, and wide room goes to columns of cards; long prose keeps its measure inside its card. Only Agents, the Office, the
+   Map and the chat's lines are whole. `.page-part` is a part that holds its own column elsewhere (the phone, a dialog). */
+.shell-main .shell-scroll .page-part { max-width: none; margin-inline: 0; padding: 0; }
+.shell-main .fleet-console:has([data-home-head]) { max-width: none; padding: var(--space-4) var(--space-6); }
+/* Under a title row stands one gap, also where the page's own grid is looser. */
+.shell-main :is(.home-asks__head, .fleet-home-head) { margin-block-end: calc(var(--space-3) - 1.25rem); }
+.shell-main .shell-usage.shell-scroll > .shell-usage__head { margin-block-end: calc(var(--space-3) - var(--space-4)); }
 /* t-5499: the main area that holds the Board's columns keeps its margin but never scrolls; the title and filter stay, and each lane
    scrolls its cards (BoardBody's `data-board-frame`). Team and Workspaces, and an empty board, scroll as pages. */
 .shell-scroll:has(> [data-board-frame]) { display: flex; flex-direction: column; overflow: hidden; }
@@ -457,7 +465,7 @@
 .shell-main-head__name { display: grid; gap: var(--space-1); min-width: 0; flex: 1; }
 .shell-main-head__line { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .shell-main-head__line > :not(.shell-main__title) { flex: none; }
-.shell-machines-add { display: grid; max-width: 44rem; margin-bottom: var(--space-4); }
+.shell-machines-add { display: grid; margin-bottom: var(--space-4); }
 .shell-machines-add > .fleet-empty__step:first-child { margin-top: 0; }
 
 /* t-4151, the offline state (notes-199.md, Agents offline): one calm card over the Agents list says the agents keep running and how old
@@ -676,7 +684,7 @@
 /* ADR-0024 Amendment C (S3): Machines' tabs. A part or a tab sits under the detail tabs; Health's groups in the main area keep a readable
    width and scroll with the page; the Map fills what is left under the head and tabs. */
 .shell-machine-part, .shell-machines-tab { display: grid; align-content: start; gap: var(--space-3); padding-block-start: var(--space-3); min-width: 0; }
-.machine-health-side--main { overflow: visible; padding: 0; max-width: 48rem; }
+.machine-health-side--main { overflow: visible; padding: 0; }
 /* Add a machine and fleet notices can each add rows. Only the map grows, and the page scrolls once its stage reaches 17rem. */
 .shell-machines-mapped { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; }
 .shell-machines-mapped > .shell-machines-tab { display: flex; flex-direction: column; flex: 1 0 auto; }
@@ -773,14 +781,16 @@
    theme's base text (`--text-16`), as the rest of the scale is. Only the main area's pages (`.shell-scroll`, Home's Overview: the
    console with its head) and the list beside the bar change: a pane in the main area (the Fleet panel, a Usage pane), the right
    sidebar's tabs (Usage, chat) and the phone keep their sizes, and a window drawn flat (Classic, High contrast) keeps today's. */
-:root:not([data-layout='flat']) .shell-main :is(.shell-main__title, .fleet-home-head__title, .needs-page__title) {
+:root:not([data-layout='flat']) .shell-main :is(.shell-main__title, .fleet-home-head__title, .home-asks__title, .needs-page__title) {
   font-size: calc(var(--text-16) * 2.125); font-weight: 750; letter-spacing: -0.03em; line-height: 1.15;
 }
 :root:not([data-layout='flat']) .shell-main .shell-main-head:not(.shell-main-head--detail) { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--space-1); }
 :root:not([data-layout='flat']) .shell-main .shell-main-head:not(.shell-main-head--detail) > .shell-meta { grid-row: 2; }
+/* Every title row is as high as one with its facts, so what follows starts at one height on every page (t-19487). */
+:root:not([data-layout='flat']) .shell-main .shell-scroll > .shell-main-head:not(.shell-main-head--detail, :has(> .shell-meta))::after { content: '\200b'; grid-row: 2; font-size: calc(var(--text-16) * 0.9375); }
 :root:not([data-layout='flat']) .shell-main .shell-main-head:not(.shell-main-head--detail) > .shell-main-head__action { grid-column: 2; grid-row: 1 / span 2; }
 :root:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) :is(.fleet-home-head, .needs-page__ask, .shell-usage__head) { flex-direction: column; align-items: flex-start; row-gap: var(--space-1); }
-:root:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) :is(.shell-main-head > .shell-meta, .shell-main-head__name > .shell-meta, .fleet-home-head > .muted, .needs-page__facts, .shell-usage__head > .shell-meta) {
+:root:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) :is(.shell-main-head > .shell-meta, .shell-main-head__name > .shell-meta, .fleet-home-head > .muted, .home-asks__facts, .needs-page__facts, .shell-usage__head > .shell-meta) {
   font-size: calc(var(--text-16) * 0.9375);
 }
 :root:not([data-layout='flat']) :is(.shell-side__head h2, .shell-main .chat-mailbox__title h2) { font-size: calc(var(--text-16) * 1.375); font-weight: 700; letter-spacing: -0.02em; }
@@ -827,7 +837,7 @@
   :root:not([data-density='roomy']) .agent-list-head__tabs [role='tab'] { padding-block: var(--space-1); }
   :root:not([data-density='roomy']) .shell-side .ide-card { min-height: 0; margin-block: 1px; padding-block: 3px; line-height: 1rem; }
   :root:not([data-density='roomy'], [data-layout='flat']) :is(.shell-side__head h2, .shell-main .chat-mailbox__title h2) { font-size: calc(var(--text-16) * 1.0625); }
-  :root:not([data-density='roomy'], [data-layout='flat']) .shell-main :is(.shell-main__title, .fleet-home-head__title, .needs-page__title) { font-size: calc(var(--text-16) * 1.5); line-height: 1.25; }
+  :root:not([data-density='roomy'], [data-layout='flat']) .shell-main :is(.shell-main__title, .fleet-home-head__title, .home-asks__title, .needs-page__title) { font-size: calc(var(--text-16) * 1.5); line-height: 1.25; }
   :root:not([data-density='roomy'], [data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) { padding: calc(var(--space-1) * 5) var(--space-6); }
   :root:not([data-density='roomy']) .shell-main .pane-head { min-height: 2.5rem; padding-block: var(--space-1); }
   /* "Compact", a theme's or the person's choice, takes a step more: for the most agents and settings on one screen. */
@@ -837,7 +847,7 @@
   :root:not([data-density='roomy']) .shell-side .ide-card.ide-card[data-view='tiles'] { padding-block: var(--space-2); }
   :root[data-density='compact'] .shell-side .ide-card.ide-card[data-view]:is([data-view='tiles'], :not([data-view='line'], [data-view='table'], [data-state='idle'])) { padding-block: 3px; }
   :root[data-density='compact'] .shell-main .pane-head { min-height: 2.25rem; padding-block: 0; }
-  :root[data-density='compact']:not([data-layout='flat']) .shell-main :is(.shell-main__title, .fleet-home-head__title, .needs-page__title) { font-size: calc(var(--text-16) * 1.25); }
+  :root[data-density='compact']:not([data-layout='flat']) .shell-main :is(.shell-main__title, .fleet-home-head__title, .home-asks__title, .needs-page__title) { font-size: calc(var(--text-16) * 1.25); }
   :root[data-density='compact']:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) { padding: var(--space-3) var(--space-4); }
 }
 /* The head over the map keeps no gap at its foot at any density: the map stands right under it. */

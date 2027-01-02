@@ -29,7 +29,7 @@ export function ProjectWorkspaces({ board, machines }: {
   board: BoardModel;
   machines: readonly { id: string; name: string }[];
 }) {
-  return <div className="mx-auto grid w-full max-w-3xl content-start gap-4 p-4">
+  return <div className="page-part mx-auto grid w-full max-w-3xl content-start gap-4 p-4">
     <section className="kit-card min-w-0 gap-2">
       <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('board-project-folders', { count: board.folders.length })}</h3>
       {board.folders.length === 0 ? <p className="m-0 text-xs text-muted">{t('projects-no-folders')}</p> :

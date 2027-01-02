@@ -262,7 +262,7 @@
   .kit-setting + .kit-setting { @apply border-t border-edge; }
   .kit-setting__text { @apply grid min-w-0 gap-0.5; flex: 1 1 12rem; }
   .kit-setting__label { font-weight: 550; }
-  .kit-setting__hint { @apply text-muted; font-size: var(--text-caption); }
+  .kit-setting__hint { @apply text-muted; max-width: 70ch; font-size: var(--text-caption); }
   .kit-setting__control { @apply flex max-w-full min-w-0 flex-wrap items-center gap-2; }
 
   /* One segmented control: the chosen item is a raised thumb ringed in the accent (3:1 against the thumb and the track, a test checks

@@ -40,7 +40,7 @@
 
 /* Settings (redesign PR 8): each section as a card with setting rows. Built from the kit; these are its layout only. */
 @layer components {
-  .set-content { @apply grid min-w-0 max-w-[50rem] gap-7; }
+  .set-content { @apply grid min-w-0 gap-7; }
   .set-group { @apply grid gap-3; }
   .set-group__title { @apply m-0 font-semibold normal-case tracking-normal text-ink; font-size: var(--text-title); }
   .set-card, .set-anchor { scroll-margin-top: 6rem; }
@@ -66,7 +66,7 @@
   .set-card__icon { @apply size-8; background: var(--kit-tint); }
   .set-card__title { @apply grid min-w-0 flex-1 gap-px; flex-basis: 12rem; }
   .set-card__h { @apply m-0 font-semibold normal-case tracking-normal text-ink; font-size: var(--text-strong); }
-  .set-card__desc { @apply m-0 text-muted; font-size: var(--text-caption); }
+  .set-card__desc { @apply m-0 text-muted; max-width: 70ch; font-size: var(--text-caption); }
   .set-card__end { @apply ms-auto flex max-w-full min-w-0 flex-wrap items-center gap-2; }
   .set-card__end:empty { display: none; }
   /* Audit §G: a section's rare rows folded under More at its end; a row inside keeps its hairline. */

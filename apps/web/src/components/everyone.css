@@ -12,8 +12,6 @@
 .everyone-inner {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  max-width: 50rem;
-  margin-inline: auto;
   gap: var(--space-4);
   padding: var(--space-6);
 }

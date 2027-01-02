@@ -55,7 +55,7 @@
   .machine-card--away { @apply border-dashed; }
   .machine-management { @apply grid items-start gap-3; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
   /* One part of a machine's details, as a tab of the Machines place: one column, at a readable width. */
-  .machine-management--part { grid-template-columns: minmax(0, 48rem); }
+  .machine-management--part { grid-template-columns: minmax(0, 1fr); }
   .machine-section-title { @apply m-0 flex items-center gap-2 font-semibold text-ink normal-case tracking-normal; font-size: var(--text-strong); }
   .machine-card__head { @apply flex min-w-0 items-start gap-3; }
   /* S7c (t-11055): a machine's page on the phone says what the card's head said (system, Hub or Standby, online), over its tabs. */
