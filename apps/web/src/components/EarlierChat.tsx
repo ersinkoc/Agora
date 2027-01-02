@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { mergeLines, notSentIds, type ChatLine, type ChatSource } from '../net/chat';
 import { CommandError } from '../net/live';
+import { refusalWhat } from '../net/errorText';
 import { transcript } from '../net/transcript';
 import { Item } from './ChatEntry';
 import { DroppedPrompt, droppedWords } from './DroppedPrompt';
@@ -18,6 +19,8 @@ type PageState = {
   version: Uint8Array;
   more: boolean;
   status: 'loading' | 'ready' | 'unavailable' | 'changed' | 'failed';
+  /** t-19522: why it could not be read, when that is not "none was saved": refused, too old a machine, an agent it no longer has. */
+  refused?: string;
 };
 const empty = (): PageState => ({ lines: [], version: new Uint8Array(), more: false, status: 'loading' });
 
@@ -50,9 +53,12 @@ export function EarlierChat({ load, trigger, close, downloadable, title = t('cha
     } catch (error) {
       if (id !== request.current) return;
       const code = error instanceof CommandError ? error.code : '';
-      const status = code === 'chat.history_changed' ? 'changed' :
-        ['chat.history_unavailable', 'protocol.capability_missing', 'agent.not_found', 'auth.forbidden'].includes(code) ? 'unavailable' : 'failed';
-      setPage(current => status === 'failed' ? { ...current, status } : { ...empty(), status });
+      // t-19522: only chat.history_unavailable says that no session was saved; a refusal (the hub's for a person's role names the command in
+      // `action`), an older machine or an agent the machine no longer has says what it is.
+      const refused = ['protocol.capability_missing', 'agent.not_found', 'auth.forbidden'].includes(code)
+        ? refusalWhat({ code: code === 'auth.forbidden' && (error as CommandError).params?.action ? 'role' : code })?.what : undefined;
+      const status = code === 'chat.history_changed' ? 'changed' : code === 'chat.history_unavailable' || refused ? 'unavailable' : 'failed';
+      setPage(current => status === 'failed' ? { ...current, status } : { ...empty(), status, refused });
     }
   };
 
@@ -96,7 +102,7 @@ export function EarlierChat({ load, trigger, close, downloadable, title = t('cha
             <div className="mx-auto flex max-w-195 flex-col gap-4">
               {page.status === 'loading' && <p role="status">{t('chat-older-loading')}</p>}
               {page.status === 'changed' && <p role="status">{t('chat-archive-changed')}</p>}
-              {page.status === 'unavailable' && <p role="status">{t('chat-archive-unavailable')}</p>}
+              {page.status === 'unavailable' && <p role="status">{page.refused ?? t('chat-archive-unavailable')}</p>}
               {page.status === 'failed' && <Button onClick={older}>{t('chat-older-failed')}</Button>}
               {page.status === 'ready' && page.more && page.lines.length < LIMIT && <Button onClick={older}>{t('chat-older')}</Button>}
               {transcript(page.lines).map(item => <Item key={item.id} item={item} notice={notice}

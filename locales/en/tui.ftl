@@ -1201,6 +1201,9 @@ tui-workspaces-failed-offline = The machine is not reachable now.
 tui-chat-archive-title = Earlier saved session
 tui-chat-archive-keys = ↑ ↓ or PgUp PgDn to scroll · Esc to close
 tui-chat-archive-unavailable = No earlier saved session is available.
+tui-chat-archive-refused = You may not read this conversation.
+tui-chat-archive-old = Agora on that machine is too old to show it. Update it there.
+tui-chat-archive-gone = That machine no longer has this agent.
 tui-chat-archive-changed = The saved session changed. Close this view and open it again.
 tui-chat-archive-failed = The saved session could not be loaded.
 

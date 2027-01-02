@@ -7102,3 +7102,33 @@ mod machine_name_tests {
         assert!(vouching_machines(Some(&s), "dev-2").is_empty());
     }
 }
+
+#[cfg(test)]
+mod archive_error_tests {
+    /// t-19522: an earlier conversation that could not be shown says why; only an empty archive says that no session was saved.
+    #[test]
+    fn an_earlier_conversation_says_why_it_cannot_be_shown() {
+        use crate::tuicmd::console_loop::archive_error_key;
+        assert_eq!(
+            archive_error_key("chat.history_unavailable"),
+            "tui-chat-archive-unavailable"
+        );
+        assert_eq!(
+            archive_error_key("auth.forbidden"),
+            "tui-chat-archive-refused"
+        );
+        assert_eq!(
+            archive_error_key("protocol.capability_missing"),
+            "tui-chat-archive-old"
+        );
+        assert_eq!(
+            archive_error_key("agent.not_found"),
+            "tui-chat-archive-gone"
+        );
+        assert_eq!(
+            archive_error_key("chat.history_changed"),
+            "tui-chat-archive-changed"
+        );
+        assert_eq!(archive_error_key("node.timeout"), "tui-chat-archive-failed");
+    }
+}

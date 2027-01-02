@@ -29,8 +29,11 @@ export const specialistIcon = (icon: string | null | undefined) => specialistIco
 
 export type BriefSource = { project: string; node: string; version: string; send: NonNullable<TeamSource['send']> };
 
+/** A machine's catalogue, or `old` for a machine too old to list it (t-19522). */
+type SpecialistData = agora.v1.SpecialistCatalogue.$Properties & { old?: boolean };
+
 function SavedBriefs({ source, role, limit, change }: { source: BriefSource; role: TeamRoleName; limit: number; change: (value: string) => void }) {
-  const [data, setData] = useState<agora.v1.SpecialistCatalogue.$Properties>();
+  const [data, setData] = useState<SpecialistData>();
   // A saved brief over the limit, waiting for the person's answer, and the button that asked.
   const [long, setLong] = useState<{ text: string; from: HTMLElement }>();
   const [failed, setFailed] = useState(false);
@@ -51,7 +54,8 @@ function SavedBriefs({ source, role, limit, change }: { source: BriefSource; rol
       setData(result);
     } catch (error) {
       if (genRef.current !== gen) return;
-      if ((error as { code?: string })?.code === 'protocol.capability_missing') setData({ definitions: [] });
+      // t-19522: a machine too old to list them is told as such, never as "No saved specialists".
+      if ((error as { code?: string })?.code === 'protocol.capability_missing') setData({ definitions: [], old: true });
       else setFailed(true);
     }
     finally {
@@ -71,7 +75,7 @@ function SavedBriefs({ source, role, limit, change }: { source: BriefSource; rol
     const text = d.name + '\n' + d.instructions;
     return <button type="button" className="ide-chip" key={String(d.role?.id)} title={d.instructions ?? ''}
       onClick={e => { if (text.length > limit) setLong({ text, from: e.currentTarget }); else use(text); }}><Icon name={specialistIcon(d.icon)} />{d.name}{text.length > limit && '…'}</button>;
-  })}</> : <small>{t('specialists-none')}</small>;
+  })}</> : <small>{data.old ? t('refused-old-machine', { named: 'no', machine: '' }) : t('specialists-none')}</small>;
 }
 
 export function RoleBrief({ role, value, change, source }: { source?: BriefSource; role: TeamRoleName; value: string; change: (value: string) => void }) {

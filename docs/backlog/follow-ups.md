@@ -10,6 +10,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **A small leftover of the pages' one width** (t-19487, agent-305, by reading, 2027-01-02). The comment over `.agent-tasks` in
   `apps/web/src/design/parts/panes.css` still says that its lines stay readable in a wide pane, although the column's limit is gone.
+- **An ended agent's past output says "no longer available" when its machine is only slow** (t-19522, by reading, 2027-01-02). For an
+  ended agent a node answers nothing when the output is gone, so `readHistory` (apps/web/src/terminal/readHistory.ts) takes a read that
+  runs out of time as gone (t-13964), and `TerminalHistory` says "This agent's output is no longer available on its machine." A slow but
+  connected machine is told the same. Taking that reading away would make the ordinary case say "Could not load history"; only an answer
+  from the node that says "gone" (a protocol change) can tell the two apart. A machine that is away is already told apart.
+
+- **A sign-in sent while the window's link is down is told as "too old"** (t-19522, by reading, 2027-01-02). `sendSignIn` in
+  apps/web/src/App.tsx returns `protocol.capability_missing` when the window has no live connection, so the card says the machine cannot
+  do it. It is met only when the link drops while a sign-in card is open. The window's own offline words (`refused-window-offline`) would
+  be true, but `signInErrorWords` does not carry the flag they need.
+
 - **The service's description says the name twice** (t-19516, agent-69, Linux, 2027-01-02). `systemctl status` reads "Starts the Agora Agora service
   when you log in", in Turkish too (`service-description` with `frontdoor-role-hub`). The words stand in the installed unit, so with a change every
   installed unit would differ from what the new version writes: change them together with the next change of the unit itself.

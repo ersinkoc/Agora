@@ -1302,17 +1302,7 @@ impl EarlierSession {
             say.text(key!("tui-chat-archive-keys"), &[]),
         ];
         if let Some(code) = self.error.as_deref() {
-            let error = match code {
-                "chat.history_changed" => key!("tui-chat-archive-changed"),
-                "chat.history_unavailable"
-                | "protocol.capability_missing"
-                | "agent.not_found"
-                | "auth.forbidden" => {
-                    key!("tui-chat-archive-unavailable")
-                }
-                _ => key!("tui-chat-archive-failed"),
-            };
-            lines.push(say.text(error, &[]));
+            lines.push(say.text(archive_error_key(code), &[]));
         }
         let rows = Self::rows(say, area, &self.entries, &self.agent);
         let room = Self::room(area);
@@ -1374,4 +1364,17 @@ pub(super) fn closed_tab(say: &Say, snapshot: Option<&Snapshot>, id: &str) -> St
         }
     }
     say.text(key!("tui-tab-closed-view"), &[])
+}
+
+/// t-19522: why an earlier conversation could not be shown. Only `chat.history_unavailable` says that no session was saved; a refusal, a
+/// machine too old for it and an agent the machine no longer has each say what they are.
+pub(super) fn archive_error_key(code: &str) -> &'static str {
+    match code {
+        "chat.history_changed" => key!("tui-chat-archive-changed"),
+        "chat.history_unavailable" => key!("tui-chat-archive-unavailable"),
+        "auth.forbidden" => key!("tui-chat-archive-refused"),
+        "protocol.capability_missing" => key!("tui-chat-archive-old"),
+        "agent.not_found" => key!("tui-chat-archive-gone"),
+        _ => key!("tui-chat-archive-failed"),
+    }
 }

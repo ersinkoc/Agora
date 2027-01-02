@@ -1123,6 +1123,9 @@ tui-workspaces-failed-offline = Makineye şu an ulaşılamıyor.
 tui-chat-archive-title = Önceki kayıtlı oturum
 tui-chat-archive-keys = Kaydırmak için ↑ ↓ veya PgUp PgDn · Kapatmak için Esc
 tui-chat-archive-unavailable = Görüntülenebilecek önceki bir kayıtlı oturum yok.
+tui-chat-archive-refused = Bu konuşmayı okuma izniniz yok.
+tui-chat-archive-old = O makinedeki Agora bunu göstermek için çok eski. Orada güncelleyin.
+tui-chat-archive-gone = O makinede bu ajan artık yok.
 tui-chat-archive-changed = Kayıtlı oturum değişti. Bu görünümü kapatıp yeniden açın.
 tui-chat-archive-failed = Kayıtlı oturum yüklenemedi.
 

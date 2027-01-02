@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { languageReady, setLanguage, t } from '../i18n';
 import { PROMPT_UNSURE, QUEUE_DROPPED, type ChatLine } from '../net/chat';
 import { EarlierChat } from './EarlierChat';
+import { CommandError } from '../net/live';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLElement;
@@ -75,4 +76,19 @@ it('a drop without saved words still shows its sentence, and an image-only drop 
   expect(dialog.querySelector('[data-dropped-images]')?.textContent).toBe(t('chat-not-sent-images', { count: 1 }));
   expect(dialog.querySelector('[data-user-message]')).toBeNull();
   expect(dialog.querySelector('[data-send-again]')).toBeNull();
+});
+
+// t-19522: only "no session was saved" says so; a refusal, an older machine or an agent the machine no longer has says what it is.
+it.each([
+  ['auth.forbidden', { action: 'TaskAnchorConversationRead' }, 'refused-role', {}],
+  ['auth.forbidden', {}, 'refused-forbidden', { named: 'no', machine: '' }],
+  ['protocol.capability_missing', { capability: 'chat.history.v1' }, 'refused-old-machine', { named: 'no', machine: '' }],
+  ['agent.not_found', { agent_id: 'a' }, 'refused-agent-gone', { named: 'no', machine: '' }],
+  ['chat.history_unavailable', {}, 'chat-archive-unavailable', {}],
+] as const)('tells %s as what it is', async (code, params, key, args) => {
+  await act(async () => root.render(<EarlierChat trigger={trigger} close={() => {}}
+    load={async () => { throw new CommandError(code, params as Record<string, string>); }} />));
+  const status = document.querySelector('[role=dialog] [role=status]')?.textContent;
+  expect(status).toBe(t(key, args));
+  if (key !== 'chat-archive-unavailable') expect(status).not.toBe(t('chat-archive-unavailable'));
 });

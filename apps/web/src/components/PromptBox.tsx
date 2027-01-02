@@ -57,6 +57,7 @@ import { COMPOSER_MAX_IMAGES, composerNoteWords, useComposerImages, type Compose
 import { ComposerImageRow } from './ComposerImageRow';
 import { onFontsLoaded } from '../design/fontsLoaded';
 import { Menu, type MenuItem } from '../layout/Menu';
+import { LOADING_SHAPE_AFTER_MS } from '../shell/LoadingShape';
 
 // What the header shows for an agent that reported no session (no modes, models or context): state, time and tokens only.
 const NO_SESSION: SessionModel = { modes: [], models: [], currentMode: '', currentModel: '', contextTokens: 0, contextWindow: 0 };
@@ -254,6 +255,10 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   // never answers: the wait ends, at once on that refusal and after ENDED_READ_MS of silence, and says the conversation can't be shown,
   // never that nothing was said. The source goes on asking, so an answer that comes later still shows. A live agent waits as before.
   const [unknownHere, setUnknownHere] = useState(false);
+  // t-19522: a live agent's conversation the machine refused or could not give (net/live.ts asks again every 2 s by itself), and whether
+  // its first answer is late enough to say that it is being read (never for the ordinary open of a few tens of milliseconds).
+  const [liveRefused, setLiveRefused] = useState(false);
+  const [liveSlow, setLiveSlow] = useState(false);
   const [silentLong, setSilentLong] = useState(false);
   const [waitGen, setWaitGen] = useState(0);
   const [follow, setFollow] = useState<Follow>(start);
@@ -612,14 +617,14 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     // t-5500: a pane drawn again (another place and back) starts from what this source last gave the window. Offline the source gives
     // nothing until the link is back, and an empty pane would say "Nothing said yet" under a list that keeps the last view.
     setHeld(keptLines.get(source) ?? { lines: [], trimmed: 0 }); setShown(PAGE); setFollow(start); seen.current = 0; setPast(source.older ? 'more' : 'none'); setBeginsAt(undefined);
-    setAnswered(false); setRecovered('idle'); setUnknownHere(false);
-    const sub = source.connect((incoming, replace) => { if (replace) setAnswered(true); setHeld((h) => {
+    setAnswered(false); setRecovered('idle'); setUnknownHere(false); setLiveRefused(false);
+    const sub = source.connect((incoming, replace) => { if (replace) setAnswered(true); setLiveRefused(false); setHeld((h) => {
       const t = trimLines(replace ? rejoin(h.lines, incoming) : mergeLines(h.lines, incoming));
       if (t.lines === h.lines) return h; // nothing new: nothing redraws
       const next = { lines: t.lines, trimmed: (replace ? 0 : h.trimmed) + t.dropped };
       keptLines.set(source, next);
       return next;
-    }); }, (code) => { if (code === 'agent.not_found') setUnknownHere(true); });
+    }); }, (code) => { if (code === 'agent.not_found') setUnknownHere(true); else setLiveRefused(true); });
     return () => {
       olderGen.current += 1;
       sub.close();
@@ -728,6 +733,17 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     return () => window.clearTimeout(timer);
   }, [agent.closed, source, answered, machineAway, stale, waitGen]);
   const unread = !!agent.closed && !!source && !answered && (unknownHere || silentLong);
+  useEffect(() => {
+    setLiveSlow(false);
+    if (agent.closed || !source || answered) return;
+    const timer = window.setTimeout(() => setLiveSlow(true), LOADING_SHAPE_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [agent.closed, source, answered]);
+  // t-19522: a live agent's empty conversation is not "Nothing said yet" before its machine has answered: late, it is being read; refused, it
+  // could not be read (asked again by itself). An answer with lines, or the first snapshot, ends both.
+  const liveUnread = !agent.closed && !!source && !answered && liveRefused;
+  const liveWaiting = !agent.closed && !!source && !answered && !liveRefused;
+  const liveReading = liveWaiting && liveSlow;
   // An ended agent's empty chat says it is being read until its machine has answered, never "Nothing said yet." meanwhile (F519065).
   const reading = !!agent.closed && !!source && !unread && (!answered || (!!source.older && recovered !== 'done' && recovered !== 'failed'));
   const readAgain = () => { setRecovered('idle'); setUnknownHere(false); setWaitGen((g) => g + 1); };
@@ -1170,12 +1186,14 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
         <div ref={log} onScroll={onScroll} {...linkHint.on} className={`min-h-0 flex-1 overflow-y-auto px-3 py-3 ${follow.following ? '' : 'scroll-pb-14'}`} aria-live="polite" aria-label={t('chat-log')} role="log" tabIndex={0}>
           <div className={`mx-auto flex max-w-(--chat-column) flex-col gap-3 [&>*]:shrink-0 ${lines.length === 0 ? 'min-h-full' : ''}`}>
             {lines.length === 0 && !(machineAway && !agent.closed) && (send && !agent.closed
-              ? <EmptyChat agentId={agent.id} name={agent.name} accent={agent.accent} kind={agent.kind || agent.name} commands={commands} onPick={pickCommand} cards={<ChatStartCards agent={agent} onPick={pickCard} />} note={source ? undefined : t('prompt-intro-watching')} />
+              ? <EmptyChat agentId={agent.id} name={agent.name} accent={agent.accent} kind={agent.kind || agent.name} commands={commands} onPick={pickCommand} cards={<ChatStartCards agent={agent} onPick={pickCard} />} note={!source ? t('prompt-intro-watching') : liveUnread ? t('chat-ended-unread') : undefined} />
               // t-13964: an ended agent is never invited to take a request; with its machine away, its conversation shows once it is back.
               : <p className="muted m-0" data-chat-empty-line="" role={reading ? 'status' : undefined}>
                 {agent.closed && machineAway ? t('terminal-past-away', { name: isolated(agent.machine) })
                 // An ended agent's conversation is being read, or could not be: never "Nothing said yet." before that is known (F519065).
-                : reading ? t('chat-older-loading')
+                : reading || liveReading ? t('chat-older-loading')
+                : liveUnread ? t('chat-ended-unread')
+                : liveWaiting ? ''
                 : agent.closed && source && (recovered === 'failed' || unread) ? <>{t('chat-ended-unread')} <button type="button" className="link pointer-coarse:min-h-11" onClick={readAgain} data-ended-retry="">{t('changes-retry')}</button></>
                 : t(source ? (send && !agent.closed ? 'chat-empty' : 'chat-empty-watching') : (send && !agent.closed ? 'prompt-intro' : 'prompt-intro-watching'))}</p>)}
             {held.trimmed > 0 && <p role="note" className="muted m-0 self-center text-xs" data-trimmed>{t('chat-trimmed', { count: held.trimmed })}</p>}
