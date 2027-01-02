@@ -1,0 +1,1 @@
+- In a Turkish browser the sign-in screen no longer waits for the whole window to load first.

@@ -150,6 +150,14 @@ const windowInTwo = {
     for (const id of project) if (!entry.has(id) && !windowModules.has(id) && !others.has(id)) projectModules.add(id);
     for (const id of gallery) if (!entry.has(id) && !windowModules.has(id) && !others.has(id) && !project.has(id)) galleryModules.add(id);
   },
+  // A language's words are waited for before the first paint, also of the sign-in, which has no window yet (t-19525).
+  generateBundle(_: unknown, bundle: Record<string, { type: string; name?: string; imports?: string[] }>) {
+    for (const [file, chunk] of Object.entries(bundle)) if (/^locale[A-Z]/.test(chunk.name ?? '')) {
+      const taken = new Set([file]);
+      for (const at of taken) for (const next of bundle[at]?.imports ?? []) taken.add(next);
+      if ([...taken].some((at) => bundle[at]?.name === 'windowMain')) throw new Error(`window-in-two-chunks: ${file} takes the whole window along`);
+    }
+  },
 };
 
 export default defineConfig({

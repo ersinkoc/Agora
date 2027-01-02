@@ -1,5 +1,6 @@
-// Build-time policy only. The tiny agent-choice pair stays raw: its shared-ID proxy was larger.
-export const SHARED_ID_FILES = new Set(['web', 'errors', 'reach-proxy', 'device', 'office', 'audit', 'card-design', 'flow-setup']);
+// Build-time policy only. The tiny agent-choice pair stays raw: its shared-ID proxy was larger. So do the error words: the English ones lie
+// in the window's chunk, and the Turkish words, which the sign-in waits for, took the whole window along for their IDs (t-19525).
+export const SHARED_ID_FILES = new Set(['web', 'reach-proxy', 'device', 'office', 'audit', 'card-design', 'flow-setup']);
 
 // Fluent comments begin in column one. Preserve the file header (the locale identity used by check-web-size),
 // line boundaries and every indented continuation, including literal hashes in messages.
