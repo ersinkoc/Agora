@@ -94,7 +94,8 @@ fn cli_guidance_for_an_occupied_port_names_the_address_and_a_way_out() {
             .env("AGORA_LANG", lang)
             .output()
             .unwrap();
-        assert_eq!(out.status.code(), Some(1));
+        // t-19412: a code of its own, so a first start knows to go on to the next port.
+        assert_eq!(out.status.code(), Some(74));
         let text = String::from_utf8_lossy(&out.stderr);
         assert!(
             text.contains(&addr) && text.contains("--listen") && !text.contains("os error"),
