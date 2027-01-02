@@ -87,6 +87,13 @@ struct Binding {
     webhook: bool,
 }
 
+/// Why a `github.toml` that is there gives no bindings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConfigFault {
+    Unreadable,
+    Invalid,
+}
+
 impl Config {
     fn load(data: &Path) -> Vec<Binding> {
         Self::read(data).map_or_else(Vec::new, |config| config.bindings)
@@ -97,24 +104,48 @@ impl Config {
         Self::read(data).map_or_else(Vec::new, |config| config.gh_bindings)
     }
 
-    fn read(data: &Path) -> Option<Self> {
+    /// [`Self::load_gh`] for the doctor, which says a fault in a check of its own instead of a log line.
+    pub(crate) fn load_gh_quiet(data: &Path) -> Vec<GhBinding> {
+        Self::read_quiet(data)
+            .ok()
+            .flatten()
+            .map_or_else(Vec::new, |config| config.gh_bindings)
+    }
+
+    /// What is wrong with the file, if anything (a missing one is no fault).
+    pub(crate) fn fault(data: &Path) -> Option<ConfigFault> {
+        Self::read_quiet(data).err()
+    }
+
+    /// The file, without a word in the log; `None` when there is none.
+    fn read_quiet(data: &Path) -> Result<Option<Self>, ConfigFault> {
         let file = data.join("github.toml");
         let bytes = match agora_platform::read_small_regular_file_no_follow(&file, MAX_CONFIG) {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(_) => {
-                crate::log_line!("github.config_unreadable");
-                return None;
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(ConfigFault::Unreadable),
         };
         let config = std::str::from_utf8(&bytes)
             .ok()
             .and_then(|text| toml::from_str::<Self>(text).ok());
         let Some(config) = config.filter(|c| c.valid()) else {
-            crate::log_line!("github.config_invalid");
-            return None;
+            return Err(ConfigFault::Invalid);
         };
-        Some(config)
+        Ok(Some(config))
+    }
+
+    fn read(data: &Path) -> Option<Self> {
+        match Self::read_quiet(data) {
+            Ok(cfg) => cfg,
+            Err(ConfigFault::Unreadable) => {
+                crate::log_line!("github.config_unreadable");
+                None
+            }
+            Err(ConfigFault::Invalid) => {
+                crate::log_line!("github.config_invalid");
+                None
+            }
+        }
     }
 
     fn valid(&self) -> bool {
@@ -286,8 +317,12 @@ fn key_path(data: &Path, app_id: u64) -> PathBuf {
     data.join(format!("github-{app_id}.pem"))
 }
 
+/// The App keys other users can read (asked by the doctor only, so a fault of the file is not logged here).
 pub(crate) fn exposed_keys(data: &Path) -> Vec<PathBuf> {
-    Config::load(data)
+    Config::read_quiet(data)
+        .ok()
+        .flatten()
+        .map_or_else(Vec::new, |config| config.bindings)
         .iter()
         .map(|b| b.app_id)
         .collect::<BTreeSet<_>>()

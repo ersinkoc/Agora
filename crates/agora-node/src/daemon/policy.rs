@@ -95,6 +95,8 @@ pub struct Policy {
     /// Lines of an existing policy file the node did not understand (`unreadable` when the file could not be read). Any of them sets
     /// `skip_permissions` to `forbid`: a typo (`skip_permission = forbid`) must never leave the default `allow` in place.
     pub problems: Vec<String>,
+    /// Where each entry of `problems` stands in the file: the line's number from 1 and its setting, never its value (`None`: no `=`).
+    pub problem_locs: Vec<(usize, Option<String>)>,
     /// Why the node cannot read its `signed_commands` line, when it cannot: then it gates every command that changes something
     /// ([`SignedCommands::team_default`](crate::grants::SignedCommands::team_default)), as it takes the stricter reading of every key
     /// it cannot read (threat model T1).
@@ -354,6 +356,7 @@ impl Default for Policy {
             credentials: std::collections::BTreeMap::new(),
             credentials_malformed: Vec::new(),
             problems: Vec::new(),
+            problem_locs: Vec::new(),
             signed_unread: None,
             registry: crate::manifests::RegistryPolicy::default(),
             install_off: false,
@@ -539,11 +542,13 @@ pub fn policy_of(text: &str) -> Policy {
     // ADR-0047 decision 1: the level of a sandbox line that names no project or a malformed kind holds for every agent, so it is
     // applied after every line (a later `sandbox = <level>` line sets the default, never below it).
     let mut malformed_floor = crate::sandbox::Level::Off;
-    for line in text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-    {
+    for (idx, raw_line) in text.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let before = p.problems.len();
         let Some((k, v)) = line.split_once('=') else {
             // A `signed_commands` line without `=` (`signed_commands terminal.input`, `signed_commands: files.write`): it may have meant
             // any set, so the node gates everything that changes something (a value it cannot take is the same, below).
@@ -555,6 +560,7 @@ pub fn policy_of(text: &str) -> Policy {
                 p.signed_unread = Some(SignedUnread::Line);
             }
             p.problems.push(line.chars().take(80).collect());
+            p.problem_locs.push((line_no, None));
             continue;
         };
         {
@@ -1101,6 +1107,10 @@ pub fn policy_of(text: &str) -> Policy {
                 },
                 other => p.problems.push(other.chars().take(80).collect()),
             }
+        }
+        for _ in before..p.problems.len() {
+            p.problem_locs
+                .push((line_no, Some(k.trim().chars().take(48).collect())));
         }
     }
     let all = p.sandbox.settings_mut();
@@ -1720,5 +1730,21 @@ mod resume_policy_tests {
                 "{text:?}"
             );
         }
+    }
+
+    #[test]
+    fn problem_locs_record_line_numbers_and_keys_never_values() {
+        let p = policy_of(
+            "# comment\n\nbogus_key = secret-val\nsigned_commands\nresume.continue = maybe\n",
+        );
+        assert_eq!(p.problem_locs.len(), 2, "{:?}", p.problem_locs);
+        assert_eq!(p.problem_locs[0], (3, Some("bogus_key".into())));
+        assert_eq!(p.problem_locs[1], (4, None));
+        assert!(
+            p.problem_locs
+                .iter()
+                .all(|(_, k)| k.as_deref().is_none_or(|s| !s.contains("secret-val"))),
+            "value leaked into problem_locs"
+        );
     }
 }

@@ -423,8 +423,8 @@ doctor-agent-install-dir-refused = { $detail }: its install folder { $dir } is n
 doctor-policy-path-dropped = This machine’s policy line "{ $detail }" names a path the local service cannot use (relative, "..", or "~" without a home folder); agents start without it. Write a full path or one starting with "~/".
 doctor-policy-path-missing = This machine’s policy line "{ $detail }" names a path that does not exist yet; agents start without it until it does.
 doctor-policy-write-terminals = This machine’s policy line "{ $detail }" lets confined agents open terminals, and so reopens every terminal of the user to every confined agent on this machine: an agent can read what you type in another terminal (another agent's, or your own shell) and write into it. Keep it only if an agent must make terminals of its own (tmux, script, expect).
-doctor-policy-restart = The local service reads its policy file { $detail } only when it starts: after you change it, restart the local service (agora down, then agora; or restart its login service). Its signed_commands line ("agora wing typing") and trusting or removing a device need no restart.
-doctor-policy-changed = The policy file { $detail } changed after the local service started. A change to its signed_commands line applies within seconds; any other change applies only after you restart the local service (agora down, then agora; or restart its login service).
+doctor-policy-restart = The local service reads most of its policy file { $detail } when it starts: after you change it, restart the local service (agora down, then agora; or restart its login service). Changes to signed_commands, flow and resume.restore_permissions, and trusting or removing a device, need no restart.
+doctor-policy-changed = The policy file { $detail } changed after the local service started. Changes to signed_commands, flow and resume.restore_permissions are followed while running; any other change applies only after you restart the local service (agora down, then agora; or restart its login service).
 doctor-signed-commands = Commands sent to this machine through your Agora need a signature from one of your trusted devices: { $detail }.
 doctor-signed-commands-team = Some devices are limited to certain projects, so every command sent through your Agora that changes something needs a signature from a trusted device: { $detail }.
 doctor-signed-commands-none = Commands sent to this machine through your Agora (stop an agent, type into its terminal, write a file) run without a signature from your device, so whoever controls your Agora could send them. Starting an agent in a folder from the window is always signed. To require a signature, add this line to { $detail }: signed_commands = agent.start, agent.stop, agent.prompt, task.dispatch, terminal.input, files.write
@@ -483,12 +483,17 @@ doctor-mesh-resume-held = Agora did not bring these agents back for their messag
 doctor-policy-problems = { $detail ->
     [one] One line
    *[other] { $detail } lines
-} of this machine’s policy file could not be understood; until they are fixed, no agent may skip its permission questions.
+} of this machine’s policy file could not be understood (line number and setting: { $lines }); until they are fixed, no agent may skip its permission questions.
 doctor-hub-policy-problems = { $detail ->
     [one] One line
    *[other] { $detail } lines
 } of hub-policy.toml in your Agora’s folder could not be understood, so it does not check for new releases until they are fixed (hub.releases.check = on | off, hub.releases.fetch = manual | auto).
 doctor-policy-unreadable = This machine’s policy file { $detail } exists but cannot be read, so no agent starts on this machine: a line in it may confine them. Let the user Agora runs as read it (or remove it to use the defaults), then restart the local service (agora down, then agora; or restart its login service).
+doctor-github-config-unreadable = The GitHub connections file { $detail } is there but cannot be read, so none of its connections works. Make it a regular file that the user Agora runs as can read.
+doctor-github-config-invalid = The GitHub connections file { $detail } has a mistake in it, so none of its connections works. Correct it, or move it away and connect again.
+doctor-folder-open = The data folder { $detail } is not closed to other users of this machine. Agora closes it the next time the local service starts.
+doctor-ledger-unreadable = The record of this machine’s agents, { $detail }, is damaged. At its next start the local service puts it aside under a name with "unreadable" in it and goes on from its second copy, or starts a new record if there is none.
+doctor-link-ca-invalid = The kept certificate of your Agora, { $detail }, is damaged, so this machine cannot connect to it. Connect this machine again with agora join.
 doctor-show-secret = The file browser and the review screen show secret files (.env files, private keys, ...) in full to everyone who may look at a project (policy: files.show_secret = true).
 doctor-store-alias = `{ $program }` on your PATH is the Microsoft Store app ({ $detail }). Windows runs it outside the agent's terminal, so ending the terminal may leave it and the programs it starts running. PowerShell installed from its MSI package is an ordinary program and stays inside.
 doctor-hub-event-refused = Your Agora could not keep update { $detail } from this machine: it already holds a different one with that number, so it ended the connection. This machine keeps its agents running and its updates waiting, and tries again later, waiting longer each time up to an hour. Restarting the local service tries again at once. If it keeps happening, stop the local service ("agora down"), run "agora wing reset-buffer" and start it again ("agora"): the updates waiting here are set aside and kept, and this machine tells your Agora what it runs now. Report it as a bug with this number too.

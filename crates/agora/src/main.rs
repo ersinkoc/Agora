@@ -1656,6 +1656,11 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("policy-problems", _) => key!("doctor-policy-problems"),
         ("hub-policy-problems", _) => key!("doctor-hub-policy-problems"),
         ("policy-unreadable", _) => key!("doctor-policy-unreadable"),
+        ("github-config-unreadable", _) => key!("doctor-github-config-unreadable"),
+        ("github-config-invalid", _) => key!("doctor-github-config-invalid"),
+        ("folder-open", _) => key!("doctor-folder-open"),
+        ("ledger-unreadable", _) => key!("doctor-ledger-unreadable"),
+        ("link-ca-invalid", _) => key!("doctor-link-ca-invalid"),
         ("remote-password-set", _) => key!("doctor-remote-password-set"),
         ("remote-password-missing", _) => key!("doctor-remote-password-missing"),
         ("remote-password-missing-tailnet", _) => {

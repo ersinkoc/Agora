@@ -180,7 +180,7 @@ fn gh_read_checks(data: &Path, off: bool, gh_found: bool) -> Vec<Check> {
     if off {
         out.push(check("github-gh-read-off", Status::Ok, ""));
     }
-    for b in crate::github::Config::load_gh(data) {
+    for b in crate::github::Config::load_gh_quiet(data) {
         let mut c = match (off, gh_found) {
             (true, _) => check("github-gh-binding-off", Status::Warn, b.project_id),
             (false, false) => check("github-gh-binding-no-gh", Status::Warn, b.project_id),
@@ -388,6 +388,17 @@ pub fn run_reading(inputs: &Inputs) -> (Vec<Check>, Reading) {
         check("local-sockets", Status::Warn, std::env::consts::OS)
     });
 
+    // `github-config-unreadable` / `github-config-invalid` (detail: the file): it is there and none of its connections is in force.
+    if let Some(fault) = crate::github::Config::fault(&inputs.data_dir) {
+        out.push(check(
+            match fault {
+                crate::github::ConfigFault::Unreadable => "github-config-unreadable",
+                crate::github::ConfigFault::Invalid => "github-config-invalid",
+            },
+            Status::Warn,
+            inputs.data_dir.join("github.toml").display().to_string(),
+        ));
+    }
     out.extend(
         crate::github::exposed_keys(&inputs.data_dir)
             .into_iter()
@@ -561,7 +572,40 @@ pub fn run_reading(inputs: &Inputs) -> (Vec<Check>, Reading) {
     let running = node.id != "node" || node.status == Status::Ok;
     out.push(node);
 
-    out.extend(policy_read_at_start(&policy_file, &inputs.socket, running));
+    // Of a file that cannot be read only `policy-unreadable` is said.
+    if !policy.sandbox.is_unreadable() {
+        out.extend(policy_read_at_start(&policy_file, &inputs.socket, running));
+    }
+    // `folder-open` (detail: the data folder): other users get in, which the node's next start corrects. The folder agents' copies go in
+    // has a check of its own ([`worktree_folder_checks`]).
+    if agora_platform::folder_access(&inputs.data_dir)
+        .is_ok_and(|a| a == agora_platform::FolderAccess::OpenToOthers)
+    {
+        out.push(check(
+            "folder-open",
+            Status::Warn,
+            inputs.data_dir.display().to_string(),
+        ));
+    }
+    // `ledger-unreadable` (detail: the file): it is there and is no ledger, by the rule the node's start has.
+    if let Some(file) = crate::ledger::broken(&inputs.data_dir) {
+        out.push(check(
+            "ledger-unreadable",
+            Status::Warn,
+            file.display().to_string(),
+        ));
+    }
+    // `link-ca-invalid` (detail: the file): the kept certificate of the hub is there and is none.
+    let ca = inputs.agora_home.join("link").join("ca.pem");
+    if std::fs::read(&ca)
+        .is_ok_and(|bytes| !crate::cert_renew::holds_certificate(&String::from_utf8_lossy(&bytes)))
+    {
+        out.push(check(
+            "link-ca-invalid",
+            Status::Warn,
+            ca.display().to_string(),
+        ));
+    }
     // ADR-0117 Amendment A: the signed detection-rule list, as the node reads it (only under `manifests.updates`).
     let rules =
         crate::manifests::rule_updates::kept(policy.manifest_updates, &inputs.agora_home, now_ms());
@@ -902,7 +946,7 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
                 .display()
                 .to_string(),
         )
-    } else if policy.signed_commands.0.is_empty() {
+    } else if policy.signed_commands.0.is_empty() && policy.signed_unread.is_none() {
         check(
             "signed-commands-team",
             Status::Ok,
@@ -1206,12 +1250,31 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
     if policy.show_secret {
         out.push(check("show-secret", Status::Warn, "true"));
     }
-    if !policy.problems.is_empty() {
-        out.push(check(
+    if !policy.sandbox.is_unreadable() && !policy.problems.is_empty() {
+        // Arg `lines`: where the first of them are, by number and setting, never a value.
+        const MAX_SHOWN: usize = 5;
+        let mut c = check(
             "policy-problems",
             Status::Warn,
             policy.problems.len().to_string(),
-        ));
+        );
+        let parts: Vec<String> = policy
+            .problem_locs
+            .iter()
+            .take(MAX_SHOWN)
+            .map(|(ln, key)| match key {
+                Some(k) => format!("{ln} {k}"),
+                None => ln.to_string(),
+            })
+            .collect();
+        let more = policy.problem_locs.len().saturating_sub(MAX_SHOWN);
+        let lines = if more > 0 {
+            format!("{}, +{more}", parts.join(", "))
+        } else {
+            parts.join(", ")
+        };
+        c.args.push(("lines", lines));
+        out.push(c);
     }
     out
 }
@@ -2925,6 +2988,116 @@ mod tests {
             (c[0].status, c[0].detail.as_str()),
             (Status::Fail, file.display().to_string().as_str())
         );
+        // Nothing is said of lines nobody read, and no limited device is named as why commands need a signature.
+        for id in [
+            "policy-restart",
+            "policy-changed",
+            "policy-problems",
+            "signed-commands-team",
+        ] {
+            assert!(find(&checks, id).is_empty(), "{id}: {checks:?}");
+        }
+        assert_eq!(find(&checks, "signed-commands").len(), 1, "{checks:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A `signed_commands` line without `=` gates commands by itself: the devices limited to some projects are not named for it.
+    #[test]
+    fn a_broken_signed_commands_line_is_not_laid_on_the_limited_devices() {
+        let c = authority_of("authority-signed-line", "signed_commands\n", "");
+        assert_eq!(find(&c, "signed-commands-unparseable").len(), 1, "{c:?}");
+        assert_eq!(find(&c, "signed-commands").len(), 1, "{c:?}");
+        assert!(find(&c, "signed-commands-team").is_empty(), "{c:?}");
+    }
+
+    /// A `github.toml` that is there and gives nothing is named; a missing or a good one is not.
+    #[test]
+    fn a_github_file_that_gives_nothing_is_named() {
+        let dir = tmp("github-config");
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let inputs = Inputs {
+            data_dir: data.clone(),
+            socket: dir.join("none.sock"),
+            manifests_dir: dir.join("manifests"),
+            agora_home: none_home(),
+        };
+        let file = data.join("github.toml");
+        let named = || {
+            run_fixture(&inputs)
+                .into_iter()
+                .filter(|c| c.id.starts_with("github-config-"))
+                .map(|c| (c.id, c.status, c.detail))
+                .collect::<Vec<_>>()
+        };
+        let path = file.display().to_string();
+        assert_eq!(named(), vec![]);
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(named(), vec![]);
+        std::fs::write(&file, "bindings = [\n").unwrap();
+        assert_eq!(
+            named(),
+            vec![("github-config-invalid", Status::Warn, path.clone())]
+        );
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(
+            named(),
+            vec![("github-config-unreadable", Status::Warn, path)]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A ledger and a hub certificate that are there and are none are named, and a folder open to others (where modes say so).
+    #[test]
+    fn a_broken_ledger_a_broken_hub_certificate_and_an_open_folder_are_named() {
+        let dir = tmp("broken-files");
+        let data = dir.join("data");
+        agora_platform::ensure_private_dir(&data).unwrap();
+        let inputs = Inputs {
+            data_dir: data.clone(),
+            socket: dir.join("none.sock"),
+            manifests_dir: dir.join("manifests"),
+            agora_home: dir.join("home"),
+        };
+        let (ledger, ca) = (
+            data.join("sessions/ledger.json"),
+            dir.join("home/link/ca.pem"),
+        );
+        for file in [&ledger, &ca] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        }
+        let named = || {
+            run_fixture(&inputs)
+                .into_iter()
+                .filter(|c| ["folder-open", "ledger-unreadable", "link-ca-invalid"].contains(&c.id))
+                .map(|c| {
+                    assert_eq!(c.status, Status::Warn, "{c:?}");
+                    (c.id, PathBuf::from(c.detail))
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(named(), vec![]);
+        // Valid JSON that is no ledger is set aside too, and a certificate's first line alone is no certificate.
+        std::fs::write(&ledger, "{}").unwrap();
+        std::fs::write(&ca, "-----BEGIN CERTIFICATE-----\n").unwrap();
+        assert_eq!(
+            named(),
+            vec![
+                ("ledger-unreadable", ledger.clone()),
+                ("link-ca-invalid", ca.clone())
+            ]
+        );
+        std::fs::remove_file(&ledger).unwrap();
+        std::fs::remove_file(&ca).unwrap();
+        drop(crate::ledger::Ledger::open(&data, 1).unwrap());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let open = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(&data, open).unwrap();
+            assert_eq!(named(), vec![("folder-open", data.clone())]);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4408,6 +4581,19 @@ mod tests {
         assert_eq!(find(&c, "devices")[0].detail, "1", "{c:?}");
         let p = find(&c, "policy-problems");
         assert_eq!((p[0].status, p[0].detail.as_str()), (Status::Warn, "1"));
+        assert_eq!(p[0].args, [("lines", "1 skip_permission".to_string())]);
+        // Comments and empty lines count, values are never said, and the rest past five is a number.
+        let many = authority_of(
+            "authority-lines",
+            "# mine\n\na = secret\nb c\nd = 1\ne = 1\nf = 1\ng = 1\nh = 1\n",
+            "",
+        );
+        let p = find(&many, "policy-problems");
+        assert_eq!(p[0].detail, "7");
+        assert_eq!(
+            p[0].args,
+            [("lines", "3 a, 4, 5 d, 6 e, 7 f, +2".to_string())]
+        );
         // An unreadable line forbids skipping permissions; the doctor says what the node does.
         assert_eq!(find(&c, "skip-permissions")[0].detail, "forbid");
     }

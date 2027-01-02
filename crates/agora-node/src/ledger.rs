@@ -1543,6 +1543,13 @@ fn read_ledger(path: &Path) -> io::Result<Option<Value>> {
         .filter(|v| number(v, "version") == VERSION))
 }
 
+/// Whether `data_dir`'s ledger is there and is not one, so the next start sets it aside ([`Ledger::open`]). One that cannot be read now
+/// is not said to be broken. For the doctor.
+pub(crate) fn broken(data_dir: &Path) -> Option<PathBuf> {
+    let path = data_dir.join(LEDGER_DIR).join(LEDGER_FILE);
+    matches!(read_ledger(&path), Ok(None)).then_some(path)
+}
+
 /// Takes in what `v` holds; whether every row of it was read, and none is known to be missing.
 fn take_in(state: &mut State, v: &Value) -> bool {
     state.next_id = state.next_id.max(number(v, "next_id"));

@@ -1,0 +1,1 @@
+- `agora doctor` names a damaged or unreadable `github.toml`, agent record or Agora certificate and a data folder open to other users, says which lines of the policy file it could not understand, and names every policy setting that needs no restart.
