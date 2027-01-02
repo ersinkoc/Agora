@@ -58,9 +58,9 @@ function InterruptedRow({ agent: a, onOpen, resume, resuming, error }: { agent: 
   </li>;
 }
 
-// One agent in a list: its avatar (who it is), its name and where it works, what it is doing now (ADR-0161), then its state as a pill.
 const NO_BOARDS: readonly BoardModel[] = [];
 
+// One agent in a list: its avatar (who it is), its name and where it works, what it is doing now (ADR-0161), then its state as a pill.
 function AgentRow(props: { agent: AgentTileModel; doing?: string; onOpen: (id: string) => void }) {
   return <li><AgentRowButton {...props} /></li>;
 }
