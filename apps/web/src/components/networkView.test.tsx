@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GALLERY_NOW, galleryMachineAgents, galleryMachines, galleryPairing } from '../fixtures';
 import { setLanguage } from '../i18n';
 import type { UpdateActions } from '../net/nodeUpdate';
-import { setHubRelease } from '../net/hubRelease';
+import { keepRelease, setHubRelease } from '../net/hubRelease';
 import type { MachineModel } from '../net/view';
 import { NetworkView } from './NetworkView';
 import type { PairingUi } from './Pairing';
@@ -361,6 +361,22 @@ describe('updating a machine from Maintenance', () => {
     } finally { setHubRelease(undefined); }
   });
 
+  it('says no more that nothing is kept once "Get it" has kept a release, while the page stays open', async () => {
+    const note = () => host.querySelector('.machines-updates-none');
+    let kept: string[] = [];
+    const list = async () => ({ releases: kept.map((v) => release(v)), hubVersion: '0.3.50' });
+    const updates: UpdateActions = { releases: list, update: async () => {} };
+    try {
+      setHubRelease({ list, keep: async (version) => { kept = [version]; } }, { hubVersion: '0.3.50', available: '0.3.51', noneKept: true, phase: 'idle' });
+      show(mac(), updates, null);
+      for (let i = 0; i < 20; i++) await settle();
+      expect(note()).not.toBeNull();
+      await act(async () => { await keepRelease('0.3.51'); });
+      for (let i = 0; i < 100 && note(); i++) await settle();
+      expect(note()).toBeNull();
+    } finally { setHubRelease(undefined); }
+  });
+
   it('after a put-back it says so and never offers a fresh confirm by itself', async () => {
     const updates: UpdateActions = { releases: async () => ({ releases: [release('0.3.50')], hubVersion: '0.3.50' }), update: async () => {} };
     show(mac(), updates);
@@ -397,6 +413,24 @@ describe('updating the whole fleet from the machines page', () => {
   });
   const word = (stage: string, atMs: number, code = '') => ({ version: '0.3.50', stage, code, atMs });
   const button = (name: string) => [...document.querySelectorAll('button')].find((b) => strip(b.textContent) === name) as HTMLButtonElement | undefined;
+
+  it('the button stands in its place, not yet to be pressed, while the offers are read; a refusal takes it away', async () => {
+    const draw = (releases: UpdateActions['releases'], fleet: MachineModel[]) =>
+      act(() => root.render(<NetworkView now={NOW} machines={fleet} agents={[]} hubName="h" updates={{ releases, update: async () => {} }} />));
+    const list = async () => ({ releases: [release], hubVersion: '0.3.50' });
+    try {
+      setHubRelease({ list, keep: async () => {} }, { hubVersion: '0.3.50', kept: [release], phase: 'idle' });
+      draw(list, [at('a'), at('b')]);
+      expect(button('Update machines…')?.disabled).toBe(true);
+      for (let i = 0; i < 100 && button('Update machines…')?.disabled; i++) await settle();
+      expect(button('Update machines…')?.disabled).toBe(false);
+      draw(async () => { throw new Error('refused'); }, [at('a'), at('b')]);
+      for (let i = 0; i < 100 && button('Update machines…'); i++) await settle();
+      expect(button('Update machines…')).toBeUndefined();
+      draw(list, [at('c'), at('d', { build: '0.3.50' })]);
+      expect(button('Update machines…')).toBeUndefined();
+    } finally { setHubRelease(undefined); }
+  });
 
   it('two machines update, the third fails, the fourth is never asked', async () => {
     const update = vi.fn(async (_node: string) => {});

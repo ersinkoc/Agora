@@ -145,9 +145,11 @@ try {
       // t-19033: what the hub answers about releases is drawn above the machines; it came a moment after them and pushed every row down. The
       // first look at Machines and a later one: where the row stands, frame by frame, from its first drawing on.
       for (const look of ['the first look', 'opened again']) {
-        await page.goto(`${origin}/#/`);
+        // From Settings, once it can check for a release: a window that has just been loaded (WebKit loads it anew here) has the hub's first
+        // answer about releases then.
+        await page.goto(`${origin}/#/settings/about`);
+        await page.locator('[data-release-check]').waitFor({ timeout: 10000 });
         await page.locator('.machine-card__actions').first().waitFor({ state: 'detached' });
-        await page.waitForTimeout(1000); // a window that has just been loaded (WebKit loads it anew here) still waits for the hub's first answers
         const at = await page.evaluate(async () => {
           const seen = []; location.hash = '#/machines';
           for (let from = 0, now = performance.now(); !from || now - from < 1500; now = performance.now()) {

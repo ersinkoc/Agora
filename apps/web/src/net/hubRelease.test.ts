@@ -19,13 +19,13 @@ describe('the hub list in the window', () => {
 
   it('shows a kept release newer than the hub as ready, else the newest known one as available', () => {
     expect(viewOf({ hubVersion: '0.3.66', releases: [entry('0.3.66')], available: [entry('0.3.67')] }))
-      .toEqual({ hubVersion: '0.3.66', ready: undefined, available: '0.3.67', desktopStable: '0.3.67', phase: 'idle' });
+      .toEqual({ hubVersion: '0.3.66', ready: undefined, available: '0.3.67', desktopStable: '0.3.67', kept: [entry('0.3.66')], phase: 'idle' });
     // Kept and waiting for the hub's own update: ready, and the same or an older known one is not offered again.
     expect(viewOf({ hubVersion: '0.3.66', releases: [entry('0.3.67')], available: [entry('0.3.67')] }))
-      .toEqual({ hubVersion: '0.3.66', ready: '0.3.67', available: undefined, desktopStable: '0.3.67', phase: 'idle' });
+      .toEqual({ hubVersion: '0.3.66', ready: '0.3.67', available: undefined, desktopStable: '0.3.67', kept: [entry('0.3.67')], phase: 'idle' });
     // A newer one known after that: both.
     expect(viewOf({ hubVersion: '0.3.66', releases: [entry('0.3.67')], available: [entry('0.3.68')] }))
-      .toEqual({ hubVersion: '0.3.66', ready: '0.3.67', available: '0.3.68', desktopStable: '0.3.68', phase: 'idle' });
+      .toEqual({ hubVersion: '0.3.66', ready: '0.3.67', available: '0.3.68', desktopStable: '0.3.68', kept: [entry('0.3.67')], phase: 'idle' });
     expect(viewOf({ hubVersion: '0.3.66' })).toEqual({ hubVersion: '0.3.66', ready: undefined, available: undefined, desktopStable: undefined, noneKept: true, phase: 'idle' });
   });
 

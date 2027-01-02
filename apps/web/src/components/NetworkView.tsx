@@ -20,7 +20,7 @@ import { UpdateEverything } from './UpdateEverything';
 import { everythingHome } from '../net/updateEverything';
 import { MachineUpdate } from './MachineUpdate';
 import { MachineUpdateStatus } from './MachineUpdateStatus';
-import { localNetworkHint, offerFor, updatable, updateErrorKey, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
+import { localNetworkHint, offerFor, releaseFor, updatable, updateErrorKey, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
 import { t } from '../i18n';
 import { countedAgents } from '../net/counts';
 import type { MenuItem } from '../layout/Menu';
@@ -155,7 +155,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
   const [offers, setOffers] = useState(() => offersBefore(updates, updateKey));
   // On the window's first look at Machines the list it read at its start already says whether anything is kept.
   const firstRead = useHubRelease();
-  const noneKept = offers ? offers.noneKept : !!updates && !!updateKey && !!firstRead?.noneKept;
+  // A release kept meanwhile ("Get it", here or in Settings) is known to it before the offers are read again.
+  const noneKept = !firstRead?.ready && (offers ? offers.noneKept : !!updates && !!updateKey && !!firstRead?.noneKept);
   useEffect(() => {
     if (!updates || !updateKey) { setOffers(undefined); return; }
     let live = true;
@@ -168,9 +169,9 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
       const next = { hubVersion, byMachine, noneKept: releases.length === 0 };
       lastOffers.set(updates, { key: updateKey, offers: next });
       if (live) setOffers(next);
-    }, () => { lastOffers.delete(updates); if (live) setOffers(undefined); });
+    }, () => { lastOffers.delete(updates); if (live) setOffers({ hubVersion: '', byMachine: new Map(), noneKept: false }); }); // nothing known, nothing awaited
     return () => { live = false; };
-  }, [updates, updateKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [updates, updateKey, firstRead?.ready]); // eslint-disable-line react-hooks/exhaustive-deps -- a release kept from here ("Get it") is asked for anew
   const updating = opened ? (all.find((m) => m.id === opened.machine.id) ?? opened.machine) : undefined;
   // ADR-0019 Amendment A decision 9: the machine that runs from the hub's own home, as the hub marked it (or as the caller says).
   const hubHome = hubMachine ?? all.find((m) => m.hubLocal)?.id;
@@ -233,7 +234,10 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
       if (offer) setOpened({ machine: m, offer, hubVersion: offers.hubVersion, opener });
     } : undefined,
   });
-  const fleetButton = offers && offers.byMachine.size > 1 && <Button onClick={(event) => setFleet({
+  // Before the offers are there, the list read at the window's start says whether the button will come: it stands in its place at once.
+  const fleetComes = !offers && !!updates && !!firstRead?.kept && all.filter((m) => updatable(m)
+    && releaseFor(firstRead.kept!, m.build!, m.releaseTarget!, m.updateChannel!, firstRead.hubVersion)).length > 1;
+  const fleetButton = (fleetComes || (offers && offers.byMachine.size > 1)) && <Button disabled={!offers} onClick={(event) => offers && setFleet({
     opener: event.currentTarget,
     entries: all.flatMap((m) => { const offer = offers.byMachine.get(m.id); return offer ? [{ machine: m, offer }] : []; }),
     hubVersion: offers.hubVersion,

@@ -77,15 +77,15 @@ export const MAX_PROGRAM_BYTES = 200 * 1024 * 1024;
 const sha256Hex = async (bytes: Uint8Array): Promise<string> =>
   toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as BufferSource)));
 
-/** The release to offer a machine that runs `current` on `target` and follows `channel`: the newest kept release of that channel that is
+/** The kept release to offer a machine that runs `current` on `target` and follows `channel`: the newest kept release of that channel that is
  *  newer than `current`, not newer than the hub (`hubVersion`), and has a binary for `target` within the sizes a node takes. `undefined` when there is none. */
-export async function offerFor(
+export function releaseFor(
   releases: readonly agora.v1.IReleaseEntry[],
   current: string,
   target: string,
   channel: string,
   hubVersion: string,
-): Promise<UpdateOffer | undefined> {
+): { version: string; manifest: Uint8Array; sha256: string; size: number } | undefined {
   if (!versionShape(current) || !versionShape(hubVersion) || !target || (channel !== 'stable' && channel !== 'preview')) return undefined;
   const fits = releases
     .filter((r) => typeof r.version === 'string' && versionShape(r.version) && r.channel === channel && channelOf(r.version) === channel)
@@ -97,16 +97,21 @@ export async function offerFor(
     const size = Number(t?.size ?? 0);
     if (!t || !/^[0-9a-f]{64}$/.test(sha) || !r.manifest || r.manifest.length === 0) continue;
     if (r.manifest.length > MAX_MANIFEST_BYTES || !(size <= MAX_PROGRAM_BYTES)) continue; // the node refuses these
-    return {
-      version: r.version as string,
-      channel,
-      target,
-      manifestSha256: await sha256Hex(r.manifest),
-      binarySha256: sha,
-      size,
-    };
+    return { version: r.version as string, manifest: r.manifest, sha256: sha, size };
   }
   return undefined;
+}
+
+/** [`releaseFor`] as an offer a person can sign: with its manifest's hash. */
+export async function offerFor(
+  releases: readonly agora.v1.IReleaseEntry[],
+  current: string,
+  target: string,
+  channel: string,
+  hubVersion: string,
+): Promise<UpdateOffer | undefined> {
+  const r = releaseFor(releases, current, target, channel, hubVersion);
+  return r && { version: r.version, channel, target, manifestSha256: await sha256Hex(r.manifest), binarySha256: r.sha256, size: r.size };
 }
 
 /** How long a signed decision stays valid (the machine takes at most 15 minutes). */
