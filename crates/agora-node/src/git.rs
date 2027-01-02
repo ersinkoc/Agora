@@ -4404,6 +4404,53 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         assert!(has_submodules(&repo.dir, workspace_deadline()).is_err());
     }
 
+    /// On a disk that takes such a name (macOS does not): the real file, its clean copy and one with a hidden edit.
+    #[cfg(unix)]
+    #[test]
+    fn t19077_a_real_name_outside_utf8_keeps_only_the_hidden_edit() {
+        use crate::workspaces::{Clean, Users, Workspaces};
+        use std::os::unix::ffi::OsStrExt;
+        let name = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
+        let repo = Repo::new(None);
+        if fs::write(repo.dir.join(name), "one\n").is_err() {
+            return;
+        }
+        repo.commit("caf");
+        let (plain, kept) = (repo.wt("plain"), repo.wt("kept"));
+        let ws = Workspaces::open(&repo.dir.join("data"), plain.parent().expect("root"))
+            .expect("registry");
+        for (path, branch) in [(&plain, "plain"), (&kept, "kept")] {
+            create_worktree(&repo.dir, path, branch, None).expect("worktree");
+            assert!(ws.record_made(path, &repo.dir, branch, 1));
+        }
+        assert!(raw_git()
+            .arg("-C")
+            .arg(&kept)
+            .args(["update-index", "--skip-worktree"])
+            .arg(name)
+            .status()
+            .expect("git")
+            .success());
+        fs::write(kept.join(name), "changed and hidden\n").expect("write");
+        let how = Clean {
+            by_node: false,
+            older_than_ms: None,
+            dry_run: false,
+            from_window: true,
+        };
+        let done = ws
+            .clean_chosen(
+                &Users::default,
+                2,
+                &[plain.clone(), kept.clone()],
+                how,
+                false,
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+            .expect("recorded");
+        assert!(!plain.exists() && kept.exists(), "{done:?}");
+    }
+
     #[test]
     fn t19077_a_drive_lost_after_the_folder_probe_spares_the_workspace_and_the_pass_continues() {
         use crate::workspaces::{Action, Clean, Reason, State, Users, Workspaces};
