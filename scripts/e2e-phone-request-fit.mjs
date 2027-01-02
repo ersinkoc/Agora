@@ -81,7 +81,8 @@ try {
     const at = `${lang} ${width}x${height} text ${scale} ${colorScheme}`;
     // A finger's own swipe, not the page's scroll: from the field upward (80 px), and the buttons are there to press.
     await page.evaluate(() => window.__draw('trusted')); await page.waitForTimeout(300);
-    if (!(await page.evaluate(buttons)).now) {
+    if (process.env.E2E_ENGINE === 'webkit') console.log(`     ${at}: no swipe tried, only Chromium takes one from a script`);
+    else if (!(await page.evaluate(buttons)).now) {
       const y = await page.evaluate(() => Math.round(document.querySelector('.phone-pane form textarea').getBoundingClientRect().top + 20)), cdp = await page.context().newCDPSession(page);
       // Touch events, not Input.synthesizeScrollGesture: that one moves nothing in the headless shell, not even a list that surely scrolls.
       const touch = (type, by) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: width / 2, y: y - by }] });

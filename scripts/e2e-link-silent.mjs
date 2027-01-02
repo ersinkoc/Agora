@@ -51,7 +51,8 @@ try {
   const running = () => run(['agent', 'list']).split('\n').some(line => line.startsWith(`${agent}\t`) && line.includes('running'));
   // Types one key into the agent's terminal and says after how long the terminal tells that it may be lost.
   const typeLost = async () => {
-    await page.goto(`${origin}/#/agent/${encodeURIComponent(`laptop/${agent}`)}`);
+    // Within the page, as a person goes: WebKit loads the page anew for an address given to it, and what is frozen then draws no terminal.
+    await page.evaluate((h) => { if (location.hash !== h) location.hash = h; }, `#/agent/${encodeURIComponent(`laptop/${agent}`)}`);
     await page.locator('.xterm-helper-textarea:visible').first().focus();
     await page.keyboard.type('x');
     return timed(page.locator('[data-typing-lost]').first().waitFor({ timeout: NOTICE_MS }).then(() => true, () => false));
@@ -82,6 +83,8 @@ try {
     // 2. A frozen hub.
     const hub = pidOf(`hub run --listen 127.0.0.1:${port} --hub-dir ${hubDir}`);
     await page.goto(`${origin}/#/agent/${encodeURIComponent(`laptop/${agent}`)}`);
+    // The terminal first: a hub frozen before it is drawn has none to type into.
+    await page.locator('.xterm-rows:visible').first().getByText('$').first().waitFor();
     await page.locator('[data-typing-lost]').first().waitFor({ state: 'detached' });
     process.kill(hub, 'SIGSTOP');
     const keyMs = await typeLost();
