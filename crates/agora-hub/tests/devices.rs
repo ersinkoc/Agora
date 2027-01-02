@@ -302,20 +302,18 @@ async fn a_client_registers_lists_and_asks_and_the_hub_carries_endorsements_only
         .await
         .unwrap();
     assert_eq!(err(&answer(&mut c).await), "device.key_mismatch");
+    let at = server::now_ms();
     c.send(&command(
         "r4",
         cr::Command::DeviceAskApproval(v1::DeviceAskApproval {
             device_id: "web-new".into(),
-            signed_at_ms: server::now_ms(),
-            signature: sign(
-                2,
-                &agora_hub::devices::ask_message("web-new", server::now_ms()),
-            ),
+            signed_at_ms: at,
+            signature: sign(2, &agora_hub::devices::ask_message("web-new", at)),
         }),
     ))
     .await
     .unwrap();
-    answer(&mut c).await;
+    assert_eq!(err(&answer(&mut c).await), "");
     c.send(&command("r5", cr::Command::DeviceList(v1::DeviceList {})))
         .await
         .unwrap();
