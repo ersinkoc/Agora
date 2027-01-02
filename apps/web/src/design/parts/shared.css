@@ -29,7 +29,7 @@
   .updated-notice--stacked > .updated-notice__text { @apply max-[40rem]:basis-[calc(100%-1.75rem)]; }
   .updated-notice--stacked > [data-updated-reload] { @apply max-[40rem]:ms-7; }
   /* The container of the kit's narrow rules (kit.css): under 28rem the button stands below the words, under 17rem they take the full width. */
-  .part-updated { @apply grid h-full min-h-0 place-items-center; padding: min(1rem, 5vw); container: kit-callout / inline-size; }
+  .part-updated { @apply grid h-full min-h-0 place-items-center; inline-size: 100%; padding: min(1rem, 5vw); container: kit-callout / inline-size; }
   /* Large text on a small phone: every part of the note takes the full width, so no word is broken. */
   @container kit-callout (max-width: 12rem) {
     .part-updated > .kit-callout { inline-size: 100%; padding: 0.5rem; }

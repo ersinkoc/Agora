@@ -843,6 +843,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **A press on "Retry now" that brought no "Reload"** (t-19463, AERO, Chromium, 320 px, text at 100 %): once in the picture runs the note of a
+  part that could not be loaded stayed on "Retry now" for 15 s after the press. 24 traced tries after it were all right at the first press.
+  A guess, not a finding: the press fell on the moment an automatic try had the button off.
 - **A third agent missed its resume deadline once on macOS** (2026-12-31, round 79).
   `agents_whose_node_ended_right_after_their_start_are_taken_up_confined` in `crates/agora/tests/node_start_step.rs` timed out
   at line 74 in the full workspace run. After the service restarted, `demo/runs.log` still had only the three starts when the

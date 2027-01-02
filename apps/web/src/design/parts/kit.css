@@ -339,8 +339,9 @@
   .kit-callout__actions { @apply col-start-3 row-span-2 row-start-1 flex flex-wrap gap-2 self-center; }
   @container (max-width: 28rem) { .kit-callout__actions { @apply col-span-2 col-start-2 row-span-1 row-start-auto; } }
   /* In a dialog a Callout is its own container and the dialog's whole width (a request is not: it sizes on its host,
-     .approval-req-host). Only there: a container takes no width from its content, so one centred on a page (Agora was updated) would
-     shrink to nothing. In a narrow one (17rem of content: a phone's dialog at 300 or 360 px, not one at 390 px), the chip shares the
+     .approval-req-host). A container takes no width from its content, so a callout centred on a page would shrink to nothing: there the box
+     around it is the container and as wide as its place (`.part-updated`, shared.css: a part that did not load, or Agora was updated).
+     In a narrow one (17rem of content: a phone's dialog at 300 or 360 px, not one at 390 px), the chip shares the
      title's line and the body and actions take the whole width, so a long refusal is not a column of 20 short lines beside the chip
      (the 0.3.89 polish pass). */
   [role='dialog'] .kit-callout:not(.approval-req) { container: kit-callout / inline-size; inline-size: 100%; }
