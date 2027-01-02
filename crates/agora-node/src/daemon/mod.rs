@@ -2012,6 +2012,8 @@ pub struct Node {
     /// Policy file lines the node did not understand (see [`Policy::problems`]), for the log: they forbid launch options that skip
     /// permissions until they are fixed.
     pub policy_problems: Vec<String>,
+    /// Line numbers (and safe setting names, never values) for [`Self::policy_problems`] (t-19230).
+    pub policy_problem_locs: Vec<(usize, Option<String>)>,
     /// The event log found at start that named another node and was set aside instead of being sent to the hub, for the log.
     pub events_set_aside: Option<SetAside>,
     /// ADR-0060: the session ledger.

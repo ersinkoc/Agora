@@ -762,6 +762,32 @@ fn parse_uint<T: std::str::FromStr>(s: &str) -> Option<T> {
         .flatten()
 }
 
+/// Returns the translation key and arguments for one unrecognized policy line, never its value (t-19230).
+fn policy_problem_message(
+    line_no: usize,
+    setting: Option<&str>,
+) -> (&'static str, Vec<(&'static str, Arg)>) {
+    match setting {
+        Some(name) => (
+            key!("cli-node-policy-not-understood-named"),
+            vec![
+                ("number", line_no.to_string().into()),
+                ("name", name.to_string().into()),
+            ],
+        ),
+        None => (
+            key!("cli-node-policy-not-understood-line"),
+            vec![("number", line_no.to_string().into())],
+        ),
+    }
+}
+
+/// Reports one policy line the node did not understand by its line number and safe setting name, never its value (t-19230).
+fn say_policy_problem(say: &Say, line_no: usize, setting: Option<&str>) {
+    let (k, args) = policy_problem_message(line_no, setting);
+    say.err(k, &args);
+}
+
 #[cfg(test)]
 fn parse(args: &[String]) -> Option<Opts> {
     parse_with_help_text(args, false, &mut None)
@@ -2149,11 +2175,13 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
         );
     }
     // ADR-0059: a policy line the node did not understand forbids starting agents that do not ask, until it is fixed.
-    for line in &node.policy_problems {
-        say.err(
-            key!("cli-node-policy-not-understood"),
-            &[("line", line.clone().into())],
-        );
+    if node.policy_problem_locs.is_empty() && !node.policy_problems.is_empty() {
+        // read_policy() sets `problems = ["unreadable"]` and returns before `policy_of()` when the file cannot be read.
+        say.err(key!("cli-node-policy-unreadable"), &[]);
+    } else {
+        for (line_no, setting) in &node.policy_problem_locs {
+            say_policy_problem(say, *line_no, setting.as_deref());
+        }
     }
     // Events recorded under another name (before enrollment, as `local`) are never sent to the hub, which would refuse them: kept
     // on disk under a new name, and said here so nothing is lost silently.
@@ -4231,5 +4259,54 @@ mod usage_for_tests {
             assert_ne!(e, k, "missing en key {k}");
             assert_ne!(t, e, "untranslated tr key {k}");
         }
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn policy_problem_sentence_never_holds_value() {
+        let pol = agora_node::daemon::policy_of(
+            "token = secret_abc\nghp_abc123=\ntoken abc==\nbogus_setting = bad_val\n",
+        );
+        let en = Catalog::for_locale("en");
+        let tr = Catalog::for_locale("tr");
+        for (line_no, setting) in &pol.problem_locs {
+            let (k, args) = super::policy_problem_message(*line_no, setting.as_deref());
+            for t in [&en, &tr] {
+                let s = t.render(k, &args).unwrap();
+                assert!(!s.contains("secret_abc"), "leaked value: {s}");
+                assert!(!s.contains("ghp_abc123"), "leaked token name: {s}");
+                assert!(!s.contains("bad_val"), "leaked value: {s}");
+            }
+        }
+        assert_eq!(pol.problem_locs[0], (1, Some("token".into())));
+        assert_eq!(pol.problem_locs[1], (2, None));
+        assert_eq!(pol.problem_locs[2], (3, None));
+        assert_eq!(pol.problem_locs[3], (4, Some("bogus_setting".into())));
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn unreadable_policy_reports_unreadable_sentence() {
+        let dir =
+            std::env::temp_dir().join(format!("agora-t19230-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("policy");
+        // Bytes that are not UTF-8 fail read_to_string on Linux, macOS, and Windows alike.
+        std::fs::write(&path, [0xff, 0xfe, 0x80]).unwrap();
+        let pol = agora_node::daemon::read_policy(&path);
+        assert_eq!(pol.problems, vec!["unreadable".to_string()]);
+        assert!(pol.problem_locs.is_empty());
+        let en = Catalog::for_locale("en");
+        let tr = Catalog::for_locale("tr");
+        assert!(en
+            .render(key!("cli-node-policy-unreadable"), &[])
+            .unwrap()
+            .contains("cannot be read"));
+        assert!(tr
+            .render(key!("cli-node-policy-unreadable"), &[])
+            .unwrap()
+            .contains("okunamıyor"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

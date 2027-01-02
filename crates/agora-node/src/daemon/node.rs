@@ -3199,6 +3199,7 @@ impl Node {
                     None
                 });
         let events_set_aside = events.set_aside().cloned();
+        let startup_policy = read_policy(&cfg.data_dir.join(POLICY_FILE));
         Ok(Self {
             server: Some(server),
             stop,
@@ -3236,7 +3237,8 @@ impl Node {
             node_id: cfg.node_id.clone(),
             manifest_problems,
             missing_projects,
-            policy_problems: read_policy(&cfg.data_dir.join(POLICY_FILE)).problems,
+            policy_problems: startup_policy.problems,
+            policy_problem_locs: startup_policy.problem_locs,
             events_set_aside,
             ledger,
             crashed: false,

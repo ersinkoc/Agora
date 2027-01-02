@@ -1,0 +1,1 @@
+- When Agora starts on a machine, it names a line of the policy file it does not understand by its number, and by the setting's name where that is safe, never by its value.

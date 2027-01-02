@@ -536,14 +536,16 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
     policy_of(&text)
 }
 
-/// What stands before a line's `=`, when it has the shape of a setting's name: lower-case letters, digits, `.`, `_` and `-`, at most 48.
-fn setting_name(before: &str) -> Option<String> {
+/// What stands before a line's `=`, when it has the shape of a setting's name and something stands after `=`:
+/// lower-case letters, `.`, `_` and `-` (no digits, so token-like names such as `ghp_abc123=` are never echoed), at most 48 bytes.
+fn setting_name(before: &str, after: &str) -> Option<String> {
     let name = before.trim();
-    (!name.is_empty()
+    (!after.trim().is_empty()
+        && !name.is_empty()
         && name.len() <= 48
         && name
             .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b)))
+            .all(|b| b.is_ascii_lowercase() || b"._-".contains(&b)))
     .then(|| name.to_string())
 }
 
@@ -1121,7 +1123,7 @@ pub fn policy_of(text: &str) -> Policy {
             }
         }
         for _ in before..p.problems.len() {
-            p.problem_locs.push((line_no, setting_name(k)));
+            p.problem_locs.push((line_no, setting_name(k, v)));
         }
     }
     let all = p.sandbox.settings_mut();
@@ -1756,6 +1758,17 @@ mod resume_policy_tests {
                 .iter()
                 .all(|(_, k)| k.as_deref().is_none_or(|s| !s.contains("secret-val"))),
             "value leaked into problem_locs"
+        );
+        // t-19230: no digit in the name, and something must stand after `=`.
+        let p2 = policy_of("ghp_abc123=\ntoken abc==\nbogus_setting = bad\n");
+        let locs2: Vec<_> = p2
+            .problem_locs
+            .iter()
+            .map(|(n, k)| (*n, k.as_deref()))
+            .collect();
+        assert_eq!(
+            locs2,
+            vec![(1, None), (2, None), (3, Some("bogus_setting"))]
         );
         // A secret that ends in `=` stands before the sign: its line has a number only.
         let p = policy_of("token abc==\nQWxhZGRpbg==\nsandbox.cladue = on = off\n");
