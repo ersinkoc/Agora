@@ -262,13 +262,21 @@ export interface DraftsAtStart { record: string | null; cleared: number }
 export function draftsAtStart(): DraftsAtStart | undefined {
   try { return { record: sessionStorage.getItem(KEY), cleared }; } catch { return; }
 }
-/** t-19513: the window is about to be taken away by an error, with its composers. What they hold is stored for the reload the person is then
- *  offered, as for a page that goes away. `start`: it was never drawn, so what it already took from the record is put back first. */
-export function keepForReload(start?: DraftsAtStart): void {
+/** t-19513: a first draw that failed had already taken drafts from the record: put back, for the next try of React's or for the reload. */
+export function putBackDrafts(start: DraftsAtStart): void {
+  if (start.cleared !== cleared) return;
   try {
-    const earlier = start && start.cleared === cleared ? JSON.parse(start.record ?? '{}') as object : {};
-    const next = Object.assign(Object.create(null), earlier, stored()) as Record<string, unknown>;
-    const { entries, budget } = collect(true);
+    const next = Object.assign(Object.create(null), JSON.parse(start.record ?? '{}'), stored()) as Record<string, unknown>;
+    if (Object.keys(next).length) { sessionStorage.setItem(KEY, JSON.stringify(next)); storedWrites++; }
+  } catch { /* Storage is unavailable. */ }
+}
+/** t-19513: an error is about to take the window away, with its composers. What they hold, read while they are there; it changes nothing,
+ *  since React draws the window once more and may keep it. `storeHeldDrafts` stores it once the window is really gone, for the reload. */
+export type HeldDrafts = ReturnType<typeof collect>;
+export const readHeldDrafts = (): HeldDrafts => collect(true);
+export function storeHeldDrafts({ entries, budget }: HeldDrafts): void {
+  try {
+    const next = Object.assign(Object.create(null), stored()) as Record<string, unknown>;
     for (const [key, value] of entries) if (value !== undefined && value !== draftBusy) putLast(next, key, value);
     fitEarlierIn(next, new Set(entries.map(([key]) => key)), budget);
     write(next);

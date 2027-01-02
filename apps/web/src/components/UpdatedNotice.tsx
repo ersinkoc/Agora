@@ -146,7 +146,8 @@ export function latePart<T extends ComponentType<any>>(load: () => Promise<{ def
   };
 }
 
-export function useReload() {
+/** `before`: run once the drafts are kept and the page is about to be loaded anew. */
+export function useReload(before?: () => void) {
   const [problem, setProblem] = useState<ReturnType<typeof saveReloadDrafts>>();
   const asking = useRef(false);
   const { requestClose: reload, question } = useDiscardChanges(hasUnsavedForm, () => {
@@ -157,6 +158,7 @@ export function useReload() {
       asking.current = false;
       const failure = saveReloadDrafts();
       if (failure) { setProblem(failure); return; }
+      before?.();
       window.location.reload();
     });
   });

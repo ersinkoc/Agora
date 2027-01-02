@@ -163,8 +163,40 @@ try {
     });
   }
 
+  // The one small thing with a size of its own: the QR code beside the window's address. An address of this machine alone has none, so the
+  // page is told that localhost is another machine.
+  const beside = async (p) => p.locator('[data-reach-open] .set-item__main').evaluate((e) => { const r = e.getBoundingClientRect(), row = e.parentElement.getBoundingClientRect(); return [r.x, r.width, row.height]; });
+  const qr = async (why, more) => check(why, async () => {
+    let refuse = true;
+    const v = await open('#/settings/sign-in', { ...more, before: async (p) => {
+      await p.route(/\/assets\/[\w-]+\.js$/, async (r) => {
+        const whole = await r.fetch(), body = await whole.text();
+        return r.fulfill({ response: whole, body: body.replace(/(\w+)===`localhost`\|\|\1\.endsWith\(`\.localhost`\)(?=\|\|\1===`::1`)/, '!1') });
+      });
+      await p.route(script('QrAddress'), (r) => (refuse ? r.abort('failed') : r.continue()));
+    } });
+    const row = v.p.locator('[data-reach-open]'), note = row.locator('[data-part-unavailable]');
+    await note.waitFor();
+    await row.scrollIntoViewIfNeeded();
+    const words = await beside(v.p);
+    const spill = await note.evaluate((e) => [e.scrollWidth - e.clientWidth, e.scrollHeight - e.clientHeight]);
+    assert.ok(spill.every((n) => n <= 1), `the words spill over the square: ${spill}`);
+    assert.ok((await row.locator('.set-item__main').innerText()).includes('localhost'), 'the address is not beside it');
+    if (shots) await row.screenshot({ path: join(shots, `${why.replace(/\W+/g, '-')}.png`) });
+    refuse = false;
+    await again(v.p).click();
+    await v.p.waitForTimeout(1500);
+    if (await note.count()) { assert.ok(webkit, 'it did not come'); return 'its square says so'; }
+    await row.locator('[data-qr]').waitFor();
+    const real = await beside(v.p);
+    assert.ok(words.every((n, i) => Math.abs(n - real[i]) <= 1), `the address moved: ${words} with the words, ${real} with the code`);
+    return 'the address stands where it stood';
+  });
+  await qr('the QR square', {});
+  if (shots) for (const theme of ['dark', 'light']) await qr(`the QR square tr ${theme}`, { language: 'tr', theme });
+
   // 5. The script of a part comes, and throws as soon as it is drawn: an error of the window's own, past every boundary for late parts.
-  const broken = (on) => (p) => p.route(script('GroupTitles'), async (r) => {
+  const broken = (on, file = 'GroupTitles') => (p) => p.route(script(file), async (r) => {
     if (!on.now) return r.continue();
     const body = await (await r.fetch()).text(), names = body.match(/export\s*\{([^}]*)\}/)[1].split(',').map((x) => x.trim().split(/\s+as\s+/).pop());
     return r.fulfill({ status: 200, contentType: 'text/javascript', body: `const f=()=>{throw new Error('a mistake in a part')};export{${names.map((n) => `f as ${n}`).join(',')}};` });
@@ -182,11 +214,25 @@ try {
     assert.equal(v.loads, 1, 'it reloaded by itself');
     assert.ok(v.said.some((e) => e.includes('a mistake in a part')), `the error is not in the console: ${JSON.stringify(v.said)}`);
     on.now = false;
-    await lost.getByRole('button').click();
+    await lost.getByRole('button').first().click();
     await v.p.locator('.shell').waitFor();
     await v.p.evaluate((h) => { location.hash = h; }, chat);
     await v.p.waitForFunction(() => document.querySelector('form textarea')?.value === 'Half a sentence');
     return at === chat ? 'the open draft came back' : 'the left draft came back';
+  });
+
+  await check('an address that fails at every load', async () => {
+    const v = await open('#/settings/sign-in', { before: broken({ now: true }, 'ReachProxy') });
+    const lost = v.p.locator('[data-window-lost]');
+    await lost.waitFor();
+    await Promise.all([v.p.waitForEvent('load'), lost.getByRole('button').first().click()]);
+    await lost.waitFor();
+    await Promise.all([v.p.waitForEvent('load'), v.p.locator('[data-window-home]').click()]);
+    await v.p.locator('.shell').waitFor();
+    await v.p.waitForTimeout(2000);
+    assert.equal(await lost.count(), 0);
+    assert.equal(await v.p.evaluate(() => location.hash), '#/home');
+    return 'Reload shows it again, Back to Home leads out';
   });
 
   if (shots) for (const [language, theme] of [['en', 'dark'], ['en', 'light'], ['tr', 'dark'], ['tr', 'light']]) for (const narrow of [false, true]) {
