@@ -79,8 +79,8 @@ timeout, because a server that hangs holds the agent, and it is its own decision
 1. **Where.** A folder in which two or more agents run on one node. The key is the real path of the checkout: a worktree, or the same
    project on another machine, is another folder, and Git is where those meet. An agent alone in its folder costs nothing new.
 
-2. **Which files an agent knows.** The node keeps for each session the paths it has met, with a fingerprint of each file at that moment, **when it last
-   read it and when it last changed it**:
+2. **Which files an agent knows.** The node keeps for each session the paths it has met, with a fingerprint of each file at that moment, **when it
+   last read it and when it last changed it**:
    - the path a file tool names (Claude Code `file_path`, `notebook_path`; every path of a Codex patch, both names of a move);
    - a path *named in a shell command*, when it is a file in the folder. A guess, and a harmless one: if wrong, one line too many.
 
@@ -97,8 +97,16 @@ timeout, because a server that hangs holds the agent, and it is its own decision
    Memory only: 512 paths for a session, oldest out first. After a restart of the node nothing is known; the first look starts anew and
    tells nothing.
 
-   **A fingerprint** is the file's size and time of change, and a hash of its content that is read again only when one of those two moved.
-   Above 1 MiB there is no hash. The node never reads a file while a hook waits, and for a confined run only what its rules let it read.
+   **One file is one file, however it is spelled.** A Mac keeps "ş" or "ğ" in some names as two characters where Git says one, and there and on
+   Windows `README.MD` and `Readme.md` are the same file (measured on macOS, agent-36). So every path, **Git's own names too**, is resolved by the
+   system first, and only what comes out is compared; the checkout's own path is resolved the same way. For a deleted file its folder is resolved
+   and the last name compared with the remembered one, without regard to capitals (where the disk has none) or to how an accent is stored. If that
+   does not settle it, the line says "not known who".
+
+   **A fingerprint** is the file's size, its time of change and, on Linux and macOS, the inode's change time, which moves even when a tool puts the
+   other time back (`cp -p`, `tar`). A hash of its content is read again only when one of these moved. Above 1 MiB there is no hash, and the inode's
+   time alone does not count there, since a mere `chmod` moves it. A file whose content lies only in the cloud is not read for a hash. The node
+   never reads a file while a hook waits, and for a confined run only what its rules let it read.
 
 3. **How a change is found.** One look at the folder, shared by all its agents, through the bounded Git runner that `watch_git` uses:
    after a call that could write, and at today's 5 s beat while anyone works. Looks are at least 2 s apart and at least ten times the last
@@ -121,16 +129,18 @@ timeout, because a server that hangs holds the agent, and it is its own decision
    > folder_changes before you edit them or rely on them.
 
    At most five paths, then "and 12 more". Who knows none of the changed files hears nothing. The card's id stands there, never its title.
-   - **Names.** A name is written only when it is plain: letters and digits of any script, space and `. _ - / + @ ( ) [ ]`, at most 200
-     bytes, in quotes. Any other, and any with control, direction or invisible characters, is counted, not written ("and 1 with an unusual
-     name"); `folder_changes` shows it, as data. A plain name can still hold words; the sentence around it is fixed and says what it is.
+   - **Names.** A name is written as Git spells it, and only when it is plain: letters (with an accent stored apart) and digits of any script, space
+     and `. _ - / + @ ( ) [ ]`, at most 200 bytes, in quotes. Any other, and any with control, direction or invisible characters, is counted, not
+     written ("and 1 with an unusual name"); `folder_changes` shows it, as data. A plain name can still hold words; the sentence around it is fixed
+     and says what it is.
    - **Limits.** A file is not named again until the agent looked at it or 10 minutes passed, and at most three times an hour. At most one
      such line in 2 minutes and 12 an hour for a session. What a limit holds back is not lost: the next line counts it. A file everybody
      writes, such as a list of follow-ups, would otherwise speak all day.
    - **With mail.** A hook's answer may hold both lines: the mail first (ADR-0175), then this one, together at most 1,500 bytes.
 
 6. **After a command of 10 s or more**, which is mostly a build or a test: "While it ran, others changed 3 files here: …". It is told for any
-   file of the folder, known or not, so that a red is not taken for one's own. Files this run may not read are counted, never named. It comes
+   file of the folder, known or not, but not for what a system's file window leaves behind (`.DS_Store`, `._*`), so that a red is not taken for
+   one's own. Files this run may not read are counted, never named. It comes
    from the looks made while the command ran; a change in the last seconds may come one call later. A failed
    command is the one that matters most. Claude Code ends it with another event (`PostToolUseFailure`), which carries no line of ours today;
    its documentation says that it may add context. **Not tried; to be tried before it is built.**
@@ -208,6 +218,7 @@ writes none of the names anywhere: not in its store, its log or its audit.
 - Anything of an agent without our hooks: it is missing from the list, which is not the same as "did not touch it".
 - Anything before a restart of the node, or before a session was resumed, cleared or compacted.
 - Whether an agent still has the file in mind, or only once saw its name.
+- Not tried: a network share, exFAT, a folder under iCloud, a Mac disk that does tell capitals apart.
 
 ## What this does not solve
 
@@ -237,7 +248,9 @@ through the hub and two places in the window.
 ## Build order
 
 0. Try, before any code: a line added at `PostToolUseFailure`; the missing numbers above.
-1. Paths from the hooks, what each session knows, the folder look. Nothing is said yet; the counts show how often something would be.
+1. Paths from the hooks, what each session knows, the folder look. Tests: a name with its accent stored apart, changed by another agent, is told and
+   named; `README.md` opened as `readme.md` is one file; another text of the same size with its time put back is told. Nothing is said yet; the
+   counts show how often something would be.
 2. `folder_changes`, with `who`.
 3. The line of decisions 5 and 6, and the switch.
 4. One week in the maintainer's own folder, then the counts go to the maintainer with a word on step two.

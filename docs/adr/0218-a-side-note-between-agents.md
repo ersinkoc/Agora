@@ -27,11 +27,12 @@ gives it nearly the weight of an instruction. So as little free text as possible
 > aero/agent-14 waits for "src/server.rs".
 > aero/agent-14 says a red around "src/server.rs" is its own for now.
 
-This is nearly all of the wish, the maintainer's own example included, and leaves hardly any room for an instruction. A path is still a name
-chosen by others: only plain names are written, by ADR-0217's rule, and **the path must exist** as a file or folder inside the receiver's checkout
-when the note is sent, or be one the sender's session has met, if it was just deleted. Anything else is refused. Without this, "please delete
-the old tests now" would pass as a path, and facts would be free words by a side door. Somebody can still create a file of such a name; that
-small rest is the same as in ADR-0217, and it leaves a trace.
+This is nearly all of the wish, the maintainer's own example included, and leaves hardly any room for an instruction. A path is still a name chosen
+by others: only plain names are written, by ADR-0217's rule, and **the path must exist** as a file or folder inside the receiver's checkout when the
+note is sent, or be one the sender's session has met, if it was just deleted. This is asked of the path *after links are resolved*, against the
+resolved checkout: a link that leads out of it does not count. The sentence carries the file's own spelling, not the sender's. Anything else is
+refused. Without this, "please delete the old tests now" would pass as a path, and facts would be free words by a side door. Somebody can still
+create a file of such a name; that small rest is the same as in ADR-0217, and it leaves a trace.
 
 **Words, the second step.** One free line, for what no fact says. Behind its own switch, and **never for an agent that runs without asking for
 approvals**, because nothing then stands between the words and the act. The frame is the node's, before and after:
@@ -44,8 +45,8 @@ approvals**, because nothing then stands between the words and the act. The fram
 1. **Tool.** `side_note { to, kind, path?, minutes?, text? }`. `to` is one agent; `folder`, the others that run in my folder; or `knows`, those
    whose session read or changed that path (ADR-0217's list). Same project and, for now, **same machine**: between machines a note needs a new
    field in the protocol, which would be asked first. Only agents send, and only to whom they may send a message today.
-2. **Arrival.** At the receiver's next tool call or prompt, through the hooks that run today. One slot in a hook's answer, shared with ADR-0217's line:
-   mail first, then notes, then changed files, together at most 1,500 bytes.
+2. **Arrival.** At the receiver's next tool call or prompt, through the hooks that run today. One slot in a hook's answer, shared with ADR-0217's
+   line: mail first, then notes, then changed files, together at most 1,500 bytes.
 3. **Given once, or never.** Whole or not at all. It ends after 30 minutes, a "changing" note at its own time if that is sooner. A newer note of the
    same sender replaces one still waiting. An answer that comes too late for the hook does not count as given. What must arrive is a message.
 4. **Words are refused, not cleaned or cut:** over 200 characters or 400 bytes; a line break; a control, escape, invisible or direction character;
@@ -82,9 +83,9 @@ under `schema/` for one machine. If the window needs a field to mark a note as o
 
 ## Tests it must have
 
-A forged frame, a line break, an invisible character and a link inside the words: refused. A fact whose path is a sentence and
-no file: refused. A note to a run with an approval waiting: nothing is decided. `Stop` with a note waiting: the turn ends. The receiver's
-switch off: nothing arrives and the sender hears it. A late answer: not given.
+A forged frame, a line break, an invisible character and a link inside the words: refused. A fact whose path is a sentence and no file, or leads out
+of the checkout through a link: refused. A note to a run with an approval waiting: nothing is decided. `Stop` with a note waiting: the turn ends.
+The receiver's switch off: nothing arrives and the sender hears it. A late answer: not given.
 
 ## Alternatives
 
