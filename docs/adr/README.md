@@ -232,3 +232,4 @@ Date: YYYY-MM-DD
 | 0214 | A person stops the programs an agent left running | Proposed |
 | 0215 | The window names an older agent description and sets it aside | Proposed |
 | 0216 | What a person is not told today for want of a field | Proposed |
+| 0217 | Agents in one folder hear of each other's file changes | Proposed |
