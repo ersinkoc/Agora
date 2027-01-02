@@ -974,10 +974,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   card. Two amendments are proposed and wait for the maintainer (**decision**): one snapshot field for every window
   ([ADR-0019 F](../adr/0019-updates-and-version-skew.md)), and the desktop app saying it of its own Mac
   ([ADR-0048 K](../adr/0048-desktop-app-is-a-thin-tauri-shell.md)).
-- **A shell can inherit reports from a program killed inside it** (t-18065). When the terminal's own process ends the node turns off
-  focus reports (1004) and changes between dark and light (2031). If a child of a running shell dies without turning them off, the
-  terminal stays open and the next report can reach the prompt as typed text. Find a reliable way to tell when control returns to
-  the shell without clearing a mode the next program has already set.
+- **A shell can inherit reports from a program killed inside it** (t-18065, t-19063). The node resets modes when the terminal's own
+  process ends. In three Mac PTY trials a child of interactive Bash enabled focus (1004) and colour scheme (2031) reports and died
+  by SIGKILL. At the next prompt Bash took both simulated reports as command-line text.
+  A foreground check cannot tell who set the modes. In paired trials the child enabled both twice, or once and the next program
+  enabled them again. The same command gave identical PTY bytes and the same foreground state at the next read, even with a shell
+  builtin as the next reader. A reset would cancel the new request in one case. A safe reset needs a marker in the output stream
+  between the last write of the old program and the first write of the next one.
 - **Keep typing responsive beside many busy terminals** (t-13459). In [headless Linux runs](../design/performance.md#typing-beside-16-active-terminals-t-13459)
   the echo appeared at p95 85–116.4 ms with 16 staggered redraws and 429.5–648 ms with 16 continuous writers.
   The old 16 MB command used five writers. Repeat the one gmktec sample per mode without other projects running.
