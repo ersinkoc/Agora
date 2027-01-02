@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { localeModule, runtimeLocale } from './localeBuild';
+import { pageScriptText } from './pageScript';
 import { pruneCodecs } from './pruneEncode';
 import { tableCodecs } from './codecTable';
 import { wordsOnce } from './highlightWords';
@@ -77,7 +78,8 @@ const threeWithoutXr = {
 // A small classic script of its own beside the window's: from this origin, as the page policy allows no inline one. In the build its name
 // carries its content's hash, so the hub lets it be kept for good like every other file in assets/ and only the first visit waits for it.
 const pageScript = (name: string, file: string, injectTo: 'head-prepend' | 'body', words: Record<string, string> = {}) => {
-  const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+  // The name is made from the text that is sent, as the hub lets a name in assets/ be kept for good.
+  const source = pageScriptText(file, readFileSync(new URL(file, import.meta.url), 'utf8'));
   const fileName = `assets/${name}-${createHash('sha256').update(source).digest('base64url').replace(/[-_]/g, '').slice(0, 8)}.js`;
   let built = false;
   return {
