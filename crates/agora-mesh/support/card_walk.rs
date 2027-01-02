@@ -54,6 +54,7 @@ impl Walk {
         let mut next = VecDeque::from([(Vec::<String>::new(), first)]);
         while let Some((way, mesh)) = next.pop_front() {
             seen(&way, &mesh);
+            let before = mesh.export_tasks();
             if way.len() >= self.steps {
                 continue;
             }
@@ -71,6 +72,12 @@ impl Walk {
                     next.push_back((way, after));
                 }
             }
+            // t-19270: a copy shares its cards with the board it was taken from, and no step on a copy reaches that board: the undo after a
+            // change that could not be stored is such a copy.
+            assert!(
+                mesh.export_tasks() == before,
+                "a step on a copy changed the board it came from: {way:?}"
+            );
         }
         known.len()
     }

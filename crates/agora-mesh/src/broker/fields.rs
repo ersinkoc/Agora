@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use agora_core::{text, AgentId, Task, TaskId, TaskState};
 use agora_protocol::v1::{
@@ -217,7 +218,7 @@ impl Mesh {
 
     /// The hub imports an already validated field set from a source node.
     pub fn import_join_fields(&mut self, task: &TaskId, fields: TaskFields) {
-        if let Some(row) = self.tasks.get_mut(task) {
+        if let Some(row) = self.tasks.get_mut(task).map(Arc::make_mut) {
             row.fields = Some(fields);
             self.emit_task_fields(task);
         }
@@ -234,7 +235,7 @@ impl Mesh {
                 && !row.is_archived()
                 && !matches!(row.task.state(), TaskState::Done(_))
         });
-        let own = move |(_, row): &(&TaskId, &TaskRec)| matches!(row.task.state(), TaskState::Claimed(owner) if owner == caller);
+        let own = move |(_, row): &(&TaskId, &Arc<TaskRec>)| matches!(row.task.state(), TaskState::Claimed(owner) if owner == caller);
         live.clone()
             .filter(own)
             .chain(live.filter(move |row| !own(row)))
@@ -427,6 +428,7 @@ impl Mesh {
         }
         self.tasks
             .get(id)
+            .map(Arc::as_ref)
             .filter(|row| row.project == project)
             .ok_or_else(|| missing(id.as_str()))
     }
@@ -487,7 +489,7 @@ impl Mesh {
             .map(|(id, _)| id.clone())
             .collect();
         for id in closed {
-            let Some(row) = self.tasks.get_mut(&id) else {
+            let Some(row) = self.tasks.get_mut(&id).map(Arc::make_mut) else {
                 continue;
             };
             if row.task.finish_by_person(false).is_err() {
@@ -502,7 +504,7 @@ impl Mesh {
     }
 
     fn mark_archive(&mut self, project: &str, id: &TaskId, archived: bool) {
-        if let Some(row) = self.tasks.get_mut(id) {
+        if let Some(row) = self.tasks.get_mut(id).map(Arc::make_mut) {
             row.fields.get_or_insert_with(TaskFields::default).archived = archived;
         }
         if !archived {
@@ -585,6 +587,7 @@ impl Mesh {
                 let row = self
                     .tasks
                     .get_mut(&id)
+                    .map(Arc::make_mut)
                     .ok_or_else(|| missing(id.as_str()))?;
                 if let Some(title) = title {
                     row.task.title = title;
@@ -685,6 +688,7 @@ impl Mesh {
                 let row = self
                     .tasks
                     .get_mut(&id)
+                    .map(Arc::make_mut)
                     .ok_or_else(|| missing(id.as_str()))?;
                 row.task.reopen().map_err(|_| invalid("reopen.task_id"))?;
                 row.fields.get_or_insert_with(TaskFields::default).stage = stage;
@@ -745,6 +749,7 @@ impl Mesh {
                 let row = self
                     .tasks
                     .get_mut(&id)
+                    .map(Arc::make_mut)
                     .ok_or_else(|| missing(&finish.task_id))?;
                 row.task.finish_by_person(review).map_err(|_| stale())?;
                 if review {
@@ -780,7 +785,7 @@ impl Mesh {
     }
 
     fn set_rank(&mut self, id: &TaskId, rank: u64) {
-        if let Some(row) = self.tasks.get_mut(id) {
+        if let Some(row) = self.tasks.get_mut(id).map(Arc::make_mut) {
             let fields = row.fields.get_or_insert_with(TaskFields::default);
             if fields.rank != rank {
                 fields.rank = rank;
@@ -845,7 +850,11 @@ impl Mesh {
     pub fn take_back(&mut self, project: &str, task: &str, owner: &AgentId) -> Result<(), Error> {
         let id = TaskId::new(task);
         self.board_row(project, &id)?;
-        let row = self.tasks.get_mut(&id).ok_or_else(|| missing(task))?;
+        let row = self
+            .tasks
+            .get_mut(&id)
+            .map(Arc::make_mut)
+            .ok_or_else(|| missing(task))?;
         if !matches!(row.task.state(), TaskState::Claimed(_)) {
             return Err(invalid("task_state"));
         }
@@ -864,7 +873,12 @@ impl Mesh {
 
     /// Takes the reason card `id` was given back with, and who gave it, off the card.
     pub(super) fn clear_reason(&mut self, id: &TaskId) {
-        let Some(fields) = self.tasks.get_mut(id).and_then(|row| row.fields.as_mut()) else {
+        let Some(fields) = self
+            .tasks
+            .get_mut(id)
+            .map(Arc::make_mut)
+            .and_then(|row| row.fields.as_mut())
+        else {
             return;
         };
         if !fields.release_reason.is_empty() || !fields.released_by.is_empty() {
@@ -877,7 +891,12 @@ impl Mesh {
     /// ADR-0163 (t-17069): a card the person takes back or returns from Review goes to the Backlog, also one that was taken from To do:
     /// left there, a flow takes it again at once. The person's To do sets the stage after it. Not for a claim the board itself ends.
     pub fn to_backlog(&mut self, id: &TaskId) {
-        let Some(fields) = self.tasks.get_mut(id).and_then(|row| row.fields.as_mut()) else {
+        let Some(fields) = self
+            .tasks
+            .get_mut(id)
+            .map(Arc::make_mut)
+            .and_then(|row| row.fields.as_mut())
+        else {
             return;
         };
         if std::mem::take(&mut fields.stage) != 0 {
@@ -892,6 +911,7 @@ impl Mesh {
         let Some(row) = self
             .tasks
             .get_mut(id)
+            .map(Arc::make_mut)
             .filter(|row| Self::is_flow_review(row))
         else {
             return;
@@ -990,7 +1010,11 @@ impl Mesh {
     ) -> Result<(), Error> {
         let id = TaskId::new(task);
         self.board_row(project, &id)?;
-        let row = self.tasks.get_mut(&id).ok_or_else(|| missing(task))?;
+        let row = self
+            .tasks
+            .get_mut(&id)
+            .map(Arc::make_mut)
+            .ok_or_else(|| missing(task))?;
         match row.task.state().clone() {
             TaskState::Open => {}
             TaskState::Claimed(holder) => {
@@ -1047,7 +1071,7 @@ impl Mesh {
         let by = format!("{}{flow}", Self::FLOW_DECIDER);
         let back = super::ReviewAnswer::Return { note: "" };
         self.review_decide_kept(project, task, revision, &by, back, now_ms, true)?;
-        if let Some(row) = self.tasks.get_mut(&id) {
+        if let Some(row) = self.tasks.get_mut(&id).map(Arc::make_mut) {
             row.fields.get_or_insert_with(TaskFields::default).stage = TaskStage::Todo as i32;
         }
         self.emit_task_fields(&id);
@@ -1110,7 +1134,11 @@ impl Mesh {
     /// give's prompt. `None` when it was not given back, or by the flow itself (its Blocked).
     pub fn flow_take_given_back(&mut self, project: &str, task: &str) -> Option<String> {
         let id = TaskId::new(task);
-        let row = self.tasks.get_mut(&id).filter(|r| r.project == project)?;
+        let row = self
+            .tasks
+            .get_mut(&id)
+            .map(Arc::make_mut)
+            .filter(|r| r.project == project)?;
         let fields = row
             .fields
             .as_mut()
@@ -1288,7 +1316,11 @@ impl Mesh {
         let id = self
             .visible_task(by, task)
             .map_err(|e| e.to_error(&self.limits))?;
-        let row = self.tasks.get_mut(&id).ok_or_else(|| missing(task))?;
+        let row = self
+            .tasks
+            .get_mut(&id)
+            .map(Arc::make_mut)
+            .ok_or_else(|| missing(task))?;
         row.task
             .release(by)
             .map_err(|_| super::MeshError::NotTaskOwner(task.to_owned()).to_error(&self.limits))?;
@@ -1510,6 +1542,29 @@ mod tests {
         }
     }
 
+    /// t-19270: an undo copy is taken at every call on a shared board, so it costs no copy of the cards; a change makes only its own card
+    /// new, and the copy keeps the old one.
+    #[test]
+    fn a_copy_shares_every_card_until_one_changes() {
+        let mut mesh = Mesh::new(Limits::default());
+        let ids = ["one", "two"].map(|title| {
+            mesh.edit_board("p", "owner", new_task(title, &[]), 0)
+                .unwrap()
+        });
+        let copy = mesh.clone();
+        let before = copy.export_tasks();
+        let shared = |mesh: &Mesh| {
+            ids.clone()
+                .map(|id| Arc::ptr_eq(&mesh.tasks[&id], &copy.tasks[&id]))
+        };
+        assert_eq!(shared(&mesh), [true, true]);
+        mesh.edit_board("p", "owner", archive(&ids[0], true), 1)
+            .unwrap();
+        assert_eq!(shared(&mesh), [false, true]);
+        assert!(mesh.tasks[&ids[0]].is_archived());
+        assert_eq!(copy.export_tasks(), before);
+    }
+
     /// A board whose archive holds exactly [`ARCHIVED`] cards: `t-1` (referred to by `t-2` through `link`) and, from `t-10000` on,
     /// cards nothing refers to.
     fn full_archive(link: &str) -> (Mesh, TaskId) {
@@ -1520,7 +1575,7 @@ mod tests {
         let review = mesh
             .edit_board("p", "owner", new_task("review", &[]), 1)
             .unwrap();
-        let row = mesh.tasks.get_mut(&review).unwrap();
+        let row = mesh.tasks.get_mut(&review).map(Arc::make_mut).unwrap();
         match link {
             "reviews" => row.reviews = Some(work.clone()),
             "parent_task_id" => row.parent_task_id = Some(work.clone()),
@@ -2028,12 +2083,14 @@ mod tests {
             .unwrap();
         mesh.tasks
             .get_mut(&low)
+            .map(Arc::make_mut)
             .and_then(|row| row.fields.as_mut())
             .unwrap()
             .rank = 1;
         assert_eq!(mesh.flow_next_task("p", false, None), Some(low.clone()));
         mesh.tasks
             .get_mut(&low)
+            .map(Arc::make_mut)
             .and_then(|row| row.fields.as_mut())
             .unwrap()
             .rank = 0;

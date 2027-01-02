@@ -992,7 +992,9 @@ pub struct Mesh {
     /// t-568: when each agent's own task creations happened, for [`Limits::tasks_per_window`].
     created: BTreeMap<AgentId, VecDeque<u64>>,
     asks: BTreeMap<String, Ask>,
-    tasks: BTreeMap<TaskId, TaskRec>,
+    /// Each card shared with the copies of this broker (an undo copy is taken at every call on a shared board, t-19270): a change
+    /// makes the card its own first ([`Arc::make_mut`]), so a copy never sees it.
+    tasks: BTreeMap<TaskId, Arc<TaskRec>>,
     /// t-18379: cards whose claim or report the hub's log knows and this board does not (a board taken over from an older copy). Nobody
     /// claims one and no flow takes one, and no change of one is published, until a person decides it ([`Self::adopt`]). Held
     /// in memory only: the hub finds them again at each load, by comparing the board with its log. Each with who the log says holds it
@@ -2175,12 +2177,12 @@ impl Mesh {
 
     /// Releases the claim of a holder that ended. Nobody decided it, so a hand-over that did not arrive may still go back to its giver.
     fn release_ended(&mut self, id: &TaskId, owner: &AgentId) {
-        let handed = self.tasks.get_mut(id).and_then(|t| {
+        let handed = self.tasks.get_mut(id).map(Arc::make_mut).and_then(|t| {
             let _ = t.task.release(owner);
             t.handed.clone()
         });
         self.task_changed(id);
-        if let Some(t) = self.tasks.get_mut(id) {
+        if let Some(t) = self.tasks.get_mut(id).map(Arc::make_mut) {
             t.handed = handed;
         }
     }
@@ -3880,7 +3882,7 @@ impl Mesh {
         if self.behind.contains_key(id) {
             return;
         }
-        if let Some(t) = self.tasks.get_mut(id) {
+        if let Some(t) = self.tasks.get_mut(id).map(Arc::make_mut) {
             // Another holder, or none, ends what the hand-over's undo may take back.
             t.handed = t
                 .handed
@@ -4015,7 +4017,7 @@ impl Mesh {
                 return Err(MeshError::SubtasksUnavailable(project));
             }
             // F2421: an archived parent is unknown to agents here too, as for every other task operation (`visible_task`).
-            if self.tasks.get(parent).is_some_and(TaskRec::is_archived) {
+            if self.tasks.get(parent).is_some_and(|row| row.is_archived()) {
                 return Err(MeshError::TaskUnknown(parent.as_str().to_string()));
             }
             let mut ancestor = Some(parent);
@@ -4105,7 +4107,7 @@ impl Mesh {
     fn insert_task(&mut self, id: TaskId, record: TaskRec) {
         let parent = record.parent_task_id.clone();
         let project = record.project.clone();
-        self.tasks.insert(id.clone(), record);
+        self.tasks.insert(id.clone(), Arc::new(record));
         self.task_changed(&id);
         if let Some(parent) = parent {
             self.task_revision = self.task_revision.wrapping_add(1);
@@ -4316,7 +4318,7 @@ impl Mesh {
             }
             self.tasks.insert(
                 e.id.clone(),
-                TaskRec {
+                Arc::new(TaskRec {
                     task,
                     project: e.project.clone(),
                     creator: e.creator.clone(),
@@ -4330,7 +4332,7 @@ impl Mesh {
                     holders,
                     authors: e.authors.clone(),
                     handed: None,
-                },
+                }),
             );
         }
     }
@@ -4469,7 +4471,7 @@ impl Mesh {
                 .tasks
                 .get(&tid)
                 .is_some_and(|rec| self.may_review(rec, id, to).is_ok());
-        let Some(rec) = self.tasks.get_mut(&tid) else {
+        let Some(rec) = self.tasks.get_mut(&tid).map(Arc::make_mut) else {
             return false;
         };
         let changed = match rec.task.state() {
@@ -4735,6 +4737,7 @@ impl Mesh {
         let rec = self
             .tasks
             .get_mut(&tid)
+            .map(Arc::make_mut)
             .ok_or_else(|| MeshError::TaskUnknown(id.into()))?;
         rec.task
             .claim(by)
@@ -4923,7 +4926,7 @@ impl Mesh {
     /// Give a dispatched task back (its prompt could not be sent): open again if `by` still holds it.
     pub fn task_release(&mut self, by: &AgentId, id: &str) -> bool {
         let tid = TaskId::new(id);
-        let Some(rec) = self.tasks.get_mut(&tid) else {
+        let Some(rec) = self.tasks.get_mut(&tid).map(Arc::make_mut) else {
             return false;
         };
         let released = rec.task.release(by).is_ok();
@@ -4978,6 +4981,7 @@ impl Mesh {
         let rec = self
             .tasks
             .get_mut(&tid)
+            .map(Arc::make_mut)
             .ok_or_else(|| MeshError::TaskUnknown(id.into()))?;
         let not_owner = |_| MeshError::NotTaskOwner(id.to_string());
         if review_enabled {
@@ -5048,7 +5052,7 @@ impl Mesh {
         if decision.is_none() || self.deps_finished(id.as_str(), row).is_err() {
             return;
         }
-        if let (Some(decision), Some(row)) = (decision, self.tasks.get_mut(id)) {
+        if let (Some(decision), Some(row)) = (decision, self.tasks.get_mut(id).map(Arc::make_mut)) {
             if Self::settle_review(row, &decision) {
                 self.task_changed(id);
                 self.review_changed(id);
@@ -5079,7 +5083,7 @@ impl Mesh {
         if let Some(report) = self
             .tasks
             .get_mut(&TaskId::new(task))
-            .and_then(|r| r.review.as_mut())
+            .and_then(|r| Arc::make_mut(r).review.as_mut())
         {
             if report.metadata.report_revision == revision
                 && report.metadata.state() == TaskReviewState::Pending
@@ -5188,6 +5192,7 @@ impl Mesh {
         let rec = self
             .tasks
             .get_mut(&tid)
+            .map(Arc::make_mut)
             .filter(|rec| rec.project == project)
             .ok_or_else(|| MeshError::TaskUnknown(id.into()))?;
         let stale = || MeshError::TaskReviewStale(id.into());
@@ -5235,7 +5240,7 @@ impl Mesh {
                 (child.project == project
                     && child.reviews.as_ref() == Some(&tid)
                     && Self::is_flow_review(child)
-                    && Self::settle_review(child, &decision))
+                    && Self::settle_review(Arc::make_mut(child), &decision))
                 .then(|| id.clone())
             })
             .collect();
@@ -5560,7 +5565,7 @@ impl Mesh {
         // Deliver first: if the message cannot go out (size, rate), the task must not move.
         let (m, _) = self.post(from, to, summary, refs, None, "handoff", now_ms)?;
         if let Some(tid) = &tid {
-            if let Some(rec) = self.tasks.get_mut(tid) {
+            if let Some(rec) = self.tasks.get_mut(tid).map(Arc::make_mut) {
                 let _ = rec.task.release(from);
                 if rec.task.claim(&target).is_ok() {
                     rec.holders.note(&target);
@@ -5568,7 +5573,7 @@ impl Mesh {
             }
             self.task_changed(tid);
             let mark = self.task_revision;
-            if let Some(rec) = self.tasks.get_mut(tid) {
+            if let Some(rec) = self.tasks.get_mut(tid).map(Arc::make_mut) {
                 rec.handed = Some((mark, target.clone()));
             }
         }
