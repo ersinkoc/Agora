@@ -121,12 +121,7 @@ pub fn classify(q: &AgentQuotaObserved, now_ms: u64) -> (LimitState, u64) {
 }
 
 fn host(n: &NodeSnapshot) -> String {
-    crate::render::plain(if n.hostname.is_empty() {
-        &n.node_id
-    } else {
-        &n.hostname
-    })
-    .replace('\n', " ")
+    crate::render::plain(crate::split::machine_name(n)).replace('\n', " ")
 }
 
 impl Usage {
@@ -622,5 +617,28 @@ mod tests {
             .map(|(_, b)| b[0].percent)
             .collect();
         assert_eq!(pcts, vec![Some(20), Some(70)]);
+    }
+
+    #[test]
+    fn usage_shows_renamed_machine_display_name() {
+        let s = Snapshot {
+            nodes: vec![NodeSnapshot {
+                node_id: "n1".into(),
+                hostname: "ubuntu-01".into(),
+                display_name: "Build box".into(),
+                online: true,
+                ..Default::default()
+            }],
+            agents: vec![AgentSnapshot {
+                agent_id: "n1/agent-1".into(),
+                node_id: "n1".into(),
+                input_tokens: 100,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let u = Usage::of(&s, &[], &[], 0);
+        assert_eq!(u.by_machine[0].machine, "Build box");
+        assert_eq!(u.by_project[0].machine, "Build box");
     }
 }

@@ -399,13 +399,7 @@ impl Traffic {
                 agents: s.agents.len(),
             },
         }];
-        let host = |n: &NodeSnapshot| {
-            if n.hostname.is_empty() {
-                n.node_id.clone()
-            } else {
-                n.hostname.clone()
-            }
-        };
+        let host = |n: &NodeSnapshot| crate::split::machine_name(n).to_string();
         let mut nodes: Vec<&NodeSnapshot> = s.nodes.iter().collect();
         nodes.sort_by(|a, b| {
             host(a)
@@ -1251,5 +1245,21 @@ mod tests {
         let folded = notice("github.com/Org/Repo.git#1");
         assert_eq!(task_title(&s, &literal).as_deref(), Some("Fix it"));
         assert_eq!(task_title(&s, &folded).as_deref(), Some("Fix it"));
+    }
+
+    #[test]
+    fn traffic_map_shows_renamed_machine_display_name() {
+        let s = Snapshot {
+            nodes: vec![NodeSnapshot {
+                node_id: "n1".into(),
+                hostname: "ubuntu-01".into(),
+                display_name: "Build box".into(),
+                online: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let tr = Traffic::of(&s, &[], &|_| String::new(), 0, &[]);
+        assert_eq!(tr.map[1].name, "Build box");
     }
 }

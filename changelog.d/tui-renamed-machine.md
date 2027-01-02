@@ -1,0 +1,1 @@
+- In the terminal client, **Usage** and the map show a renamed machine by its new name, as the rest of the window does.
