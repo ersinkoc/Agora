@@ -95,7 +95,8 @@ pub struct Policy {
     /// Lines of an existing policy file the node did not understand (`unreadable` when the file could not be read). Any of them sets
     /// `skip_permissions` to `forbid`: a typo (`skip_permission = forbid`) must never leave the default `allow` in place.
     pub problems: Vec<String>,
-    /// Where each entry of `problems` stands in the file: the line's number from 1 and its setting, never its value (`None`: no `=`).
+    /// Where each entry of `problems` stands in the file: the line's number from 1 and its setting, never its value
+    /// (`None`: no `=`, or what stands before it is no setting's name and may be a secret, as in `token abc==`).
     pub problem_locs: Vec<(usize, Option<String>)>,
     /// Why the node cannot read its `signed_commands` line, when it cannot: then it gates every command that changes something
     /// ([`SignedCommands::team_default`](crate::grants::SignedCommands::team_default)), as it takes the stricter reading of every key
@@ -533,6 +534,17 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
         }
     };
     policy_of(&text)
+}
+
+/// What stands before a line's `=`, when it has the shape of a setting's name: lower-case letters, digits, `.`, `_` and `-`, at most 48.
+fn setting_name(before: &str) -> Option<String> {
+    let name = before.trim();
+    (!name.is_empty()
+        && name.len() <= 48
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b)))
+    .then(|| name.to_string())
 }
 
 /// The policy `text` says, as [`read_policy`] takes a file it could read (t-3740: the node follows its `signed_commands` line with it,
@@ -1109,8 +1121,7 @@ pub fn policy_of(text: &str) -> Policy {
             }
         }
         for _ in before..p.problems.len() {
-            p.problem_locs
-                .push((line_no, Some(k.trim().chars().take(48).collect())));
+            p.problem_locs.push((line_no, setting_name(k)));
         }
     }
     let all = p.sandbox.settings_mut();
@@ -1746,5 +1757,13 @@ mod resume_policy_tests {
                 .all(|(_, k)| k.as_deref().is_none_or(|s| !s.contains("secret-val"))),
             "value leaked into problem_locs"
         );
+        // A secret that ends in `=` stands before the sign: its line has a number only.
+        let p = policy_of("token abc==\nQWxhZGRpbg==\nsandbox.cladue = on = off\n");
+        let locs: Vec<_> = p
+            .problem_locs
+            .iter()
+            .map(|(n, k)| (*n, k.as_deref()))
+            .collect();
+        assert_eq!(locs, [(1, None), (2, None), (3, Some("sandbox.cladue"))]);
     }
 }

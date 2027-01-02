@@ -1650,9 +1650,10 @@ fn node_check(socket: &Path, data: &Path, wait: Duration) -> Check {
 /// The last try gets this long, however little of the wait is left.
 const NODE_ASK_AT_LEAST: Duration = Duration::from_millis(200);
 
-/// The node reads its policy file (`<data>/policy`: limited devices, signed commands, the sandbox) only when it starts, unlike the
-/// trusted-devices file, which it follows. With a policy file: a note that a change needs a restart, and a warning when the file
-/// changed after the running node started (its socket was made then; where that cannot be told, only the note). Detail: the path.
+/// The node reads most of its policy file (`<data>/policy`: limited devices, the sandbox) only when it starts, unlike the
+/// trusted-devices file, which it follows; some settings it reads at each use. With a policy file: a note that only a restart makes sure
+/// of every change, and a warning when the file changed after the running node started (its socket was made then; where that cannot be
+/// told, only the note). Detail: the path.
 fn policy_read_at_start(policy: &Path, socket: &Path, running: bool) -> Option<Check> {
     let changed = std::fs::metadata(policy).ok()?.modified().ok()?;
     let detail = policy.display().to_string();
