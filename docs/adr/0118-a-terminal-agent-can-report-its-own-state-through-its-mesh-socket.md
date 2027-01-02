@@ -750,3 +750,71 @@ Before it is built
   and yes or no only.
 - Then, with fake agents: each source taken; a nested and a one-shot Codex, a stale and a wrong run's token, a session another agent
   holds, a missing file and another folder refused; and Claude Code's tests unchanged.
+
+## Amendment G (Proposed): Claude Code's reports of a turn without starting a program
+
+Status: Proposed (t-19338, 2027-01-01). Nothing of it is built. It waits for the maintainer's decision.
+
+### Problem
+
+Claude Code runs Agora's report command before and after every tool call and waits for it. On Windows that took 118 ms each time at the
+median (200 runs, 2027-01-01). Started without the shell (`[hooks] windows_direct`) it is 70 ms, still the start of a program for one short
+message. On Linux it took about 3 ms and on a Mac about 6 ms. The run already has a process of ours beside it: `agora mesh stdio`.
+
+Recommendation: not now. `windows_direct` comes first and adds no new road. Then this is measured, and built only if the remaining wait
+is felt.
+
+### Proposed, if it is built
+
+1. For Claude Code 2.1.354 or later, the hooks of `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop` are of type `mcp_tool`, each
+   with a `timeout` of 2 s and `onFailure: "continue"`. An older or unknown version keeps the commands.
+2. `agora mesh stdio` answers the one tool they call itself. It is not in the server's list. It sends the report as `agora agent report`
+   does: `agora/report_state`, on a connection of its own, with the run's token from its own environment. The node gets no new tool, and
+   refuses a report without the token and the tool's name from anywhere, as today. If Claude Code does not hand that variable on, the
+   node puts the token where only that server reads it, never into the hook's input or the settings file.
+3. The hook's input is the event, the tool's name, the call's id, the session's id and, at `Stop`, `stop_hook_active`. There, anything
+   but a plain "false" counts as active, so a turn is never held twice for the same items (ADR-0175).
+4. The same event told twice gets the first answer again and changes nothing: known by its call id, for `UserPromptSubmit` and `Stop` by
+   another mark of the turn. A call's report from before the last `Stop` is dropped, if the capture
+   shows how to tell it from a first report that comes late (a helper's call that began before `Stop` and ended after it). Today's `seq` does not do this, since it is the time
+   at which the report is made.
+5. A report never waits behind another mesh call, nor behind the bridge's first wait for a node (20 s).
+6. `SessionStart` (this type is not available there, and Amendment C knows it by its command), the permission prompt's ask and the stand
+   stay commands. An answer to `Stop` carries no added context: that makes the model go on.
+
+### Paths of a tool call (ADR-0217)
+
+A hook of this type hands on fixed fields. For a file tool that is one path; for a shell tool it is the whole command, which can hold
+secrets. So for the tools ADR-0217 lists, the bridge would get the path or the command, take the names out and forget the rest. Neither
+the command nor the input goes to the node, a log, the audit or an error text. A report over 4 KiB is refused whole, so paths too many or
+too long are left out, never the state. Until this has been seen to work, ADR-0217 uses the command; it does not wait for this amendment.
+
+### If the model could call the tool
+
+Claude Code 2.1.358 refuses it. That is its behaviour and not our guard. From the bridge such a call looks the same, so it may do no more
+than the run can do today with its own token: say a false state of itself. Its answer holds nothing the run may not read. It gains no
+approval and no right.
+
+### What was seen (Claude Code 2.1.358 on Windows, no account, a fake endpoint and a small stdio server)
+
+- The hook reached a tool that is not in the server's list. The model did not get that tool; a call of it by name was answered "No such
+  tool available" and did not reach the server.
+- Added context reached the model from `UserPromptSubmit`, `PreToolUse` and `PostToolUse`. A refusal before a tool call worked too; nothing
+  here asks for one.
+- A server that hangs held the agent for the whole `timeout` at every event: 5 s when 5 was set; with none set, 30 s at the prompt, and
+  more than 77 s before the tool call, where the run was ended.
+- By its changelog, Claude Code changed how these hooks fail in 2.1.353 and again in 2.1.354, where a hook may run twice.
+
+### Alternatives considered
+
+- *`windows_direct` alone.* Recommended first, see above.
+- *The node's endpoint takes the tool.* A process that reaches the socket but cannot read the run's environment could then report.
+- *Type `http`.* The node would need a listener on the machine and a secret in the settings file.
+
+### Before it is built
+
+- Seen by a capture: whether the server gets the run's variables; a `Stop` answer that blocks; what marks a turn at `UserPromptSubmit` and
+  `Stop`; a path with a quote, a line break and a letter outside ASCII; the session id in a subagent and after `/clear`; a server that
+  dies in a turn; the 2 s ending the bridge's first wait; a confined run; Linux and macOS; the time it takes.
+- With fake agents: a report told twice, a late one, one of another session, one without the token, the tool's name sent to the endpoint,
+  the tool called as an ordinary one, and a version without this type.
