@@ -28,7 +28,13 @@
   .updated-notice--stacked { @apply max-[40rem]:flex-wrap; }
   .updated-notice--stacked > .updated-notice__text { @apply max-[40rem]:basis-[calc(100%-1.75rem)]; }
   .updated-notice--stacked > [data-updated-reload] { @apply max-[40rem]:ms-7; }
-  .part-updated { @apply grid h-full min-h-0 place-items-center p-4; }
+  /* The container of the kit's narrow rules (kit.css): under 28rem the button stands below the words, under 17rem they take the full width. */
+  .part-updated { @apply grid h-full min-h-0 place-items-center; padding: min(1rem, 5vw); container: kit-callout / inline-size; }
+  /* Large text on a small phone: every part of the note takes the full width, so no word is broken. */
+  @container kit-callout (max-width: 12rem) {
+    .part-updated > .kit-callout { inline-size: 100%; padding: 0.5rem; }
+    .part-updated > .kit-callout > * { grid-column: 1 / -1; }
+  }
   .part-updated--screen { min-height: 70dvh; }
   .ide-iconbtn { @apply inline-grid size-7 place-items-center rounded-xs text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink disabled:opacity-40; }
   .ide-iconbtn[aria-pressed='true'] { @apply bg-surface-2 text-ink; }
