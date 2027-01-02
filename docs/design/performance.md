@@ -2710,7 +2710,20 @@ before, 9,870 after) the longest key was 989 ms before and 61 after, its p99 853
 minutes later: 272 MB before and 170 after; without the call that gives memory back (t-13492 above) 566 and 379, of which 333 were
 there before the first of these claims, from filling and loading the board.
 
-The first claim after a start still takes 0.9 s: it loads the board under the same lock.
+The first claim after a start loads the board under the same lock and then writes it whole. Seven starts a run, two runs each way, on
+rows a hub wrote itself (medians; the made board's own rows, which no hub wrote, made it 0.7 to 0.9 s, since all of them are then
+written anew). Since t-19456 the stored text is parsed once instead of three times and not copied:
+
+| | Before | After |
+|---|---|---|
+| The first claim in all | 512 ms (478 to 577) | 336 ms (305 to 367) |
+| Rows read and put together | 52 ms | 41 ms |
+| The text copied, parsed and made into cards | 193 ms | 101 ms |
+| What the log says beside it, each with a parse of its own before | 99 ms | 6 ms |
+| The board as text, then compared and stored | 65 and 102 ms | 47 and 102 ms |
+| The process's largest memory meanwhile | 310 MB | 268 MB |
+
+What is left happens once a start on a board of this size; to read and parse outside the lock was weighed and not taken for it.
 
 ### Hub process memory under 19,000-card load (t-19183, 2027-01-01, Linux)
 
