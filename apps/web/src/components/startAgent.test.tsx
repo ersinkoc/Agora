@@ -372,14 +372,27 @@ describe('the start window, machine, preview and errors', () => {
     expect(onStart).toHaveBeenCalledWith('n1', expect.anything(), raw, false, false, expect.anything(), 'chat');
   });
 
-  it('shows a refused start in red, and still offers the device approval ask (ADR-0061)', async () => {
+  it('shows the trust a machine asks for once as a step, not as an error, with its two ways (ADR-0061, t-19122)', async () => {
+    await open({ onStart: async () => 'approval-not-trusted', trust: { id: 'd', key: 'k', fingerprint: '3056-9be6' }, trustedOn: () => false, askApproval: { can: () => true, ask: async () => true } });
+    click(button('Start')); await flush();
+    const step = win().querySelector('[data-trust-step=start]')!;
+    expect(win().querySelector('.text-danger')).toBeNull();
+    expect(step.querySelector('[data-trust-fingerprint]')?.textContent).toBe('3056-9be6');
+    const [command, device] = [...step.querySelectorAll('[data-trust-way]')];
+    // Each way has its own sentence, and what it asks for right under it.
+    expect(command?.textContent).toContain('run this command'); expect(command?.textContent).toContain('agora node trust --from-hub'); expect(command?.querySelector('code')).not.toBeNull();
+    expect(command?.textContent).not.toContain(t('trust-ask')); expect(device?.textContent).toContain(t('trust-ask'));
+    // A start is pressed again by the person, so nothing here says that it goes on by itself.
+    expect(step.textContent).toContain(t('trust-choose-again', { machine: 'laptop' }));
+  });
+
+  it('still offers the device approval ask (ADR-0061)', async () => {
     const ask = vi.fn(async () => false);
     await open({ onStart: async () => 'approval-not-trusted', trust: { id: 'd', key: 'k' }, askApproval: { can: () => true, ask } });
     click(button('Start'));
     await flush();
     const alert = win().querySelector('[role=alert]') as HTMLElement;
-    expect(alert.textContent).toBe(t('trust-hint', { machine: 'laptop' }));
-    expect(alert.className).toContain('text-danger');
+    expect(alert.textContent).toBe(t('trust-title', { machine: 'laptop' }));
     click(button(t('trust-ask')));
     await flush();
     expect(ask).toHaveBeenCalledTimes(1);
@@ -393,8 +406,8 @@ describe('the start window, machine, preview and errors', () => {
       inspect: async () => { throw new CommandError('approval.signature_invalid', {}); },
       trust: { id: 'd', key: 'k' },
     }, true);
-    expect(win().querySelector('[role=alert]')?.textContent).toBe(t('trust-hint-member', { machine: 'laptop' }));
-    expect(win().textContent).toContain('Settings > Devices and trust');
+    expect(win().querySelector('[role=alert]')?.textContent).toBe(t('trust-member-title', { machine: 'laptop' }));
+    expect(win().textContent).toContain('Settings > Devices and trust'); // no fingerprint yet: where it is
     expect(win().textContent).not.toContain('agora node trust --from-hub');
     expect(onStart).not.toHaveBeenCalled();
   });
@@ -562,7 +575,7 @@ describe('StartAgent', () => {
     const browseBtn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.includes(t('start-way-browse')));
     await act(async () => { browseBtn!.click(); });
     const alerts = [...document.body.querySelectorAll('[role="alert"]')].map((a) => a.textContent);
-    expect(alerts).toContain(t('trust-hint', { machine: 'Node 1' }));
+    expect(alerts).toContain(t('trust-title', { machine: 'Node 1' }));
     expect(alerts).not.toContain(t('start-browse-failed'));
     // The browse panel is closed, and the command that fixes it is shown as for a choice.
     expect(document.body.querySelector(`[aria-label="${t('start-browse-close')}"]`)).toBeNull();
@@ -573,8 +586,59 @@ describe('StartAgent', () => {
     trusted = true;
     const again = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.includes(t('start-way-browse')));
     await act(async () => { again!.click(); });
-    expect([...document.body.querySelectorAll('[role="alert"]')].map((a) => a.textContent)).not.toContain(t('trust-hint', { machine: 'Node 1' }));
+    expect([...document.body.querySelectorAll('[role="alert"]')].map((a) => a.textContent)).not.toContain(t('trust-title', { machine: 'Node 1' }));
     expect(document.body.textContent).toContain('trusted-now');
+  });
+});
+
+describe('once the machine trusts this browser (t-19122)', () => {
+  const machines: MachineModel[] = [{ id: 'n1', name: 'Node 1', online: true, os: 'linux', binary: '', agentsRunning: 0, terminalsOpen: 0, memoryBytes: 0, lastSeenMs: 0 }];
+  // One function for every drawing, as in the app: a new one reads the agents again and drops the choice.
+  const kinds = async (): Promise<KindChoice[]> => [{ kind: 'codex', name: 'Codex', installed: true, level: 1 }];
+  const refuse = (..._asked: unknown[]): Promise<never> => Promise.reject(new CommandError('approval.signature_invalid', {}));
+  const info = { path: '/work/shop', projectId: 'p', gitRoot: '', branch: '', portable: false };
+  const draw = async (said: boolean | undefined, over: Partial<Parameters<typeof StartAgent>[0]>) => { await act(async () => {
+    root.render(<StartAgent projects={[{ node: 'n1', path: '/work/shop', label: 'shop', projectId: 'p' }]} machines={machines} initialNode="n1" loadKinds={kinds}
+      trust={{ id: 'd', key: 'k' }} trustedOn={() => said} inspect={refuse} onStart={() => Promise.resolve(undefined)} onClose={() => {}} {...over} />);
+  }); };
+  const step = () => document.querySelector('[data-trust-step]');
+  const use = async () => { const b = document.querySelector<HTMLElement>('[data-start-use-folder]')!; await act(async () => { b.click(); }); };
+
+  it('the refused folder is asked for again by itself, once', async () => {
+    const inspect = vi.fn(refuse);
+    await draw(false, { inspect }); await use();
+    expect(step()?.textContent).toContain(t('trust-goes-on', { machine: 'Node 1' }));
+    expect(inspect).toHaveBeenCalledTimes(1);
+    await draw(false, { inspect }); expect(inspect).toHaveBeenCalledTimes(1); // another change of the view
+    inspect.mockImplementation(async () => info as never);
+    await draw(true, { inspect });
+    expect(inspect).toHaveBeenCalledTimes(2); expect(inspect.mock.calls[1]).toEqual(inspect.mock.calls[0]); expect(step()).toBeNull();
+  });
+  it('a machine that says yes and still refuses is not asked in a circle', async () => {
+    const inspect = vi.fn(refuse);
+    await draw(false, { inspect }); await use(); await draw(true, { inspect });
+    expect(inspect).toHaveBeenCalledTimes(2); expect(step()).not.toBeNull();
+    await draw(true, { inspect }); expect(inspect).toHaveBeenCalledTimes(2);
+    expect(step()?.textContent).toContain(t('trust-choose-again', { machine: 'Node 1' }));
+  });
+  it('a machine that has not said whom it trusts promises nothing, and its first yes still goes on', async () => {
+    const inspect = vi.fn(refuse);
+    await draw(undefined, { inspect }); await use();
+    expect(step()?.textContent).toContain(t('trust-choose-again', { machine: 'Node 1' }));
+    inspect.mockImplementation(async () => info as never);
+    await draw(true, { inspect });
+    expect(inspect).toHaveBeenCalledTimes(2); expect(step()).toBeNull();
+  });
+  it('a refused start is never pressed by itself: the window says that it can be pressed now', async () => {
+    const onStart = vi.fn(async () => 'approval-not-trusted');
+    const over = { inspect: async () => info, loadKinds: kinds, onStart };
+    await draw(false, over); await use();
+    const start = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Start')!;
+    await act(async () => { start.click(); });
+    expect(step()).not.toBeNull();
+    await draw(true, over);
+    expect(onStart).toHaveBeenCalledTimes(1); expect(step()).toBeNull();
+    expect(document.querySelector('[data-start-now-trusted]')?.textContent).toBe(t('trust-now', { machine: 'Node 1' }));
   });
 });
 

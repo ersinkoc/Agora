@@ -119,7 +119,7 @@ function presetSettings(settings: readonly (readonly [string, string])[], listed
   return state;
 }
 
-export function StartAgent({ prompts, projects, machines, initialNode, initialPath, initialKind, forTask, ready, readyIntro, again, onAddAgent, trust, askApproval, loadKinds, loadAccounts, loadSessions, onOpenAgent, inspect, list, folders, forgetFolder, stacked, onStart, onClose }: {
+export function StartAgent({ prompts, projects, machines, initialNode, initialPath, initialKind, forTask, ready, readyIntro, again, onAddAgent, trust, trustedOn, askApproval, loadKinds, loadAccounts, loadSessions, onOpenAgent, inspect, list, folders, forgetFolder, stacked, onStart, onClose }: {
   prompts?: SharedSource;
   projects: readonly ProjectChoice[];
   machines: readonly MachineModel[];
@@ -146,7 +146,9 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
   // Opens Settings → Agents ("Add an agent") when the machine has no agent a Helper could be (ADR-0096 decision 7). Nothing is installed here.
   onAddAgent?: () => void;
   // This device's id and public key: when a machine does not trust the device yet, the command that fixes it is shown right here.
-  trust?: { id: string; key: string };
+  trust?: { id: string; key: string; fingerprint?: string };
+  /** Whether a machine trusts this browser; undefined while it has not said whom it trusts. */
+  trustedOn?: (node: string) => boolean | undefined;
   // ADR-0061: whether another device of this person that `node` trusts could approve this one, and asking it to.
   askApproval?: { can: (node: string) => boolean; ask: () => Promise<boolean> };
   loadKinds: (node: string) => Promise<KindChoice[]>;
@@ -300,6 +302,9 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
   const [step, setStep] = useState<Step>('agent');
   // A locale key, or (t-13602) a refused start with no words of its own here, said by `refusalSentence`.
   const [error, setError] = useState<string | StartRefused>();
+  // t-19122: what the machine refused because it does not trust this browser yet, to go on with once it does.
+  const blocked = useRef<{ at: 'folder' | 'browse' | 'start'; path: string; gen: number }>(undefined);
+  const [nowTrusted, setNowTrusted] = useState('');
   // The folder picker: what the machine answered for the folder being looked at.
   // `nearest`: the folder asked for, when it could not be opened and the nearest one above it that could is shown instead (t-6195).
   const [browse, setBrowse] = useState<{ listing?: DirectoryListing; busy: boolean; failed?: boolean; reason?: string; nearest?: string } | undefined>();
@@ -329,7 +334,7 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
       if ((e as { code?: string }).code === 'protocol.capability_missing') { setCanBrowse(false); setBrowse(undefined); }
       // RM-26: a machine that does not trust this browser yet says so as it does for a chosen folder (the notice and the command that
       // fixes it, below); nothing is asked by itself.
-      else if (directoryReasonKey((e as { code?: string }).code) === 'approval-not-trusted') { setBrowse(undefined); setError('approval-not-trusted'); }
+      else if (directoryReasonKey((e as { code?: string }).code) === 'approval-not-trusted') { setBrowse(undefined); blocked.current = { at: 'browse', path: at, gen: chooseGen.current }; setError('approval-not-trusted'); }
       else {
         // A lasting refusal (this device limited to other projects, or this person's role, #1044) says so, and so does a clock that is
         // off (t-2937); anything else says it failed.
@@ -420,6 +425,7 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
   }, [projectPath]);
   const choose = async (at = path) => {
     if (busyRef.current) return;
+    setNowTrusted('');
     busyRef.current = true;
     const gen = ++chooseGen.current;
     setBusy(true); setError(undefined);
@@ -436,12 +442,27 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
     }
     catch (e) {
       if (folderGone(e)) markGone(node, at);
-      if (chooseGen.current === gen) setError(directoryReasonKey(refusalCode(e, 'DirectoryInspect')));
+      if (chooseGen.current === gen) { blocked.current = { at: 'folder', path: at, gen }; setError(directoryReasonKey(refusalCode(e, 'DirectoryInspect'))); }
     }
     finally {
       if (chooseGen.current === gen) { busyRef.current = false; setBusy(false); }
     }
   };
+  // The machine said meanwhile that it trusts this browser: a folder that was refused is asked for again. A start is not: a program is
+  // started only by a press, so the window says that it can be pressed now. Only a change to yes counts, so a machine that says yes and
+  // still refuses is never asked in a circle. (A machine that trusts no device yet has said nothing: that counts as not yes.)
+  const trusts = trustedOn?.(node);
+  const awaited = useRef(false);
+  useEffect(() => {
+    if (error !== 'approval-not-trusted') { awaited.current = false; return; }
+    if (trusts !== true) { awaited.current = true; return; }
+    const from = blocked.current;
+    if (!awaited.current || !from) return;
+    awaited.current = false;
+    setError(undefined);
+    if (from.at === 'start') setNowTrusted(node);
+    else if (chooseGen.current === from.gen) void (from.at === 'browse' ? look(from.path) : choose(from.path));
+  }, [error, trusts]); // eslint-disable-line react-hooks/exhaustive-deps -- only when the notice comes or the machine's word changes
   // For a task, the project's folder on the machine is chosen by itself when the machine has exactly one (real-machine run 2026-12-03:
   // the window opened with no folder chosen, and the project's folder had to be picked again). Once per machine and folder; a folder the
   // person typed, or one they changed away from, is theirs.
@@ -466,6 +487,7 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
   const prompt = promptKey && pickedPrompt?.key === promptKey ? pickedPrompt.value : undefined;
   const go = async () => {
     if (!info || !chosenKind?.installed || busyRef.current) return;
+    setNowTrusted('');
     busyRef.current = true;
     const gen = chooseGen.current;
     setBusy(true);
@@ -473,6 +495,7 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
       const failure = await onStart(node, info, kind, separate && !resuming, acceptIdentityChange, { ids: chosenIds(launch, offered), confirmed: confirmedIds(launch, offered), settings: sending, ...(prompt ? {prompt} : {}), ...(account && kindTakesAccounts ? { account } : {}), ...(session && kindTakesSessions ? { session } : {}) }, first);
       if (chooseGen.current !== gen) return;
       if (!failure) { remember(node, kind, sending, takes); if (ready) rememberKind(ready.id, node, kind); }
+      if (failure === 'approval-not-trusted') blocked.current = { at: 'start', path: info.path, gen };
       setError(failure);
     } catch {
       // rejection keeps the dialog interactive
@@ -730,8 +753,9 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
           </>}
           </div>
           </div>
+          {!error && info && nowTrusted === node && <p role="status" data-start-now-trusted="" className="m-0 border-t border-edge px-5 py-3 text-ink">{t('trust-now', { machine: machineLabel })}</p>}
           {error && <div className="border-t border-edge px-5 py-3">{error === 'approval-not-trusted' && trust
-            ? <TrustHint machine={machineLabel} os={machineOs} binary={binary} askApproval={askApproval?.can(node) ? askApproval.ask : undefined} />
+            ? <TrustHint machine={machineLabel} os={machineOs} binary={binary} fingerprint={trust.fingerprint} goesOn={trusts === false && blocked.current?.at !== 'start'} askApproval={askApproval?.can(node) ? askApproval.ask : undefined} />
             : <p role="alert" className="m-0 text-danger">{typeof error === 'string' ? t(...refusalWords(error, chosenKind?.program)) : refusalSentence(error.refusal, START_OUTCOME, machineLabel)}</p>}</div>}
         </div>}
         {forgetting.dialog}

@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { copyOrSay } from '../net/copyRefused';
 import { Icon } from './Icon';
-import { Button } from './kit';
+import { Button, Callout } from './kit';
 import { isBareName, shortBinary, trustCommand } from './startChoice';
 
 export interface TrustHintProps {
@@ -12,6 +12,8 @@ export interface TrustHintProps {
   fingerprint?: string;
   askApproval?: () => Promise<boolean>;
   variant?: 'start' | 'approval';
+  /** The window hears when the machine trusts this browser, and goes on then. */
+  goesOn?: boolean;
 }
 
 /** A member's start window needs to send their browser fingerprint to the machine owner. */
@@ -23,21 +25,21 @@ export function TrustCommand({ command }: { command: string }) {
   const cmdGen = useRef(0);
   useEffect(() => { cmdGen.current++; setCopied(false); }, [command]);
   useEffect(() => () => { cmdGen.current++; }, []);
-  return <div className="flex items-center gap-2 rounded-s border border-edge bg-surface-0 px-3 py-2">
-    <code className="min-w-0 flex-1 break-all font-mono text-caption">{command}</code>
+  return <div className="flex flex-wrap items-center gap-2 rounded-s border border-edge bg-surface-0 px-3 py-2">
+    <code className="min-w-0 flex-[1_1_12rem] wrap-anywhere font-mono text-caption">{command}</code>
     <Button size="sm" onClick={() => { const gen = cmdGen.current; void copyOrSay(command).then((ok) => { if (ok && cmdGen.current === gen) setCopied(true); }); }}><Icon name="copy" className="size-3.5" />{copied ? t('trust-copied') : t('trust-copy')}</Button>
   </div>;
 }
 
 // ADR-0061: another device of this person that the machine trusts can approve this one; asking puts a card on that device.
-export function AskApproval({ ask }: { ask: () => Promise<boolean> }) {
+export function AskApproval({ ask, goesOn }: { ask: () => Promise<boolean>; goesOn?: boolean }) {
   const [state, setState] = useState<'idle' | 'busy' | 'asked' | 'failed' | 'uncertain'>('idle');
   const askGen = useRef(0);
   const busyRef = useRef(false);
   useEffect(() => { askGen.current++; busyRef.current = false; setState('idle'); }, [ask]);
   useEffect(() => () => { askGen.current++; busyRef.current = false; }, []);
   return <div className="flex flex-wrap items-center gap-2">
-    <Button variant="primary" disabled={state === 'busy' || state === 'asked'}
+    <Button variant="primary" className="h-auto min-h-8 max-w-full py-1 whitespace-normal wrap-anywhere" disabled={state === 'busy' || state === 'asked'}
       onClick={() => {
         if (busyRef.current) return;
         busyRef.current = true;
@@ -48,23 +50,36 @@ export function AskApproval({ ask }: { ask: () => Promise<boolean> }) {
           () => { if (askGen.current === gen) setState('uncertain'); },
         ).finally(() => { if (askGen.current === gen) busyRef.current = false; });
       }}>{t('trust-ask')}</Button>
-    {state === 'asked' && <span role="status" className="text-body text-muted">{t('trust-asked')}</span>}
+    {state === 'asked' && <span role="status" className="text-body text-muted">{t(goesOn ? 'trust-asked-goes-on' : 'trust-asked')}</span>}
     {(state === 'failed' || state === 'uncertain') && <span role="alert" className="text-body text-danger">{t(state === 'failed' ? 'device-ask-failed' : 'device-ask-uncertain')}</span>}
   </div>;
 }
 
 /** Untrusted-device guidance shared by StartAgent and approval cards (t-6194). */
-export function TrustHint({ machine, os, binary, fingerprint, askApproval, variant = 'start' }: TrustHintProps) {
+export function TrustHint({ machine, os, binary, fingerprint, askApproval, variant = 'start', goesOn }: TrustHintProps) {
   const member = useContext(MemberStartTrust);
   const [wholePath, setWholePath] = useState(false);
   useEffect(() => { setWholePath(false); }, [binary]);
+  // t-19122: the first start in a new browser meets this once for each machine: a step to take, not an error. Only its title interrupts.
+  const print = <p className="m-0 text-caption text-muted">{t('trust-print')} {fingerprint
+    ? <code className="font-mono text-ink" data-trust-fingerprint="">{fingerprint}</code> : t('trust-print-settings')}</p>;
+  const after = t(goesOn ? 'trust-goes-on' : 'trust-choose-again', { machine });
+  const way = 'grid min-w-0 grid-cols-1 justify-items-start gap-1.5 border-t border-edge pt-2.5';
+  const device = askApproval && <div className={way} data-trust-way="device">
+    <strong className="text-ink">{t('trust-way-device')}</strong>
+    <p className="m-0">{t('trust-way-device-line', { machine })}</p>
+    <AskApproval ask={askApproval} goesOn={goesOn} />
+  </div>;
   if (member && variant === 'start') {
-    return <>
-      <p role="alert" className="m-0 text-danger">{t('trust-hint-member', { machine })}</p>
-      {askApproval && <AskApproval ask={askApproval} />}
-    </>;
+    return <Callout icon="lock" title={<span role="alert">{t('trust-member-title', { machine })}</span>}>
+      <div className="grid grid-cols-1 gap-2.5" data-trust-step="member">
+        <p className="m-0">{t('trust-member-line', { machine })} {after}</p>
+        {print}
+        {device}
+      </div>
+    </Callout>;
   }
-  const prefix = variant === 'approval' ? 'approval-trust-hint' : 'trust-hint';
+  const prefix = variant === 'approval' ? 'approval-trust-hint' : 'trust-way-command-line';
   const detailHint = binary
     ? isBareName(binary)
       ? t(`${prefix}-file`, { machine, file: binary })
@@ -88,12 +103,19 @@ export function TrustHint({ machine, os, binary, fingerprint, askApproval, varia
       </details>
     </>;
   }
-  return <>
-    <p role="alert" className="m-0 text-danger">{detailHint}</p>
-    {wholePathToggle}
-    {askApproval && <AskApproval ask={askApproval} />}
-    <TrustCommand command={trustCommand(binary, os)} />
-  </>;
+  return <Callout icon="lock" title={<span role="alert">{t('trust-title', { machine })}</span>}>
+    <div className="grid grid-cols-1 gap-2.5" data-trust-step="start">
+      <p className="m-0">{t('trust-why')} {after}</p>
+      {print}
+      <div className={way} data-trust-way="command">
+        {askApproval && <strong className="text-ink">{t('trust-way-command', { machine })}</strong>}
+        <p className="m-0">{detailHint}</p>
+        {wholePathToggle}
+        <div className="w-full"><TrustCommand command={trustCommand(binary, os)} /></div>
+      </div>
+      {device}
+    </div>
+  </Callout>;
 }
 
 const ApprovalTrustContext = createContext<ReadonlyMap<string, TrustHintProps> | undefined>(undefined);

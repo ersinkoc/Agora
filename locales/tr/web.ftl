@@ -309,6 +309,7 @@ signin-ask = Sahibinden bu tarayıcıyı onaylamasını isteyin
 signin-ask-too-many = Çok fazla istek bekliyor. Bir dakika sonra yeniden deneyin.
 trust-ask = Başka bir cihazdan onay iste
 trust-asked = İstendi. Bu tarayıcıyı o makinenin güvendiği bir cihazda onaylayın, sonra yeniden başlatın.
+trust-asked-goes-on = İstendi. Bu tarayıcıyı orada onaylayın; bu pencere kendiliğinden devam eder.
 
 signin-title = Agora’nıza giriş yapın
 signin-locked = Kilitlendi. Ajanlar çalışmaya devam ediyor.
@@ -1535,18 +1536,27 @@ closed-forget-general = Agora'nız onu kaldırmadı. Yeniden deneyin.
 closed-forget-not-removed = Kaldırılmadı.
 closed-forget-uncertain = Kaldırılmış olabilir: listeye bakın.
 
-# t-935: changed with the English text; needs a native read.
-trust-hint = { $machine }, ajan başlatmadan önce bu tarayıcıya bir kez güvenmeli; böylece orada yalnızca kendi cihazlarınız program başlatabilir. { $machine } üzerinde bir terminalde bu komutu çalıştırın, gösterdiği parmak izinin Ayarlar > Cihazlar ve güven altındakiyle aynı olduğunu kontrol edin ve y yazın. Sonra klasörü yeniden seçin:
-# t-935: changed with the English text; needs a native read.
-trust-hint-binary = { $machine }, ajan başlatmadan önce bu tarayıcıya bir kez güvenmeli; böylece orada yalnızca kendi cihazlarınız program başlatabilir. Agora orada PATH üzerinde olmayan { $where } konumundan çalışıyor: o klasörde bir terminalde (Windows'ta PowerShell) bu komutu çalıştırın, parmak izinin Ayarlar > Cihazlar ve güven altındakiyle aynı olduğunu kontrol edin ve y yazın. Sonra klasörü yeniden seçin:
-# t-935: changed with the English text; needs a native read.
-trust-hint-file = { $machine }, ajan başlatmadan önce bu tarayıcıya bir kez güvenmeli; böylece orada yalnızca kendi cihazlarınız program başlatabilir. Oradaki Agora programı ({ $file }) PATH üzerinde değil: o dosyanın bulunduğu klasörde bir terminalde (Windows'ta PowerShell) bu komutu çalıştırın, parmak izinin Ayarlar > Cihazlar ve güven altındakiyle aynı olduğunu kontrol edin ve y yazın. Sonra klasörü yeniden seçin:
 approval-trust-short = { $machine } henüz bu tarayıcıya güvenmiyor. Bunu { $machine } üzerinde çalıştırın, sonra yeniden yanıtlayın.
 trust-how = Nasıl?
 approval-trust-hint = { $machine }, bu tarayıcıdan gelen yanıtları kabul etmeden önce ona bir kez güvenmeli; böylece orada yalnızca kendi cihazlarınız istekleri yanıtlayabilir. { $machine } üzerinde bir terminalde bu komutu çalıştırın, gösterdiği parmak izinin Ayarlar > Cihazlar ve güven altındakiyle aynı olduğunu kontrol edin ve y yazın. Sonra isteği yeniden yanıtlayın:
 approval-trust-hint-binary = { $machine }, bu tarayıcıdan gelen yanıtları kabul etmeden önce ona bir kez güvenmeli; böylece orada yalnızca kendi cihazlarınız istekleri yanıtlayabilir. Agora orada PATH üzerinde olmayan { $where } konumundan çalışıyor: o klasörde bir terminalde (Windows'ta PowerShell) bu komutu çalıştırın, parmak izinin Ayarlar > Cihazlar ve güven altındakiyle aynı olduğunu kontrol edin ve y yazın. Sonra isteği yeniden yanıtlayın:
 approval-trust-hint-file = { $machine }, bu tarayıcıdan gelen yanıtları kabul etmeden önce ona bir kez güvenmeli; böylece orada yalnızca kendi cihazlarınız istekleri yanıtlayabilir. Oradaki Agora programı ({ $file }) PATH üzerinde değil: o dosyanın bulunduğu klasörde bir terminalde (Windows'ta PowerShell) bu komutu çalıştırın, parmak izinin Ayarlar > Cihazlar ve güven altındakiyle aynı olduğunu kontrol edin ve y yazın. Sonra isteği yeniden yanıtlayın:
-trust-hint-member = Bu tarayıcının parmak izini Ayarlar > Cihazlar ve güven bölümünden alıp { $machine } makinesinin sahibiyle paylaşın. Makine sahibi bu tarayıcıya güvendikten sonra klasörü yeniden seçin.
+# t-19122: bir makinedeki ilk başlatmadan önceki tek adım.
+trust-title = { $machine }, ajan başlatmadan önce bu tarayıcıya bir kez güvenmeli
+trust-why = Böylece orada yalnızca kendi cihazlarınız program başlatabilir.
+trust-goes-on = { $machine } bu tarayıcıya güvenince bu pencere kendiliğinden devam eder.
+trust-choose-again = { $machine } bu tarayıcıya güvenince burada yeniden deneyin.
+trust-now = { $machine } artık bu tarayıcıya güveniyor. Ajanı başlatabilirsiniz.
+trust-print = Bu tarayıcının parmak izi:
+trust-print-settings = Ayarlar > Cihazlar ve güven altında
+trust-way-command = { $machine } üzerinde
+trust-way-command-line = { $machine } üzerinde bir terminalde bu komutu çalıştırın, gösterdiği parmak izinin bu tarayıcınınki olduğunu kontrol edin ve y yazın:
+trust-way-command-line-binary = Agora { $machine } üzerinde, PATH'te olmayan { $where } konumundan çalışıyor. O klasörde bir terminalde (Windows'ta PowerShell) bu komutu çalıştırın, gösterdiği parmak izinin bu tarayıcınınki olduğunu kontrol edin ve y yazın:
+trust-way-command-line-file = { $machine } üzerindeki Agora programı ({ $file }) PATH'te değil. O dosyanın bulunduğu klasörde bir terminalde (Windows'ta PowerShell) bu komutu çalıştırın, gösterdiği parmak izinin bu tarayıcınınki olduğunu kontrol edin ve y yazın:
+trust-way-device = Ya da başka bir cihazınızda
+trust-way-device-line = { $machine } makinesinin güvendiği bir cihazınız bu tarayıcıyı onaylayabilir. O cihaz bir parmak izi gösterir: yalnızca bu tarayıcınınkiyse onaylayın.
+trust-member-title = { $machine } makinesinin sahibi bu tarayıcıya bir kez güvenmeli
+trust-member-line = Ona bu tarayıcının parmak izini gönderin.
 trust-show-path = Yolun tamamını göster
 trust-copy = Kopyala
 trust-copied = Kopyalandı

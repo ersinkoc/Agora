@@ -1511,12 +1511,13 @@ export function App() {
       machines: list.map((m) => ({ id: m.id, name: m.name })), send: (agent, task) => giveTask(api.command, agent, task),
       tasksFor: (agent, max) => tasksForAgent(boardList, agent, new Set(list.filter((m) => m.online).map((m) => m.id)), max),
       start: {
-        projects: projectChoices(live), machines: list, trust: device ? { id: device.id, key: device.publicKeyHex } : undefined,
+        projects: projectChoices(live), machines: list, trust: device ? { id: device.id, key: device.publicKeyHex, fingerprint: deviceFingerprint } : undefined,
+        trustedOn: device ? (node) => live.trusted?.get(node)?.includes(device.id) : undefined,
         askApproval: device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined,
         loadKinds, loadAccounts, inspect: inspectDirectory, list: listDirectory, launch: launchAgent,
       },
     };
-  }, [hub, api, live, changes, agents, device, mine, askApproval, loadKinds, loadAccounts, inspectDirectory, listDirectory, launchAgent, boardList]);
+  }, [hub, api, live, changes, agents, device, deviceFingerprint, mine, askApproval, loadKinds, loadAccounts, inspectDirectory, listDirectory, launchAgent, boardList]);
   // Add a project to the left list (t-2306): where this window may start agents; a viewer gets none. The development page adds demo folders.
   const projectAdding = useMemo<ProjectAdding | undefined>(() => {
     if (hub && api && live && changes) return { machines: machines(live), known: projectChoices(live), inspect: inspectDirectory, list: listDirectory, ...(role === 'owner' ? { forgetFolder } : {}) };
@@ -2047,7 +2048,7 @@ export function App() {
     loadKinds={async () => DEMO_KINDS}
     loadAccounts={async (node) => { const accounts = loadedDemo().demoAccounts; rememberAccounts(node, accounts); return accounts; }}
     loadSessions={async (_n, _p, kind) => demoSessionsOf(kind)} onOpenAgent={openStartedAgent}
-    list={demoListOn} inspect={async (_n, path) => demoInspect(path)} onStart={async () => { setStarting(false); return undefined; }} onClose={() => setStarting(false)} /> : starting && live ? <StartAgent prompts={sharedSource} initialNode={starting ? starting.node : undefined} initialPath={starting ? starting.path : undefined} initialKind={starting ? starting.kind : undefined} ready={starting ? starting.ready : undefined} again={starting ? starting.again : undefined} onAddAgent={addAgent} trust={device ? { id: device.id, key: device.publicKeyHex } : undefined}
+    list={demoListOn} inspect={async (_n, path) => demoInspect(path)} onStart={async () => { setStarting(false); return undefined; }} onClose={() => setStarting(false)} /> : starting && live ? <StartAgent prompts={sharedSource} initialNode={starting ? starting.node : undefined} initialPath={starting ? starting.path : undefined} initialKind={starting ? starting.kind : undefined} ready={starting ? starting.ready : undefined} again={starting ? starting.again : undefined} onAddAgent={addAgent} trust={device ? { id: device.id, key: device.publicKeyHex, fingerprint: deviceFingerprint } : undefined} trustedOn={device ? (node) => live.trusted?.get(node)?.includes(device.id) : undefined}
     askApproval={device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined} projects={projectChoices(live)} machines={machines(live)} inspect={inspectDirectory} list={listDirectory} folders={folderActions} forgetFolder={role === 'owner' ? forgetFolder : undefined} loadKinds={loadKinds} loadAccounts={loadAccounts} loadSessions={loadAgentSessions} onOpenAgent={openStartedAgent} onStart={startAgent} onClose={() => setStarting(false)} /> : undefined;
 
   // Served by the hub (a production build) and not signed in: ask for the code. Development keeps the demo data.

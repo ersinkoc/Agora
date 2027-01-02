@@ -25,7 +25,8 @@ import { instructionWaiting, readyStarted, useInstructionVersion } from '../read
 export interface StartForTask {
   projects: readonly ProjectChoice[];
   machines: readonly MachineModel[];
-  trust?: { id: string; key: string };
+  trust?: { id: string; key: string; fingerprint?: string };
+  trustedOn?: (node: string) => boolean | undefined;
   askApproval?: { can: (node: string) => boolean; ask: () => Promise<boolean> };
   loadKinds: (node: string) => Promise<KindChoice[]>;
   // ADR-0134 decision 4 (M3.10): the owner's window only.
@@ -327,7 +328,7 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
   if (step.at === 'start' && starter) {
     const ready = step.ready;
     const projects = starter.projects.filter((p) => sameProject(p.projectId, task.projectId) && (!task.writer || p.node === task.writer) && offersGive(p.node));
-    return <StartAgent projects={projects} machines={starter.machines.filter((m) => (!task.writer || m.id === task.writer) && offersGive(m.id))} trust={starter.trust} askApproval={starter.askApproval} loadKinds={starter.loadKinds} loadAccounts={starter.loadAccounts} inspect={starter.inspect} list={starter.list}
+    return <StartAgent projects={projects} machines={starter.machines.filter((m) => (!task.writer || m.id === task.writer) && offersGive(m.id))} trust={starter.trust} trustedOn={starter.trustedOn} askApproval={starter.askApproval} loadKinds={starter.loadKinds} loadAccounts={starter.loadAccounts} inspect={starter.inspect} list={starter.list}
       forTask={{ projectId: task.projectId, project: plain(task.project, FULL), title: plain(task.title, TITLE_MAX) || t('board-task-untitled') }}
       ready={ready} onAddAgent={addAgent}
       onStart={async (node, info, kind, separate, acceptIdentityChange, launch, first) => {
