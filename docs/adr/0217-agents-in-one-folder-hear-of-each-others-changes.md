@@ -4,7 +4,8 @@ Date: 2027-01-01
 Task: t-19335
 
 The maintainer's wish (2027-01-01): several agents work at once in one folder without worktrees. An agent that holds a file in its
-context should learn that another has just changed it, and agents should get used to looking at the difference. Nothing here is built.
+context should learn that another has just changed it, and agents should get used to looking at the difference. Later the same evening: Agora
+could also keep track, through the hooks, of the files each agent last read and changed. Nothing here is built.
 
 Builds on [ADR-0052](0052-agents-run-in-selected-directories.md) (a shared folder's changes belong to the folder),
 [ADR-0118](0118-a-terminal-agent-can-report-its-own-state-through-its-mesh-socket.md) (hooks report to the node),
@@ -14,7 +15,8 @@ Builds on [ADR-0052](0052-agents-run-in-selected-directories.md) (a shared folde
 model's context, never another agent's text. Here file names stand in the line, and another agent chooses a file's name. Decision 5 says
 which names may; the threat model gets a row for it.
 
-**Two steps, each with its own yes.** Step one only *tells*. Step two would *refuse an edit once*; this ADR advises against building it now.
+**Three steps, each with its own yes.** Step one *tells* the agents, and lets them ask who was on a file. Step two would *refuse an edit once*; this
+ADR advises against building it now. Step three *shows the person* each agent's last files; it needs a change of the protocol.
 
 ## Context
 
@@ -53,26 +55,41 @@ command, and decision 3 rests on looking at the folder.
 
 ### What a hook costs
 
-Agora 0.3.114, 200 calls each on gmktec; WHITE is a first try with 5 calls on a busy machine:
+Agora 0.3.114, 2027-01-01, no build of ours beside it; 200 calls for each hook row, 40 looks for each folder row; median / p95 in ms. WHITE was
+not empty: other programs kept about 40 % of its processors busy.
 
-| | gmktec (Linux), median / p95 | WHITE (Windows), try |
-|---|---|---|
-| The hook before a call | 2.7 / 3.6 ms | 115 ms |
-| The hook after a call | 2.8 / 3.6 ms | 127 ms |
-| The hook when no node answers | 2.5 / 3.3 ms | 93 ms |
-| `git status` with new files, 9,756 tracked | 17.5 / 20.7 ms | 74 ms |
+| | Linux (gmktec) | macOS (Mac) | Windows (WHITE) |
+|---|---|---|---|
+| The hook before a call | 2.7 / 3.6 | 6.3 / 7.3 | 118 / 197 |
+| The hook after a call | 2.8 / 3.6 | 6.2 / 7.2 | 119 / 160 |
+| The hook when no node answers | 2.5 / 3.3 | 6.2 / 7.1 | 93 / 134 |
+| `git status` with new files, about 9,700 tracked | 17.5 / 20.7 | 24.4 / 25.9 | 74 / 122 |
+| A walk by changed times (in Python) | 37 / 42 | 24 / 30 | 26 / 37 |
 
-Nearly all of it is starting processes, and **it is paid today already**. Step one starts none beside them.
-**OPEN:** WHITE at rest, macOS, and each system beside a running build.
+Nearly all of a hook's cost is starting processes, and **it is paid today already**. Step one starts none beside them. On Windows a walk is the
+cheaper look at the folder, on Linux `git status` is; the build chooses by measuring.
+Two cheaper ways were tried on Windows with Claude Code 2.1.358, one run each, for behaviour and not for time. Its **direct form** (a program with
+its arguments, no shell) gets every argument unchanged; without the shell the report takes 70 ms here, not 118. A hook can also go **over the
+run's own MCP line**, with no program start at all, and what it answers reaches the model before and after a tool call. That needs a short
+timeout, because a server that hangs holds the agent, and it is its own decision: a Proposed amendment to ADR-0118. Step one works with either.
+**OPEN:** the same beside a running build.
 
 ## Decision, step one: tell
 
 1. **Where.** A folder in which two or more agents run on one node. The key is the real path of the checkout: a worktree, or the same
    project on another machine, is another folder, and Git is where those meet. An agent alone in its folder costs nothing new.
 
-2. **Which files an agent knows.** The node keeps for each session the paths it has met, with a fingerprint of each file at that moment:
+2. **Which files an agent knows.** The node keeps for each session the paths it has met, with a fingerprint of each file at that moment, **when it last
+   read it and when it last changed it**:
    - the path a file tool names (Claude Code `file_path`, `notebook_path`; every path of a Codex patch, both names of a move);
    - a path *named in a shell command*, when it is a file in the folder. A guess, and a harmless one: if wrong, one line too many.
+
+   Read or changed is known from a file tool. From a command it is not: `sed -n` reads and `sed -i` writes. There the path counts as *named*, and
+   as *changed* only when a look (decision 3) finds the file changed in that time and no other agent named it.
+
+   From a command only simple file names count, quoted or not, taken against the tool's own folder. Anything with a variable, a pattern or code in
+   it is passed over, nothing is ever run to find out, and a path whose place cannot be told for sure is left out (on Windows also short names,
+   `C:name` and network paths). A cut or broken input gives no path at all.
 
    The hook's own process takes the paths out. **Only the tool's name and at most 32 paths go to the node, never content or a command,
    and none of it is logged.** A file met only by searching a folder (`grep -r`) is missed. A helper (subagent) counts as its session.
@@ -124,7 +141,11 @@ Nearly all of it is starting processes, and **it is paid today already**. Step o
    - With one `path`: its difference to HEAD, at most 16 KiB. The answer says that it is the difference to HEAD and that **the caller's own
      uncommitted changes are in it too**. If HEAD moved since the last answer, it names the two commits, so a committed change is not
      missed. Agora keeps no copy of any earlier content.
-   - The session's mark moves only when an answer was given.
+   - **Who was on it: `folder_changes { path, who: true }`.** A mode, not a tool of its own. From memory, without a look at the disk: for each
+     running agent of this folder that met the file, its id and when it last read, changed or only named it. Names and times, never content,
+     under the same rules for confined runs and secret names as above. The answer always says since when the node has known anything, so that an
+     empty one is not taken for "nobody".
+   - The session's mark moves only when an answer was given (`who` moves nothing).
 
 8. **Habit.** The line comes at the moment of the change and names the tool; that does the work. The mesh instructions only explain it.
 
@@ -152,8 +173,8 @@ Nearly all of it is starting processes, and **it is paid today already**. Step o
   marked as data, cut and plain. A false report can cause a needless line or keep one back; it can stop nobody.
 - **Codex asks for no new review of its hooks:** the commands stay the same, the new words travel in the run's environment as the tool's name
   does today.
-- **Large inputs.** The hook reads at most 64 KiB of its input, and a cut input gives no path. Writing a large file is such a case, so the path
-  must be found without reading the whole input as one JSON value.
+- **Large inputs.** The hook reads at most 64 KiB of its input today, and a cut input gives no path. Writing a large file is such a case, so the
+  limit goes up (4 MiB proposed, measured first). A longer input still gives none: no name is ever guessed from a piece.
 
 ## Decision, step two: refuse once (not proposed for building now)
 
@@ -167,6 +188,24 @@ says that a hook of ours never blocks a tool. That would be a question of its ow
 **Why not now.** Claude Code and Codex stop the dangerous case themselves, as far as tried. A refusal costs a turn each time, reaches no shell
 write, and this rule of ADR-0118 protects people from us. Step one's counts will show whether anything is left for it to do.
 
+## Decision, step three: the person sees it too (its own yes)
+
+- **On an agent's page:** its last files, at most 20, each with *read*, *changed* or *named* and how long ago.
+- **On an open file:** who was on it last, as in "agent-14 changed it 3 min ago; agent-5 read it 20 min ago".
+
+The window has neither today, and the node sends neither. It needs **a new request and its answer under `schema/`** with a capability of its own; an
+older node then shows nothing in that place. The window asks when a person opens the page, and nothing is pushed for every tool call, which
+would be tens of messages in an hour for each agent. **The hub passes the answer on and keeps none of it**, yet file names do go through it then, as
+they do today when a person looks at a folder's changes. Who may look at the folder's files may see this, nobody else. It comes after step one
+has been in use, and the schema lines are written and shown to the maintainer first.
+
+## What the list cannot know
+
+- A file met only by searching (`grep -r`, a build, a test), or by a path put together with a variable or a pattern.
+- Anything of an agent without our hooks: it is missing from the list, which is not the same as "did not touch it".
+- Anything before a restart of the node, or before a session was resumed, cleared or compacted.
+- Whether an agent still has the file in mind, or only once saw its name.
+
 ## What this does not solve
 
 - One build folder and one Git index: builds still wait for each other, and a commit can still take another's staged file.
@@ -178,13 +217,14 @@ Who needs to be safe from these still takes a worktree.
 
 ## What changes where
 
-Node, the `agora agent report` command, two manifests, one mesh tool and its spec, the threat model. **Nothing under `schema/`, nothing on the
-hub, nothing in the window.** An older node simply does not say the line.
+Step one: node, the `agora agent report` command, two manifests, one mesh tool and its spec, the threat model. **Nothing under `schema/`, nothing
+on the hub, nothing in the window.** An older node simply does not say the line. Step three alone adds a request under `schema/`, its way
+through the hub and two places in the window.
 
 ## Alternatives
 
 - **Refuse whenever another holds the file.** Two agents can lock each other out, and one that stops at its plan limit keeps the file.
-- **A `git status` before and after every command.** It costs each call a look, 74 ms in the try on Windows, and with four agents it still
+- **A `git status` before and after every command.** It costs each call a look, 74 ms on Windows, and with four agents it still
   cannot say who.
 - **A file watcher of the operating system.** Quicker to notice, but one more part for each system, with its own limits, and it cannot say who
   either. To be looked at again if 5 s proves too slow.
@@ -195,15 +235,17 @@ hub, nothing in the window.** An older node simply does not say the line.
 
 0. Try, before any code: a line added at `PostToolUseFailure`; the missing numbers above.
 1. Paths from the hooks, what each session knows, the folder look. Nothing is said yet; the counts show how often something would be.
-2. `folder_changes`.
+2. `folder_changes`, with `who`.
 3. The line of decisions 5 and 6, and the switch.
 4. One week in the maintainer's own folder, then the counts go to the maintainer with a word on step two.
+5. Step three, on its own yes and after its schema lines were seen.
 
 Later, apart from this: a hook without a shell (`args`), and perhaps without a process of its own (an `mcp_tool` hook), would save most of
-the cost on Windows. Read in the vendor's documentation, not tried (t-19338).
+the cost on Windows. Both were tried once for behaviour (t-19338, "What a hook costs").
 
 ## Questions for the maintainer
 
 1. Step one as above: may it be built?
 2. On by default in a folder with two or more agents? Recommended: on. A switch that is off teaches nobody, and step one can stop nobody.
 3. Step two waits for the counts of step one. Agreed? Recommended: yes.
+4. Step three, each agent's last files in the window: wanted after step one? Recommended: yes; its protocol lines are shown to you before any code.
