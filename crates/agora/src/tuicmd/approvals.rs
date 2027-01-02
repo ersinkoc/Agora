@@ -50,21 +50,7 @@ pub(super) fn approve_device(
             &[("fingerprint", Arg::Str(device.fingerprint()))],
         );
     };
-    let machines: Vec<String> = snapshot
-        .map(|s| {
-            s.nodes
-                .iter()
-                .filter(|n| n.trusted_device_ids.contains(&device.id))
-                .map(|n| {
-                    plain(if n.hostname.is_empty() {
-                        &n.node_id
-                    } else {
-                        &n.hostname
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let machines = vouching_machines(snapshot, &device.id);
     if machines.is_empty() {
         return say.text(key!("tui-device-cannot-vouch"), &[]);
     }
@@ -665,3 +651,16 @@ pub(super) const PROMPT: [&str; 1] = ["agent.prompt"];
 pub(super) const STOP: [&str; 1] = ["agent.stop"];
 /// ADR-0095: giving a board task to an agent (a grant for that agent, as the web window asks).
 pub(super) const GIVE: [&str; 1] = ["task.dispatch"];
+
+/// Names of the machines trusting `device_id` that a device-approval card lists (using the owner's `display_name` when set).
+pub(super) fn vouching_machines(snapshot: Option<&Snapshot>, device_id: &str) -> Vec<String> {
+    snapshot
+        .map(|s| {
+            s.nodes
+                .iter()
+                .filter(|n| n.trusted_device_ids.iter().any(|id| id == device_id))
+                .map(|n| plain(agora_tui::split::machine_name(n)))
+                .collect()
+        })
+        .unwrap_or_default()
+}

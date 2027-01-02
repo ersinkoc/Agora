@@ -7080,3 +7080,25 @@ mod unreachable_pane_tests {
         assert_eq!(pane_note(true, true, true), Some(PaneNote::Ended));
     }
 }
+
+#[cfg(test)]
+mod machine_name_tests {
+    use super::*;
+
+    /// The card for a new device names a machine by the owner's name for it, as every other place does.
+    #[test]
+    fn a_renamed_machine_vouches_under_its_new_name() {
+        let s = Snapshot {
+            nodes: vec![agora_protocol::v1::NodeSnapshot {
+                node_id: "n1".into(),
+                hostname: "ubuntu-01".into(),
+                display_name: "Build box".into(),
+                trusted_device_ids: vec!["dev-1".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(vouching_machines(Some(&s), "dev-1"), vec!["Build box"]);
+        assert!(vouching_machines(Some(&s), "dev-2").is_empty());
+    }
+}

@@ -2307,11 +2307,7 @@ fn clean_workspaces_of(
     const WAIT: Duration = Duration::from_secs(30);
     loop {
         let node = machines[at];
-        let name = if node.hostname.is_empty() {
-            &node.node_id
-        } else {
-            &node.hostname
-        };
+        let name = agora_tui::split::machine_name(node);
         let Some(auth) = device.authorize(
             &node.node_id,
             "workspaces",
