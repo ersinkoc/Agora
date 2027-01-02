@@ -4,8 +4,8 @@ use super::*;
 #[allow(clippy::expect_used)] // expect is allowed in tests
 mod memory_tests {
     use super::{
-        agent_readings, agents_memory, memory_moved, outliving_step, own_scope_of, AgentId,
-        ScopeMemo,
+        agent_readings, agents_memory, beside_scope, memory_moved, outliving_step, own_part,
+        own_scope_of, AgentId, ScopeMemo, Used,
     };
     use std::collections::{BTreeSet, HashMap};
 
@@ -123,7 +123,10 @@ mod memory_tests {
                             ));
                             argv.push("--".into());
                         }
-                        argv.extend(["sh", "-c", "sleep 600 & wait"].map(String::from));
+                        // Twenty processes each, as ADR-0197 measures.
+                        let many =
+                            "i=1; while [ $i -lt 20 ]; do sleep 600 & i=$((i+1)); done; wait";
+                        argv.extend(["sh", "-c", many].map(String::from));
                         std::process::Command::new(&argv[0])
                             .args(&argv[1..])
                             .spawn()
@@ -178,6 +181,204 @@ mod memory_tests {
                 );
             }
         }
+    }
+
+    /// t-19502: what short programs used, one after another, stays in the agent's CPU time after each ended: a build is thousands of them,
+    /// and the sum of the processes that live right now forgets every one.
+    #[test]
+    fn an_agents_cpu_time_keeps_what_its_ended_programs_used() {
+        if std::env::consts::OS == "windows" {
+            return; // There each agent's job object counts them.
+        }
+        let busy = "sh -c 'i=0; while [ $i -lt 150000 ]; do i=$((i+1)); done'";
+        let mut shell = std::process::Command::new("sh")
+            .args([
+                "-c",
+                &format!("{busy}; {busy}; {busy}; echo done; sleep 60; :"),
+            ])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        let pid = shell.id();
+        let mut line = String::new();
+        std::io::BufRead::read_line(
+            &mut std::io::BufReader::new(shell.stdout.take().expect("stdout")),
+            &mut line,
+        )
+        .expect("read");
+        let living: f64 = agora_platform::process_tree(pid)
+            .expect("tree")
+            .iter()
+            .filter_map(|p| agora_platform::process_stats(p.pid).ok())
+            .map(|s| s.cpu_seconds)
+            .sum();
+        let whole = agora_platform::process_cpu_usec(pid).expect("cpu");
+        let read = agent_readings(
+            &[(AgentId::new("agent-1"), pid)],
+            &mut HashMap::new(),
+            &mut crate::agent_resources::Sampler::default(),
+            0,
+        );
+        let _ = std::process::Command::new("pkill")
+            .args(["-P", &pid.to_string()])
+            .status();
+        let _ = shell.kill();
+        let _ = shell.wait();
+        assert_eq!(line, "done\n");
+        let living = (living * 1000.0) as u64;
+        let r = read[0].1;
+        assert!(whole / 1000 > living + 50, "{whole} µs, living {living} ms");
+        assert!(
+            r.cpu_ms + 10 >= whole / 1000,
+            "{r:?}: the three used {whole} µs, the living {living} ms"
+        );
+    }
+
+    /// t-19502: each job outside an agent's scope is compared with itself: one that ends takes nothing from what was counted, nor does it
+    /// hide what another used meanwhile.
+    #[test]
+    fn a_job_outside_the_scope_that_ends_hides_nothing() {
+        let jobs = |list: &[((u32, u64), u64)]| {
+            list.iter()
+                .map(|(k, used)| (*k, [(k.0, *used)].into()))
+                .collect()
+        };
+        let mut u = Used::default();
+        u.take(jobs(&[((10, 1), 5_000), ((20, 1), 300)]), |_| None);
+        assert_eq!(u.cpu_usec, 5_300);
+        u.take(jobs(&[((20, 1), 900)]), |_| None);
+        assert_eq!(u.cpu_usec, 5_900, "the long one ended, the other used 600");
+        u.take(jobs(&[]), |_| None);
+        assert_eq!(u.cpu_usec, 5_900);
+        u.take(jobs(&[((20, 7), 50)]), |_| None);
+        assert_eq!(u.cpu_usec, 5_950, "the same pid, another process");
+    }
+
+    /// t-19502: a process that ended is in its parent's time from then on and not counted again; one that outlived its parent leaves with
+    /// its past, and what the others used meanwhile still counts.
+    #[test]
+    fn a_process_that_leaves_its_part_neither_counts_twice_nor_hides_the_others() {
+        let part = |list: &[(u32, u64)]| [((1, 0), list.iter().copied().collect())].into();
+        let mut u = Used::default();
+        u.take(part(&[(1, 100), (2, 50), (3, 9_000)]), |_| None);
+        assert_eq!(u.cpu_usec, 9_150);
+        // 2 used 10 more, ended and was collected by 1, which used 5.
+        u.take(part(&[(1, 165), (3, 9_000)]), |_| None);
+        assert_eq!(u.cpu_usec, 9_165);
+        // 3 lives on elsewhere; 1 used 40.
+        u.take(part(&[(1, 205)]), |p| (p == 3).then_some(9_500));
+        assert_eq!(u.cpu_usec, 9_205);
+        // 4 comes, ends and is collected with 700; its pid is another program's by then.
+        u.take(part(&[(1, 205), (4, 600)]), |_| None);
+        u.take(part(&[(1, 905)]), |_| Some(3));
+        assert_eq!(u.cpu_usec, 9_905);
+    }
+
+    /// t-19502: a helper agent below another's process counts for itself alone.
+    #[test]
+    fn a_helper_agent_is_not_counted_for_the_agent_above_it() {
+        let p = |pid, ppid| agora_platform::ProcessInfo {
+            pid,
+            ppid,
+            name: String::new(),
+        };
+        let tree = || vec![p(1, 0), p(2, 1), p(3, 1), p(4, 3), p(5, 4), p(6, 2)];
+        let roots = [(AgentId::new("agent-1"), 1), (AgentId::new("agent-2"), 3)];
+        let pids = |root, tree| -> Vec<u32> {
+            own_part(tree, root, &roots).iter().map(|p| p.pid).collect()
+        };
+        assert_eq!(pids(1, tree()), [1, 2, 6]);
+        assert_eq!(pids(3, vec![p(3, 0), p(4, 3), p(5, 4)]), [3, 4, 5]);
+    }
+
+    /// t-19502, on a real user manager: a job the agent starts in a scope of its own is counted beside the agent's scope, its end takes
+    /// nothing back, and a process that ended in the agent's scope and was not collected is not counted a second time.
+    #[test]
+    fn a_job_in_a_scope_of_its_own_is_counted_beside_the_agents_scope() {
+        let manager = std::env::consts::OS == "linux"
+            && std::process::Command::new("systemctl")
+                .args(["--user", "is-system-running"])
+                .output()
+                .is_ok_and(|o| !o.stdout.is_empty());
+        if !manager {
+            return;
+        }
+        let me = std::process::id();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let unit = format!("agora-agent-1-{nanos}-{me}-1.scope");
+        let job = format!("agora-test-beside-{nanos}-{me}.scope");
+        let scoped = "systemd-run --user --scope --quiet --collect";
+        let busy = "i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done";
+        // `exec sleep` never collects the shell that was busy before it: that one stays dead in the agent's scope.
+        let script = format!(
+            "{scoped} --unit={job} sh -c '{busy}; echo job; exec sleep 60' & (({busy}) ; echo dead) & exec sleep 60"
+        );
+        let mut agent = std::process::Command::new("sh")
+            .args([
+                "-c",
+                &format!("exec {scoped} --unit={unit} sh -c \"$1\""),
+                "sh",
+                &script,
+            ])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        let root = agent.id();
+        let mut out = std::io::BufReader::new(agent.stdout.take().expect("stdout"));
+        let mut lines = [String::new(), String::new()];
+        for l in &mut lines {
+            std::io::BufRead::read_line(&mut out, l).expect("read");
+        }
+        lines.sort();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let roots = [(AgentId::new("agent-1"), root)];
+        let mut memos = HashMap::new();
+        let mut sampler = crate::agent_resources::Sampler::default();
+        let mut read = |at| agent_readings(&roots, &mut memos, &mut sampler, at)[0].1;
+        let usage = agora_platform::agent_scope_usage(root);
+        let with = read(0);
+        // A list of the scope's processes that lacks one (it started just after the list was read): its own word says where it stands.
+        let late = beside_scope(
+            agora_platform::process_tree(root).expect("tree"),
+            &BTreeSet::new(),
+            &unit,
+        );
+        let job_ms = late
+            .pids
+            .iter()
+            .filter_map(|p| agora_platform::process_cpu_usec(*p).ok())
+            .sum::<u64>()
+            / 1000;
+        let _ = std::process::Command::new("systemctl")
+            .args(["--user", "stop", &job])
+            .status();
+        let without = read(10_000);
+        let _ = std::process::Command::new("systemctl")
+            .args(["--user", "stop", &unit])
+            .status();
+        let _ = agent.wait();
+        assert_eq!(lines, ["dead\n", "job\n"]);
+        let usage = usage.expect("the agent's scope");
+        assert_eq!(usage.unit, unit);
+        let scope_ms = usage.cpu_usec / 1000;
+        assert_eq!(usage.pids, [root], "only the sleeping one lives there");
+        assert_eq!(with.processes, 2, "it and the job: {with:?}");
+        assert!(with.memory_bytes > usage.memory_bytes, "{with:?} {usage:?}");
+        let counted = scope_ms + job_ms;
+        assert!(job_ms > 50, "the job was busy: {job_ms} ms");
+        assert!(
+            with.cpu_ms.abs_diff(counted) <= 50,
+            "{with:?}: the scope {scope_ms} ms and the job {job_ms} ms, the dead one not a second time"
+        );
+        assert_eq!(
+            (late.pids.len(), late.pids.contains(&root)),
+            (1, false),
+            "the job alone: {late:?}, the agent {root}"
+        );
+        assert_eq!(without.processes, 1, "{without:?}");
+        assert!(without.cpu_ms >= with.cpu_ms, "{without:?} after {with:?}");
     }
 
     /// ADR-0197: a scope is an agent's own only when this node named it for that agent; the scope of an agent the node itself runs in

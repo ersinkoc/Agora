@@ -300,6 +300,16 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   section 1's cached walk** (t-11530, the build note after the Windows one).
   **`children` stays empty for now**: a child's age needs a start time in seconds, which only Linux's reading gives; it comes with the
   window's step, per system.
+- **Step 2, what ended and what stands outside the scope** (t-19502, 2027-01-02): two things the reading above left out, so an agent that
+  built or ran tests read as nearly idle. (1) Where the process table is walked (an agent that outlived an update, macOS, Linux without a
+  user manager), a member's CPU time now includes that of the processes below it that ended and were collected
+  (`agora_platform::process_cpu_usec`): one core filled by programs of 1.5 s read as 3 to 17 permille instead of 83. A part whose
+  own parent ended leaves the tree with all it used; that is no fall of the others' use (`daemon::workers::Used`). (2) What an agent starts in a scope of its own is in its
+  tree and not in its scope. It is counted beside the scope (CPU, memory, processes), each such job compared with itself, so the end of one
+  hides neither the scope's use nor another job's; its use since the last reading is lost with its end. Such a
+  job whose starter ends leaves the tree and is counted by nobody from then on, though it runs on; a plain background process stays in the
+  scope's count. So the table is now read at every
+  round where a scope is. A process at or below another agent's own counts for that agent alone.
 - **Section 1 on Windows: each agent is read from its own job, held agents too** (t-11529; agent-224 and agent-249 agreed this on
   2026-12-19). Section 1 says Windows reads the job object "which Agora already makes for each agent it runs itself". For a held agent
   (ADR-0079, the default since 0.3.45) the holder makes that job, so the node has no handle to it. Keeping a copy in the node would

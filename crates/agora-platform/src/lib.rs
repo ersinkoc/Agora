@@ -1454,6 +1454,21 @@ pub fn agent_scope_usage(pid: u32) -> Option<ScopeUsage> {
     }
 }
 
+/// t-19502: whether process `pid` stands in the scope `unit` or in a group below it, by the system's own word for that one process:
+/// the scope's list leaves out one that started since, one in a group below and one that ended and was not collected yet. `None` where the process is
+/// gone or the system has no such groups.
+pub fn stands_in_scope(pid: u32, unit: &str) -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::stands_in_scope(pid, unit)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (pid, unit);
+        None
+    }
+}
+
 /// t-11702: an agent's own scope on Linux, as [`agent_scope_named`] found it: its cgroup folder and its unit name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentScope {

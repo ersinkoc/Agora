@@ -63,14 +63,16 @@ pub(super) fn agents_memory(roots: &[u32]) -> u64 {
 /// ADR-0197 (t-11275): one reading of what each running agent uses, from `roots` (each agent's own process). An agent in a scope of its
 /// own (Linux with a user manager) is read from its cgroup, and one on Windows from the job Agora made for it (t-11529); both also hold
 /// the processes that left its tree. Any other is read from one
-/// reading of the process table walked from its process, each member's CPU time and memory summed. An agent whose process cannot be
-/// read is left out. A scope counts as the agent's own only when this node named it for that agent (`own_scope_of`): a node that
-/// itself runs in an agent's scope (a test, an agent's own node) never reads that scope as each of its agents'.
+/// reading of the process table walked from its process, each member's CPU time and memory summed; the CPU time with that of the
+/// processes below it that ended and were collected, or a build, which is thousands of short programs, would read as next to nothing
+/// (t-19502, [`Used`]). An agent whose process cannot be read is left out. A scope counts as the agent's own only
+/// when this node named it for that agent (`own_scope_of`): a node that itself runs in an agent's scope (a test, an agent's own node)
+/// never reads that scope as each of its agents'.
 ///
-/// Which of a scope's processes outlived the agent's tree needs the process table; `memos` keeps each scope's last answer, so the table
-/// is read only when a scope's processes are not the very same as at the last reading (one started, or one ended, whose children may
-/// have left the tree with it), or one was seen outside the tree only once ([`outliving_step`]). The memos of agents not in `roots` are
-/// dropped.
+/// What an agent starts in a scope of its own (`systemd-run --user --scope` with a memory limit) is in its tree and not in its scope, and
+/// is counted beside it ([`Used`], t-19502), so the process table is read at every round where a scope is. `memos` keeps each scope's
+/// last answers, for that and for which of its processes outlived the agent's tree ([`outliving_step`]). The memos of agents not in
+/// `roots` are dropped. A process at or below another agent's own counts for that agent alone, unless it stands in this one's scope.
 pub(super) fn agent_readings(
     roots: &[(AgentId, u32)],
     memos: &mut std::collections::HashMap<AgentId, ScopeMemo>,
@@ -115,14 +117,39 @@ pub(super) fn agent_readings(
         // counts commit, not memory in use, so it is left to the sampler).
         let own = agora_platform::agent_scope_usage(*root)
             .filter(|s| own_scope_of(&s.unit, agent.as_str(), std::process::id()))
-            .map(|s| (s.pids, s.cpu_usec, s.memory_bytes, s.memory_peak_bytes))
+            .map(|s| {
+                (
+                    Some(s.unit),
+                    s.pids,
+                    s.cpu_usec,
+                    s.memory_bytes,
+                    s.memory_peak_bytes,
+                )
+            })
             .or_else(|| {
                 agora_platform::agent_job_reading(*root)
-                    .map(|j| (j.pids, j.cpu_usec, j.memory_bytes, 0))
+                    .map(|j| (None, j.pids, j.cpu_usec, j.memory_bytes, 0))
             });
-        if let Some((members, cpu_usec, memory_bytes, memory_peak_bytes)) = own {
+        if let Some((unit, members, cpu_usec, memory_bytes, memory_peak_bytes)) = own {
             let pids: std::collections::BTreeSet<u32> = members.iter().copied().collect();
-            let (outliving, memo) = outliving_step(&pids, memos.get(agent), || {
+            let mut outside = memos
+                .get(agent)
+                .map(|m| m.outside.clone())
+                .unwrap_or_default();
+            let mut beside = Beside::default();
+            if let Some(unit) = &unit {
+                if let Some(Ok(tree)) = table
+                    .get_or_insert_with(|| agora_platform::ProcessTable::read().ok())
+                    .as_ref()
+                    .map(|t| t.tree(*root))
+                {
+                    beside = beside_scope(own_part(tree, *root, roots), &pids, unit);
+                    outside.take(std::mem::take(&mut beside.jobs), |pid| {
+                        agora_platform::process_cpu_usec(pid).ok()
+                    });
+                }
+            }
+            let (outliving, mut memo) = outliving_step(&pids, memos.get(agent), || {
                 let tree: std::collections::BTreeSet<u32> = table
                     .get_or_insert_with(|| agora_platform::ProcessTable::read().ok())
                     .as_ref()?
@@ -133,15 +160,21 @@ pub(super) fn agent_readings(
                     .collect();
                 (!tree.is_empty()).then_some(tree)
             });
+            let beside_cpu = outside.cpu_usec;
+            memo.outside = outside;
+            memo.walked = memos
+                .get(agent)
+                .map(|m| m.walked.clone())
+                .unwrap_or_default();
             memos.insert(agent.clone(), memo);
-            let kids = children(agent, *root, &mut pids.iter().copied());
+            let kids = children(agent, *root, &mut pids.iter().chain(&beside.pids).copied());
             out.push((
                 agent.clone(),
                 Reading {
-                    cpu_ms: cpu_usec / 1000,
-                    memory_bytes,
+                    cpu_ms: cpu_usec.saturating_add(beside_cpu) / 1000,
+                    memory_bytes: memory_bytes.saturating_add(beside.memory_bytes),
                     memory_peak_bytes,
-                    processes: u32::try_from(pids.len()).unwrap_or(u32::MAX),
+                    processes: u32::try_from(pids.len() + beside.pids.len()).unwrap_or(u32::MAX),
                     outliving,
                 },
                 kids,
@@ -155,18 +188,27 @@ pub(super) fn agent_readings(
         else {
             continue;
         };
+        let tree = own_part(tree, *root, roots);
         let mut r = Reading {
             processes: u32::try_from(tree.len()).unwrap_or(u32::MAX),
             ..Reading::default()
         };
         let kids = children(agent, *root, &mut tree.iter().map(|p| p.pid));
+        let mut members = Members::new();
         for p in tree {
             if let Ok(s) = agora_platform::process_stats(p.pid) {
                 r.memory_bytes = r.memory_bytes.saturating_add(s.rss_bytes);
-                // Seconds of CPU as the system counts them, to whole milliseconds.
-                r.cpu_ms = r.cpu_ms.saturating_add((s.cpu_seconds * 1000.0) as u64);
+            }
+            if let Ok(used) = agora_platform::process_cpu_usec(p.pid) {
+                members.insert(p.pid, used);
             }
         }
+        // Another process as the agent's own is another run: counted from its start.
+        let walked = &mut memos.entry(agent.clone()).or_default().walked;
+        walked.take([((*root, 0), members)].into(), |pid| {
+            agora_platform::process_cpu_usec(pid).ok()
+        });
+        r.cpu_ms = walked.cpu_usec / 1000;
         out.push((agent.clone(), r, kids));
     }
     out
@@ -179,6 +221,116 @@ pub(super) struct ScopeMemo {
     pub(super) pids: std::collections::BTreeSet<u32>,
     pub(super) confirmed: std::collections::BTreeSet<u32>,
     pub(super) pending: std::collections::BTreeSet<u32>,
+    /// What its processes outside the scope used.
+    pub(super) outside: Used,
+    /// What all its processes used at the readings where it had no scope of its own.
+    pub(super) walked: Used,
+}
+
+/// One part of an agent's processes, by its topmost one: the pid and its start, as pids are used again.
+pub(super) type PartKey = (u32, u64);
+
+/// The processes of a part, each with its CPU time so far, that of what ended below it and was collected included.
+pub(super) type Members = std::collections::BTreeMap<u32, u64>;
+
+/// What an agent's processes used that no scope counts (t-19502): all of them where it has none, else each job that stands outside its
+/// scope. Each part is compared with itself and the sum only grows: a job that ended takes its figures with it, and in one sum that fall
+/// would hide what the scope and the other jobs used meanwhile. What a job used since its last reading is lost with its end, as is one
+/// that ran wholly between two readings. A job beside the scope whose starter ends leaves the tree, and nobody counts it from then on
+/// though it runs on (`systemd-run --user --scope ... &` from a shell that then goes); a plain background process stays in the scope's
+/// count. A parent is read before its child, so a child that ends between the two is missing in that round and comes whole with its
+/// parent: what it used before counts twice, once.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(super) struct Used {
+    parts: std::collections::BTreeMap<PartKey, Members>,
+    pub(super) cpu_usec: u64,
+}
+
+impl Used {
+    /// Takes the parts found now. One not seen before counts from its start. `elsewhere` gives the CPU time of a process that is not in
+    /// its part any more, `None` when it ended: an ended one was collected, so its parent holds its time now; one that lives on (its
+    /// parent ended before it) took its past along, and that is no fall of the others'. A pid used again by then is a process with less
+    /// behind it than the one that ended.
+    pub(super) fn take(
+        &mut self,
+        now: std::collections::BTreeMap<PartKey, Members>,
+        elsewhere: impl Fn(u32) -> Option<u64>,
+    ) {
+        for (key, members) in &now {
+            let before: u64 = self.parts.get(key).map_or(0, |last| {
+                last.iter()
+                    .filter(|(pid, used)| {
+                        members.contains_key(pid) || elsewhere(**pid).is_none_or(|u| u < **used)
+                    })
+                    .map(|(_, used)| used)
+                    .sum()
+            });
+            let sum: u64 = members.values().sum();
+            self.cpu_usec = self.cpu_usec.saturating_add(sum.saturating_sub(before));
+        }
+        self.parts = now;
+    }
+}
+
+/// The processes of one agent outside its scope, at one reading.
+#[derive(Debug, Default)]
+pub(super) struct Beside {
+    pub(super) pids: Vec<u32>,
+    memory_bytes: u64,
+    jobs: std::collections::BTreeMap<PartKey, Members>,
+}
+
+/// Those of `tree` (parents before children) that stand in another scope than `unit`, whose processes are `inside`. One that is not
+/// among those says itself where it stands, as it may have started since they were read, or stand in a group below. One that does not say
+/// (it is gone) counts as inside, and a job whose topmost process ended and was not collected yet is over.
+pub(super) fn beside_scope(
+    tree: Vec<agora_platform::ProcessInfo>,
+    inside: &std::collections::BTreeSet<u32>,
+    unit: &str,
+) -> Beside {
+    let mut found = Beside::default();
+    let mut job_of: std::collections::HashMap<u32, PartKey> = std::collections::HashMap::new();
+    for p in tree {
+        if inside.contains(&p.pid) || agora_platform::stands_in_scope(p.pid, unit) != Some(false) {
+            continue;
+        }
+        let Some(job) = job_of
+            .get(&p.ppid)
+            .copied()
+            .or_else(|| Some((p.pid, agora_platform::process_start_time(p.pid)?)))
+        else {
+            continue;
+        };
+        job_of.insert(p.pid, job);
+        found.pids.push(p.pid);
+        found.memory_bytes = found
+            .memory_bytes
+            .saturating_add(agora_platform::process_stats(p.pid).map_or(0, |s| s.rss_bytes));
+        if let Ok(used) = agora_platform::process_cpu_usec(p.pid) {
+            found.jobs.entry(job).or_default().insert(p.pid, used);
+        }
+    }
+    found
+}
+
+/// `tree` (the one below `root`, parents before children) without the processes at or below another agent's own. Its whole time would
+/// come to the process that collects it when it ends; no agent Agora starts stands below another.
+pub(super) fn own_part(
+    tree: Vec<agora_platform::ProcessInfo>,
+    root: u32,
+    roots: &[(AgentId, u32)],
+) -> Vec<agora_platform::ProcessInfo> {
+    let mut others: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    tree.into_iter()
+        .filter(|p| {
+            let other = p.pid != root
+                && (others.contains(&p.ppid) || roots.iter().any(|(_, r)| *r == p.pid));
+            if other {
+                others.insert(p.pid);
+            }
+            !other
+        })
+        .collect()
 }
 
 /// How many of a scope's processes `pids` outlived the agent's tree, and the memo for the next reading. A process counts only once it
@@ -224,6 +376,8 @@ pub(super) fn outliving_step(
         },
         confirmed,
         pending,
+        outside: Used::default(),
+        walked: Used::default(),
     };
     (
         u32::try_from(memo.confirmed.len()).unwrap_or(u32::MAX),

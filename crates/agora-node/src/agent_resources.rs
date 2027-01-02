@@ -1,9 +1,9 @@
 //! ADR-0197 section 1 (t-11275): what each running agent uses on its machine, measured by the node off the hot paths and said when it
 //! moves (`AgentResources`, capability `agent.resources.v1`).
 //!
-//! The figures of one reading come from the agent's own scope on Linux (its cgroup: a few small files whatever its number of
-//! processes, and the processes that left its tree are still there), else from one reading of the machine's process table walked from
-//! the agent's own process (`agora_platform::ProcessTable`, never `process_tree` per agent: t-11228). This module only turns readings
+//! The figures of one reading come from the agent's own scope on Linux (its cgroup, where the processes that left its tree still are) and
+//! from what it started beside that scope, else from its own process and all below it; for both the machine's process table is read once a
+//! round and walked from each agent (`agora_platform::ProcessTable`, never `process_tree` per agent: t-11228). This module only turns readings
 //! into what is said: the CPU share since the previous reading, the highest memory seen, and whether a figure moved enough to say it.
 //! It does no I/O.
 

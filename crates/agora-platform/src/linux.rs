@@ -4029,6 +4029,13 @@ pub(crate) fn agent_scope_usage(pid: u32) -> Option<crate::ScopeUsage> {
     Some(usage)
 }
 
+/// [`crate::stands_in_scope`] on Linux, from `/proc/<pid>/cgroup`'s unified line.
+pub(crate) fn stands_in_scope(pid: u32, unit: &str) -> Option<bool> {
+    let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    let path = cgroup.lines().find_map(|l| l.strip_prefix("0::"))?.trim();
+    Some(path.split('/').any(|part| part == unit))
+}
+
 /// [`crate::agent_scope_named`] on Linux (t-11702): the scope `pid` runs in, only when it is the one a node named for `agent`
 /// (`agora-<agent>-<nanos>-<node pid>-<n>.scope`) under this user's own manager (`user@<uid>.service/app.slice`): never another
 /// agent's, a service or a shared unit.
