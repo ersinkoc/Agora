@@ -1,11 +1,14 @@
 // t-19508: a late part of the window brings a stylesheet of its own. One refused request for it left the part without its styles for the
 // rest of the visit (apps/web/src/net/lateStyles.ts asks again). Against the production web build and a disposable hub, each on a first visit:
 // 1. refused once, and refused three times with the hub's own 404: the Office has its styles, its link stands where it stood, nothing is said;
-// 2. the same after a mailto: link, which begins to leave the page and stays;
+// 2. the same after a mailto: link, which begins to leave the page and stays, and with one pressed while the stylesheet is on its way (WebKit
+//    drops the request then, by itself);
 // 3. refused while fetched ahead of its use (the stylesheet of a project's pages): it is there before anyone opens them;
 // 4. refused while the page really leaves: no error and no word on the next page;
 // 5. refused for good: a bounded number of requests, and once more when the hub is back after a restart;
-// 6. the hub has another build: the file is not asked for again, and the window says that Agora was updated.
+// 6. the hub has another build: the file is not asked for again, and the window says that Agora was updated;
+// 7. a terminal, which measures its letters and rows when it opens: refused once and three times, it has the columns, the rows, the size
+//    and the cursor's place of a visit without trouble.
 // PW_DIR=<playwright directory> AGORA_TEST_BINARY=<binary> node scripts/e2e-late-styles.mjs [screenshots directory]
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -15,15 +18,21 @@ import { collectPageErrors, nextBuild, root, startStack } from './browser-harnes
 const web = join(root, 'apps/web/dist');
 const shots = process.argv[2] ? resolve(process.argv[2]) : undefined;
 if (shots) mkdirSync(shots, { recursive: true });
-const OFFICE = /\/assets\/Office-[\w-]+\.css$/, PROJECT = /\/assets\/FlowBoard-[\w-]+\.css$/;
+const OFFICE = /\/assets\/Office-[\w-]+\.css$/, PROJECT = /\/assets\/FlowBoard-[\w-]+\.css$/, TERMINAL = /\/assets\/TerminalView-[\w-]+\.css$/;
+const webkit = process.env.E2E_ENGINE === 'webkit';
 const stack = await startStack();
 try {
-  const { page, origin } = stack;
+  const { page, origin, start } = stack;
   const context = page.context();
   const none = await context.request.get(`${origin}/assets/not-there.css`);
   assert.equal(none.status(), 404);
   const GONE = { status: 404, headers: none.headers(), body: await none.body() };
   const storageState = await context.storageState();
+  await start('Shell');
+  await page.locator('.xterm').first().waitFor();
+  const shell = new URL(page.url()).hash;
+  // A terminal has the size of the smallest window that shows it: this one shows it no more.
+  await page.goto('about:blank');
   const said = (p) => p.locator('[data-part-unavailable], [data-part-updated], [data-updated-notice]').count();
   /** The stylesheet links in order, each with its rules (0: it stands there without its styles). */
   const styles = (p) => p.evaluate(() => [...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => {
@@ -41,21 +50,27 @@ try {
     }
   };
   /** A first visit whose stylesheet `file` is refused as `refuse` says, `times` times. */
-  const visit = async (file, times, refuse = (r) => r.abort('failed')) => {
+  const visit = async (file, times, refuse = (r) => r.abort('failed'), hash = '#/') => {
     const own = await context.browser().newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 }, storageState });
     const p = await own.newPage(), v = { own, p, asked: 0, left: times, errors: [] };
     collectPageErrors(p, v.errors);
     await p.addInitScript(() => { window.addEventListener('beforeunload', () => { window.__began = true; }); });
     await p.route(file, (r) => { v.asked += 1; if (v.left <= 0) return r.continue(); v.left -= 1; return refuse(r); });
-    await p.goto(`${origin}/#/`);
-    await p.locator('.shell').waitFor();
+    await p.goto(`${origin}/${hash}`);
+    // An agent's own address shows its terminal alone, without the window's frame.
+    await p.locator(hash === '#/' ? '.shell' : '.xterm').first().waitFor();
     return v;
   };
+  // After the project's pages are fetched ahead: else their stylesheet stands now before the Office's and now after it.
   const openOffice = async (p) => {
+    await styled(p, PROJECT, 'the fetch ahead', 20000);
     await p.keyboard.press('Control+k');
     await p.locator('.palette input').fill('office');
     await p.locator('#palette-place-office').first().click();
   };
+  const mailto = (p) => p.evaluate(() => { const a = document.createElement('a'); a.href = 'mailto:nobody@example.invalid'; document.body.append(a); a.click(); a.remove(); });
+  // While the Office stands without its styles its parts change size in the middle of a frame: the engine's note on that is no fault.
+  const faults = (v) => v.errors.filter((e) => e !== 'ResizeObserver loop completed with undelivered notifications.');
   const shot = (p, name) => (shots ? p.screenshot({ path: join(shots, `${name}.png`), animations: 'disabled' }) : undefined);
 
   // The order a visit without any trouble has.
@@ -69,18 +84,37 @@ try {
   for (const [why, times, refuse, leave] of [['refused once', 1], ['the hub said no three times', 3, (r) => r.fulfill(GONE)], ['after a mailto: link', 1, undefined, true]]) {
     const v = await visit(OFFICE, times, refuse);
     if (leave) {
-      await v.p.evaluate(() => { const a = document.createElement('a'); a.href = 'mailto:nobody@example.invalid'; document.body.append(a); a.click(); a.remove(); });
+      await mailto(v.p);
       await v.p.waitForTimeout(500);
-      assert.ok(await v.p.evaluate(() => window.__began), `${why}: the page did not begin to leave, so this proves nothing`);
+      // WebKit says nothing of it to the page; the case below is the one that counts there.
+      if (!webkit) assert.ok(await v.p.evaluate(() => window.__began), `${why}: the page did not begin to leave, so this proves nothing`);
     }
     await openOffice(v.p);
     assert.deepEqual(await styled(v.p, OFFICE, why), order, `${why}: the order of the styles`);
     assert.equal(v.asked, times + 1, `${why}: requests`);
     assert.equal(await said(v.p), 0, `${why}: nothing is said`);
-    assert.deepEqual(v.errors, [], why);
+    assert.deepEqual(faults(v), [], why);
     await shot(v.p, why.replace(/\W+/g, '-'));
     await v.own.close();
     console.log(`PASS: ${why}: the Office has its styles after ${times + 1} requests.`);
+  }
+
+  {
+    const v = await visit(OFFICE, 0);
+    let hold = true;
+    await v.p.unroute(OFFICE);
+    await v.p.route(OFFICE, async (r) => { v.asked += 1; while (hold) await new Promise((ok) => setTimeout(ok, 50)); await r.continue().catch(() => {}); });
+    await openOffice(v.p);
+    while (!v.asked) await v.p.waitForTimeout(50);
+    await mailto(v.p);
+    await v.p.waitForTimeout(300);
+    hold = false;
+    assert.deepEqual(await styled(v.p, OFFICE, 'a mailto: link meanwhile'), order);
+    assert.ok(v.asked <= 2, `a mailto: link meanwhile: ${v.asked} requests`);
+    assert.equal(await said(v.p), 0, 'a mailto: link meanwhile: nothing is said');
+    assert.deepEqual(faults(v), []);
+    await v.own.close();
+    console.log(`PASS: a mailto: link while the stylesheet is on its way: the Office has its styles after ${v.asked} request(s).`);
   }
 
   // 3.
@@ -89,7 +123,7 @@ try {
     await styled(v.p, PROJECT, 'fetched ahead', 20000);
     assert.equal(v.asked, 2, 'fetched ahead: requests');
     assert.equal(await said(v.p), 0, 'fetched ahead: nothing is said');
-    assert.deepEqual(v.errors, []);
+    assert.deepEqual(faults(v), []);
     await v.own.close();
     console.log("PASS: a stylesheet refused while fetched ahead is there before the project's pages are opened.");
   }
@@ -109,9 +143,41 @@ try {
     await v.p.locator('.shell').waitFor();
     await v.p.waitForTimeout(1500);
     assert.equal(await said(v.p), 0, 'a real leave: nothing is said');
-    assert.deepEqual(v.errors, [], 'a real leave');
+    assert.deepEqual(faults(v), [], 'a real leave');
     await v.own.close();
     console.log('PASS: a page that really leaves says nothing.');
+  }
+
+  // 7. Before the hub's restarts: it needs the machine at once.
+  {
+    /** The terminal once it stands still for a second: what it says of its size, and where its screen and its cursor are. */
+    const shape = async (p) => {
+      let last = '', since = Date.now();
+      for (const end = Date.now() + 30000; ;) {
+        const now = await p.evaluate(() => {
+          const at = (e) => { const r = e?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].map((n) => Math.round(n * 10) / 10) : null; };
+          const box = document.querySelector('[data-cols][data-rows]'), cursor = box?.querySelector('.xterm-cursor');
+          return cursor ? JSON.stringify({ cols: box.dataset.cols, rows: box.dataset.rows, box: at(box), screen: at(box.querySelector('.xterm-screen')), cursor: at(cursor), line: cursor.parentElement.textContent.trim() }) : '';
+        });
+        if (now !== last) { last = now; since = Date.now(); }
+        if (now && Date.now() - since > 1000) return JSON.parse(now);
+        if (Date.now() > end) assert.fail(`the terminal never stood still: ${now || 'no cursor'}`);
+        await p.waitForTimeout(100);
+      }
+    };
+    let quiet;
+    for (const [why, times, refuse] of [['no trouble', 0], ['refused once', 1], ['the hub said no three times', 3, (r) => r.fulfill(GONE)]]) {
+      const v = await visit(TERMINAL, times, refuse, shell);
+      await styled(v.p, TERMINAL, `terminal, ${why}`, 20000);
+      const its = await shape(v.p);
+      quiet ??= its;
+      assert.deepEqual(its, quiet, `terminal, ${why}`);
+      assert.equal(v.asked, times + 1, `terminal, ${why}: requests`);
+      assert.equal(await said(v.p), 0, `terminal, ${why}: nothing is said`);
+      await shot(v.p, `terminal-${why.replace(/\W+/g, '-')}`);
+      await v.own.close();
+      console.log(`PASS: terminal, ${why}: ${its.cols} by ${its.rows}, cursor at ${its.cursor.slice(0, 2).join(', ')}.`);
+    }
   }
 
   // 5 and 6 share the hub's restarts.
