@@ -4055,7 +4055,7 @@ Final check without diagnostic logging, one page run on each link, Linux debug b
 18 keys had median display 17.1 ms, p95 18.2 ms, page 608.4 ms. At 5 Mbit/s and 40 ms,
 295 keys had median display 83.0 ms, p95 100.6 ms, page 27453.1 ms.
 
-### Two-hour quiet endurance run (2027-01-01, Linux, `relbin86`)
+### Two-hour quiet endurance run (2027-01-01, Linux)
 
 Five fake agents toggling working/idle every 2.5 s (1 mesh message/min, 1 task cycle/2 min, 1 agent restarted/10 min, `nice 19`, `lim.sh`, no windows): `agora-node` RSS rose from 47.3 MB to 79.6 MB at t=70 min and stayed flat through t=120 min (79.9 MB; FDs 75 → 20 after stop). `agora-hub` RSS went 48.6 → 52.3 MB (+3.7 MB total, +0.8 MB in last 50 min; FDs 19, threads 17 flat); `hub.db` grew 0.26 → 1.76 MB (17.9 MB/day, 3.6 MB/agent/day), `-wal` flat at 309 KB, combined CPU 0.012 core.
 Real hub on the same machine (started 2026-12-31 23:18, five machines) held 1,193 MB (RSS+swap) at 16:35 and 1,195 MB (962,508 kB RSS + 232,532 kB swap) at 17:51: flat during quiet hours, matching memory kept after peaks rather than a steady leak.
