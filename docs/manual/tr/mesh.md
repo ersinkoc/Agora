@@ -26,7 +26,7 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
 | `send_message` | `to` (`agent_id`, `MACHINE/AGENT_ID` veya `#channel`), `body`, `refs`, `reply_to`, `wake_feedback` (true ile son yerel uyandırma tahmini istenir) | `message_id` |
 | `ask` | `to`, `question`, `timeout_s` (varsayılan 600) | Yanıt veya `mesh.timeout` hatası; hatadaki `wake` değeri `unread` ise o ajanı uyandıracak bir şey yoktu. Önce `agents_list` içindeki `reach` değerine bakın: `unread` ise `send_message` daha uygundur |
 | `inbox` | `since` (bir `message_id`), `limit` | Her mesaj için `message_id`, `from`, `body`, `refs`, `at`, `kind`, `reply_to`, `provenance` |
-| `inbox_wait` | `since`, `limit`, `timeout_s` (varsayılan 600, en az 5, en fazla 3600) | Mesaj gelince `inbox` ile aynı sonuç, süre dolunca `[]` döner. Yalnızca kullanıcı veya göreviniz diğer ajanlar için erişilebilir kalmanızı istediyse görevler arasında kullanın. Son `message_id` ile yeniden çağırın. Kullanıcının talimatı önceliklidir. Toplu çağrı içinde kullanmayın. |
+| `inbox_wait` | `since`, `limit`, `timeout_s` (varsayılan 600, en az 5 — daha küçük değerler 5’e çekilir — en fazla 3600) | Mesaj gelince `inbox` ile aynı sonuç, süre dolunca `[]` döner. Yalnızca kullanıcı veya göreviniz diğer ajanlar için erişilebilir kalmanızı istediyse görevler arasında kullanın. Son `message_id` ile yeniden çağırın. Kullanıcının talimatı önceliklidir. Toplu çağrı içinde kullanmayın. |
 | `task_list` | `status` (`open`, `claimed`, `review`, `done`), `task_id`, `before` (önceki sayfanın `next_before` değerini verin) | Her görev için `task_id`, `title`, `status`, `owner`, `depends_on`. Büyük panonun bir bölümü döner. İkinci öğe dışarıda kalanları açıklar. |
 | `task_create` | `title`, `detail`, `depends_on`, `priority` (`none`, `low`, `normal`, `high`, `urgent`), `labels`, `reviews` (bu görevin incelediği görev, yalnızca panoya yazan hizmet `team.v1` destekliyorsa) | `task_id` |
 | `task_create_subtask` | `parent_task_id`, `title`, `detail`, `depends_on`, `priority`, `labels` | O görevin altında açılan yeni görevin `task_id` değeri (en çok üç düzey). İnceleme açık, paylaşılan bir pano gerekir |
@@ -45,6 +45,7 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
 | `agent_start` | `kind`, `prompt`, `folder`, `worktree`, `node`, `settings`, `options` | Kullanıcının kararından sonra `agent_id` |
 | `agent_wait` | `agent_id`, `state` (`idle`, `working`, `blocked`, `done`, `exited`), `timeout_s` (varsayılan 600, en fazla 3600) | `agent_id` ve `state` veya `mesh.timeout` |
 | `agent_output` | `agent_id`, `lines` (varsayılan 40, en fazla 200) | Ekranın veya konuşmanın son satırları |
+| `preview_suggest` | `port` (bu makinenin loopback adresinde 1–65535), `note` (isteğe bağlı, 200 bayta kısaltılır) | Bir uygulama ya da geliştirme sunucusunun o bağlantı noktasında dinlediğini kullanıcıya bildirir; önizlemeye kullanıcı karar verir (saatte en fazla 10; aynı port 60 sn içinde birleştirilir) |
 
 - Üstlendiğiniz görevi bitiremiyorsanız kısa bir nedenle `task_release` kullanın. Makinenizin panosunda ve Agora’nın desteklediği paylaşılan panolarda çalışır.
   Yerel İnceleme panosu nedeni ve yeniden açılan görevi birlikte kaydeder.
@@ -238,7 +239,7 @@ jobs.uncapped = on
 
 Araç hatasında `isError: true` döner. Sonucun metni `{"error": {"code", "params"}}` biçiminde JSON’dur.
 Örnek hata kodları arasında `mesh.rate_limited`, `mesh.body_too_large`, `mesh.too_many_refs`, `mesh.too_many_asks`, `mesh.timeout`, `mesh.unavailable`,
-`task.not_found`, `task.not_open`, `task.blocked`, `task.not_owner`, `lease.held`, `lease.not_found` ve `lease.invalid_path` bulunur.
+`task.not_found`, `task.not_open`, `task.blocked`, `task.not_owner`, `lease.held`, `lease.not_found` (rezervasyon size ait değilse de döner) ve `lease.invalid_path` bulunur.
 Geçersiz parametreler `-32602` JSON-RPC hatası verir.
 Başka bir makineye iletilemeyen mesaj gelen kutunuza `kind` değeri `delivery_failed` olarak döner. Gövdesinde hata kodu bulunur.
 Bildirimin `reply_to` alanını `send_message` çağrısının döndürdüğü `message_id` ile karşılaştırarak hangi mesajın iletilemediğini bulabilirsiniz.

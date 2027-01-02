@@ -26,7 +26,7 @@ the board, and **Workspaces** shows the project folders and locked files across 
 | `send_message` | `to` (an `agent_id`, `MACHINE/AGENT_ID`, or `#channel`), `body`, `refs`, `reply_to`, `wake_feedback` (true asks for the last local wake estimate) | `message_id` |
 | `ask` | `to`, `question`, `timeout_s` (default 600) | the reply, or the error `mesh.timeout`; its `wake` is `unread` when nothing was going to wake that agent. See its `reach` in `agents_list` first: for `unread`, `send_message` is better |
 | `inbox` | `since` (a `message_id`), `limit` | messages: `message_id`, `from`, `body`, `refs`, `at`, `kind`, `reply_to`, `provenance` |
-| `inbox_wait` | `since`, `limit`, `timeout_s` (default 600, at least 5, at most 3600) | as `inbox`, as soon as a message arrives; `[]` when the time runs out. Only when the person or your task asked you to stay reachable for other agents, between tasks; then call it again with the last `message_id`. A person's prompt comes first; not inside a batch |
+| `inbox_wait` | `since`, `limit`, `timeout_s` (default 600, at least 5 — smaller values are clamped to 5 — at most 3600) | as `inbox`, as soon as a message arrives; `[]` when the time runs out. Only when the person or your task asked you to stay reachable for other agents, between tasks; then call it again with the last `message_id`. A person's prompt comes first; not inside a batch |
 | `task_list` | `status` (`open`, `claimed`, `review`, `done`), `task_id`, `before` (pass the previous page’s `next_before`) | tasks: `task_id`, `title`, `status`, `owner`, `depends_on`; a big board in part, with a second item saying what was left out |
 | `task_create` | `title`, `detail`, `depends_on`, `priority` (`none`, `low`, `normal`, `high`, `urgent`), `labels`, `reviews` (the task this one reviews; only where the board's writer has `team.v1`) | `task_id` |
 | `task_create_subtask` | `parent_task_id`, `title`, `detail`, `depends_on`, `priority`, `labels` | `task_id` of a new task under that one (at most three levels); needs a shared board with Review |
@@ -45,6 +45,7 @@ the board, and **Workspaces** shows the project folders and locked files across 
 | `agent_start` | `kind`, `prompt`, `folder`, `worktree`, `node`, `settings`, `options` | `agent_id`, after the person decided |
 | `agent_wait` | `agent_id`, `state` (`idle`, `working`, `blocked`, `done`, `exited`), `timeout_s` (default 600, at most 3600) | `agent_id`, `state`, or `mesh.timeout` |
 | `agent_output` | `agent_id`, `lines` (default 40, at most 200) | the last lines of its screen or conversation |
+| `preview_suggest` | `port` (1–65535 on this machine's loopback), `note` (optional, trimmed to 200 bytes) | tells the person an app or dev server listens on that port so they can preview it (at most 10 an hour; same port within 60 s coalesces) |
 
 - Use `task_release` with a short reason when you cannot finish a task you hold. It works on your machine’s board and on shared
   boards whose hub supports it. A local Review board saves the reason and the reopened task together.
@@ -222,7 +223,7 @@ jobs.uncapped = on
 
 A tool error is a result with `isError: true` whose text is JSON `{"error": {"code", "params"}}`, for example `mesh.rate_limited`,
 `mesh.body_too_large`, `mesh.too_many_refs`, `mesh.too_many_asks`, `mesh.timeout`, `mesh.unavailable`, `task.not_found`,
-`task.not_open`, `task.blocked`, `task.not_owner`, `lease.held`, `lease.not_found`, `lease.invalid_path`. Bad arguments are the
+`task.not_open`, `task.blocked`, `task.not_owner`, `lease.held`, `lease.not_found` (also returned when the lease is not yours), `lease.invalid_path`. Bad arguments are the
 JSON-RPC error `-32602`. A message to another machine that could not be delivered comes back to your inbox as `kind`
 `delivery_failed`, with the error code as its body. The `message_id` returned by `send_message` lets you match
 the notice's `reply_to` to the original message. If the code is `node.offline`, reconnecting does not retry the message.
