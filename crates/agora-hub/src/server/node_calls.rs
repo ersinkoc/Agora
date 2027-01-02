@@ -1026,27 +1026,30 @@ fn carry_leader_give(
             Ok(Ok(v1::CommandResponse {
                 result: Some(command_response::Result::Ok(done)),
                 ..
-            })) => {
-                let r = match done.result {
-                    Some(v1::command_ok::Result::TaskDispatch(r)) => {
-                        settle(true);
-                        r
-                    }
-                    _ => {
-                        settle(false);
-                        v1::TaskDispatchResult::default()
-                    }
-                };
-                tool(
-                    agora_mesh::mcp::ok_tool_result(&serde_json::json!({
-                        "task_id": task,
-                        "agent": agent,
-                        "queued": r.queued,
-                        "queue_len": r.queue_len,
-                    })),
-                    false,
-                )
-            }
+            })) => match done.result {
+                Some(v1::command_ok::Result::TaskDispatch(r)) => {
+                    settle(true);
+                    tool(
+                        agora_mesh::mcp::ok_tool_result(&serde_json::json!({
+                            "task_id": task,
+                            "agent": agent,
+                            "queued": r.queued,
+                            "queue_len": r.queue_len,
+                        })),
+                        false,
+                    )
+                }
+                _ => {
+                    // This error does not prove that nothing was given on the target machine.
+                    settle(false);
+                    tool(
+                        agora_mesh::mcp::protocol_error_result(
+                            &Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "result"),
+                        ),
+                        true,
+                    )
+                }
+            },
             Ok(Ok(v1::CommandResponse {
                 result: Some(command_response::Result::Err(info)),
                 ..
@@ -1472,5 +1475,43 @@ mod give_tests {
         assert!(is_error, "{value}");
         assert!(value["error"]["code"].is_string());
         assert_eq!(open.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn a_carried_give_with_an_unexpected_ok_result_is_an_error() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (_link, mut to_n1) = hub
+            .router()
+            .register_with_capabilities("n1", vec!["task.dispatch".into()]);
+        let within = std::time::Duration::from_secs(5);
+        let open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        for unexpected in [None, Some(v1::command_ok::Result::Empty(v1::Empty {}))] {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            carry_leader_give(&hub, "r-1", give(), &open, tx);
+            let Some(ToNode::Command {
+                request,
+                reply: back,
+                ..
+            }) = tokio::time::timeout(within, to_n1.recv())
+                .await
+                .expect("sent")
+            else {
+                panic!("nothing sent")
+            };
+            let _ = back.send(v1::CommandResponse {
+                request_id: request.request_id.clone(),
+                result: Some(command_response::Result::Ok(v1::CommandOk {
+                    result: unexpected,
+                })),
+            });
+            let answer = tokio::time::timeout(within, rx.recv())
+                .await
+                .expect("answered");
+            let (is_error, value) = result(answer.unwrap());
+            assert!(is_error, "unexpected ok must not report success: {value}");
+            assert_eq!(value["error"]["code"], "protocol.invalid_message");
+            assert_eq!(value["error"]["params"]["field"], "result");
+            assert_eq!(open.load(std::sync::atomic::Ordering::Relaxed), 0);
+        }
     }
 }
