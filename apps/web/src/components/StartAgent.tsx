@@ -372,6 +372,8 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
     lookGen.current++;
     setCloning(next === 'clone');
     setBrowse(undefined);
+    // t-19464: a folder's refusal does not stay beside the clone's own; a browser the machine does not trust yet keeps its notice.
+    if (next === 'clone' && error !== 'approval-not-trusted') setError(undefined);
     if (next === 'browse') void look(absolute(path.trim()));
   };
   // Enter in the field: in the explorer a path that is not the one shown is gone to; otherwise the folder is taken.

@@ -100,7 +100,7 @@ function useSmallPhone(): boolean {
 }
 
 // One agent: Back, its name and state, what it asks, then its terminal (with the key bar) or its conversation.
-export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untrusted, notice, boards, link = 'live', source, chatSource, sendPrompt, chooseOption, loadDiff, filesOf, helperGrants, revokeGrant, onOpen, onBack, previews, onPreview, onClipboard, onResume, watching }: PhoneCommon & {
+export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untrusted, notice, boards, link = 'live', source, chatSource, sendPrompt, chooseOption, loadDiff, filesOf, helperGrants, revokeGrant, onOpen, onBack, previews, onPreview, onClipboard, onResume, watching, guest }: PhoneCommon & {
   agent: AgentTileModel | undefined;
   /** t-14000: Resume, Start again or Stop it first for an agent its machine's restart interrupted, as the wide window offers. */
   onResume?: (agent: AgentTileModel, action: ResumeAction) => Promise<string | undefined>;
@@ -126,6 +126,8 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   onClipboard?: () => void;
   /** t-19136 F3: a viewer's window; the terminal says once that typing is not sent. */
   watching?: boolean;
+  /** t-19464: this person is not the owner, so a missing agent may be a taken right. */
+  guest?: boolean;
 }) {
   const go = useContext(DemoNavigation);
   // t-14000: the same Resume as the wide window's (ADR-0060), through the same hook.
@@ -267,7 +269,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         </Button>}
       </>}>
       {notice && <div className="phone-notice"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
-      {!agent ? <div className="grid justify-items-start gap-3 p-4">{!initial && <p className="m-0">{title}</p>}<button type="button" className="button" onClick={onBack}>{t('phone-back')}</button></div> : <>
+      {!agent ? <div className="grid justify-items-start gap-3 p-4">{!initial && <p className="m-0">{guest ? t('layout-gone-or-access') : title}</p>}<button type="button" className="button" onClick={onBack}>{t('phone-back')}</button></div> : <>
         {about === agent.id && <AboutAgent agent={agent} close={() => setAbout(undefined)} />}
         <div className="agent-phone-status @container" data-keeps-row={keepsRow ? '' : undefined}>
           {agent && status && <span className="phone-subtitle text-caption text-muted"

@@ -81,7 +81,8 @@ describe('an Activity outcome', () => {
   it('leaves out what a parameter it does not know would have said, in every language', () => {
     expect(errorText('approval.signature_invalid')).toBe('Could not verify the answer.');
     expect(errorText('auth.forbidden')).toBe('You are not allowed to do this. The owner of this Agora can review your access.');
-    expect(errorText('auth.forbidden', { action: 'agent.start' })).toBe('You are not allowed to do this (agent.start). The owner of this Agora can review your access.');
+    // t-19464: the refused action is an inner name (DirectoryList, agent.start); the window never shows it.
+    expect(errorText('auth.forbidden', { action: 'DirectoryList' })).toBe('You are not allowed to do this. The owner of this Agora can review your access.');
     expect(errorText('no.such_code')).toBeUndefined();
     // Turkish puts the approval first: without it the caller supplies the fallback.
     setLanguage('tr');

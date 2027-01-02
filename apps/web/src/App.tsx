@@ -2230,7 +2230,7 @@ export function App() {
           loadDiff, loadHistory, filesOf, helperGrants, revokeGrant, resumeAgent, trail, previewFrom, clipboardFrom,
         })
         : current !== undefined
-        ? <Focus agent={selectedAgent} watching={!changes} approvals={approvalsNow} onResolve={answerRequest} notice={noticeShown} stale={hub ? link !== 'live' : false} machineAway={!!live && !!selectedAgent && machines(live).find((m) => m.id === selectedAgent.machineId)?.online === false} machineSeenMs={live && selectedAgent ? machines(live).find((m) => m.id === selectedAgent.machineId)?.lastSeenMs : undefined}
+        ? <Focus agent={selectedAgent} watching={!changes} guest={pairing.owner === 'no'} approvals={approvalsNow} onResolve={answerRequest} notice={noticeShown} stale={hub ? link !== 'live' : false} machineAway={!!live && !!selectedAgent && machines(live).find((m) => m.id === selectedAgent.machineId)?.online === false} machineSeenMs={live && selectedAgent ? machines(live).find((m) => m.id === selectedAgent.machineId)?.lastSeenMs : undefined}
           cpuCount={live && selectedAgent ? machines(live).find((m) => m.id === selectedAgent.machineId)?.machine?.cpuCount ?? 0 : 0} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} source={terminal}
           helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined}
           helpers={selectedAgent ? agents.filter((c) => c.parentId === selectedAgent.id && !c.closed).length : 0} onBack={() => go('#/')}

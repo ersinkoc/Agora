@@ -38,6 +38,8 @@ const GAP = '\u0001';
 
 export function errorText(code: string, params: Record<string, FluentVariable> = {}): string | undefined {
   if (!/^[a-z0-9_.-]{1,96}$/.test(code)) return undefined;
+  // t-19464: the refused action is the request's inner name (DirectoryList), not a word for people; its bracket goes with it.
+  if (code === 'auth.forbidden') { params = { ...params }; delete params.action; }
   const lang = getLanguage();
   for (const l of lang === 'en' ? ['en'] : [lang, 'en']) {
     const b = bundleOf(l);

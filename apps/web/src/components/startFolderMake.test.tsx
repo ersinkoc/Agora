@@ -182,3 +182,20 @@ describe('a new folder and a clone from the start window (ADR-0171)', () => {
   });
 });
 
+// t-19464: a folder refused for this person's role does not stay at the window's foot beside the clone's own refusal.
+describe('a refused folder and the clone tab', () => {
+  it('takes the folder\'s refusal away when the clone tab opens', async () => {
+    const inspect = vi.fn(async () => { throw new CommandError('auth.forbidden', { action: 'DirectoryInspect' }); });
+    act(() => root.render(<StartAgent projects={[]} machines={machine(both)} loadKinds={async () => []} inspect={inspect} list={async (_n, path) => listing(path || '/home/a')}
+      folders={{ makeFolder: vi.fn(), clone: vi.fn(), board: new CloneBoard() }} onStart={async () => undefined} onClose={() => {}} />));
+    await flush();
+    const field = win().querySelector<HTMLInputElement>('input[aria-label="Working folder"]');
+    type(field, '/srv/theirs');
+    act(() => { field!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    await flush();
+    expect(win().textContent).toContain('Your role does not let you choose this folder.');
+    click(button('Clone a repository'));
+    await flush();
+    expect(win().textContent).not.toContain('Your role does not let you choose this folder.');
+  });
+});

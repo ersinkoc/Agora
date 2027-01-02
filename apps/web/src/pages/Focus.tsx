@@ -47,7 +47,7 @@ import { TypingGrantChip, typingGrantChipFor } from '../terminal/TypingGrantChip
 const TerminalView = lazyPart(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 // Focus: one agent, full size. The terminal arrives with the hub connection; until then a placeholder.
-export function Focus({ agent, approvals = [], onResolve, notice, stale = false, machineAway = false, machineSeenMs, source: live, chatSource, sendPrompt, chooseOption, helperGrants, revokeGrant, helpers = 0, onBack, onResume, previews, machines = [], onPreview, cpuCount = 0, watching }: {
+export function Focus({ agent, approvals = [], onResolve, notice, stale = false, machineAway = false, machineSeenMs, source: live, chatSource, sendPrompt, chooseOption, helperGrants, revokeGrant, helpers = 0, onBack, onResume, previews, machines = [], onPreview, cpuCount = 0, watching, guest }: {
   agent: AgentTileModel | undefined;
   // What this agent waits on, answered here as in the window (an agent shown full size must not be left waiting).
   approvals?: readonly ApprovalModel[];
@@ -82,6 +82,8 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   cpuCount?: number;
   /** t-19136 F3: a viewer's window; the terminal says once that typing is not sent. */
   watching?: boolean;
+  /** t-19464: this person is not the owner, so a missing agent may be a taken right. */
+  guest?: boolean;
 }) {
   const preview = agent?.preview ?? '';
   const demo = useMemo(() => demoSource(preview), [preview]);
@@ -106,7 +108,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   if (!agent) {
     return (
       <><WindowFrameStrip /><main className="page">
-        <p>{t(initial === 'offline' ? 'link-offline' : initial ? 'link-connecting' : 'focus-not-found')}</p>
+        <p>{t(initial === 'offline' ? 'link-offline' : initial ? 'link-connecting' : guest ? 'layout-gone-or-access' : 'focus-not-found')}</p>
         <button type="button" className="link" onClick={onBack}>{t('focus-back')}</button>
       </main></>
     );
