@@ -8,7 +8,7 @@ import { setLanguage, t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardColumns } from './BoardBody';
 import { BoardTaskNavigation } from './boardTaskNavigation';
-import { TaskAnchorAccess } from './TaskAnchor';
+import { anchorReadsFor, TaskAnchorAccess } from './TaskAnchor';
 
 let host: HTMLDivElement;
 let root: Root;
@@ -48,4 +48,19 @@ it('lists a recorded assignment\'s own three, and says so on the card when its p
   expect(listed(items)).toEqual(names);
   act(() => items.find((b) => b.textContent === names[2])?.click());
   expect(history).toHaveBeenCalled();
+});
+
+// t-19136 M1: the hub gives History to the owner alone and Conversation to the owner and the project's members; the menu offers only that.
+it('offers a recorded assignment\'s History to the owner only and its Conversation to all but a viewer', () => {
+  const all = { conversation: vi.fn(() => new Promise<never>(() => {})), files: () => undefined, history: vi.fn(async () => []) };
+  const listedFor = (role: 'owner' | 'member' | 'viewer') => {
+    act(() => root.render(<TaskAnchorAccess.Provider value={anchorReadsFor(role, all)}>
+      <BoardColumns board={board({ agentId: 'west/one', online: true, conversation: true, branch: 'main', path: '/repo', anchor })} /></TaskAnchorAccess.Provider>));
+    const items = listed(openMenu());
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    return items;
+  };
+  expect(listedFor('owner')).toEqual(names);
+  expect(listedFor('member')).toEqual([names[0], names[1]]);
+  expect(listedFor('viewer')).toEqual([names[1]]);
 });

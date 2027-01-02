@@ -1,4 +1,4 @@
-import { TaskAnchorAccess } from './components/TaskAnchor';
+import { anchorReadsFor, TaskAnchorAccess } from './components/TaskAnchor';
 import { UpdateAllAgentsButton, type AgentUpdates } from './components/MachineAgentUpdates';
 import { BoardReviewContext } from './components/BoardReview';
 import { authorizeLocalReview } from './net/localReview';
@@ -2160,7 +2160,7 @@ export function App() {
     <AcknowledgeHandoffContext.Provider value={api && ownsMachines(role) ? async (deliveryId) => {
       await api.command('', { acknowledgeTaskHandoff: { deliveryId } });
     } : undefined}>
-    <TaskAnchorAccess.Provider value={api && link === 'live' ? {
+    <TaskAnchorAccess.Provider value={api && link === 'live' ? anchorReadsFor(role, {
       conversation: async (node, agentId, conversationId, beforeEntryId) => {
         const response = await api.command(node, { taskAnchorConversationRead: { agentId, conversationId, beforeEntryId, limit: 100 } });
         const page = response.chatHistory;
@@ -2174,7 +2174,7 @@ export function App() {
         const commits = commitsOf(response.gitLog?.commits);
         return commits[0]?.id === head ? commits : [];
       },
-    } : undefined}>
+    }) : undefined}>
     <BoardReviewContext.Provider value={api ? {
       read: async (request) => {
         const response = await api.command('', { taskReviewRead: request });

@@ -10,12 +10,22 @@ import { FilesDialog } from './FilesDialog';
 import { HistoryDialog } from './HistoryDialog';
 import type { MenuItem } from '../layout/Menu';
 import type { TaskContextAction } from './boardTaskNavigation';
+import { ownsMachines, type PersonRole } from '../net/role';
 
-export const TaskAnchorAccess = createContext<{
-  conversation: (node: string, agent: string, id: Uint8Array, before: number) => Promise<EarlierChatPage>;
+export const TaskAnchorAccess = createContext<TaskAnchorReads | undefined>(undefined);
+
+/** What a recorded assignment's place can be asked for; a read this person may not make is left out (t-19136 M1). */
+export type TaskAnchorReads = {
+  conversation?: (node: string, agent: string, id: Uint8Array, before: number) => Promise<EarlierChatPage>;
   files: (agent: AgentTileModel) => WorkspaceFiles | undefined;
-  history: (agent: AgentTileModel, head: string) => Promise<CommitItem[]>;
-} | undefined>(undefined);
+  history?: (agent: AgentTileModel, head: string) => Promise<CommitItem[]>;
+};
+
+/** t-19136 M1: the hub gives a task's History (`history_at`) to the owner alone and its Conversation to the owner and the project's
+ *  members, never to a viewer; the menu offers only what it gives. */
+export function anchorReadsFor(role: PersonRole, all: Required<TaskAnchorReads>): TaskAnchorReads {
+  return { files: all.files, ...(role !== 'viewer' ? { conversation: all.conversation } : {}), ...(ownsMachines(role) ? { history: all.history } : {}) };
+}
 
 const ACTION_LABEL = { conversation: 'chat-log', files: 'console-files', history: 'console-history' } as const;
 
@@ -47,15 +57,16 @@ export function useTaskAnchor(task: BoardTaskModel, trigger: () => HTMLElement |
   const item = (action: TaskContextAction, open: (from: HTMLElement) => void): MenuItem => ({ label: t(ACTION_LABEL[action]), run: () => { const from = trigger(); if (from) open(from); } });
   const id = anchor.conversationId;
   const items = !reachable ? [] : [
-    ...(context.conversation && id ? [item('conversation', from => {
+    ...(context.conversation && id && access.conversation ? [item('conversation', from => {
       const local = context.agentId.slice(anchor.node.length + 1);
-      setDetail({ action: 'conversation', trigger: from, load: before => access.conversation(anchor.node, local, id, before) });
+      const read = access.conversation;
+      if (read) setDetail({ action: 'conversation', trigger: from, load: before => read(anchor.node, local, id, before) });
     })] : []),
     ...(anchor.workspaceRef ? [item('files', from => {
       const files = access.files(agent);
       if (files) setDetail({ action: 'files', files, agent, trigger: from });
     })] : []),
-    ...(anchor.workspaceRef && anchor.head ? [item('history', from => setDetail({ action: 'history', agent, trigger: from, load: () => access.history(agent, anchor.head) }))] : []),
+    ...(anchor.workspaceRef && anchor.head && access.history ? [item('history', from => { const read = access.history; if (read) setDetail({ action: 'history', agent, trigger: from, load: () => read(agent, anchor.head) }); })] : []),
   ];
   return { items, view: <>
     {!reachable && <span className="text-caption text-muted">{unavailable}</span>}
