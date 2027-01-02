@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { localeModule, runtimeLocale } from './localeBuild';
+import { SHARED_ID_FILES, localeModule, runtimeLocale } from './localeBuild';
 import { pageScriptText } from './pageScript';
 import { pruneCodecs } from './pruneEncode';
 import { tableCodecs } from './codecTable';
@@ -155,8 +155,8 @@ export default defineConfig({
       const path = id.slice(0, -4);
       this.addWatchFile(path);
       const source = readFileSync(path, 'utf8');
-      // A part's own words come in both languages with its chunk: only the comments go.
-      if (match[2] !== 'web' && match[2] !== 'errors') return `export default ${JSON.stringify(runtimeLocale(source))};`;
+      // Selected parts share their EN/TR IDs too; the existing owner still brings both languages.
+      if (!SHARED_ID_FILES.has(match[2]!)) return `export default ${JSON.stringify(runtimeLocale(source))};`;
       if (match[1] === 'en') return localeModule(source);
       const en = path.replace(/\/locales\/[^/]+\//, '/locales/en/');
       this.addWatchFile(en);

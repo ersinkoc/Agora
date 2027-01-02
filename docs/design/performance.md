@@ -3905,3 +3905,41 @@ Final check without diagnostic logging, one page run on each link, Linux debug b
 `d75a9fa13` with the reviewed change (binary SHA-256 prefix `c501a6872f2f92f9`). On a direct link,
 18 keys had median display 17.1 ms, p95 18.2 ms, page 608.4 ms. At 5 Mbit/s and 40 ms,
 295 keys had median display 83.0 ms, p95 100.6 ms, page 27453.1 ms.
+
+### Card-owned words share IDs in the build (t-19292)
+
+The existing `localeModule` encoding is also used for reach-proxy, device, office, audit, card-design
+and flow-setup. Their English and Turkish messages have one ID table and separate value lists.
+Their current owner still registers both languages through `addWords` before it draws; no loader
+or component split changes. A translation with a different key set keeps the existing raw fallback.
+Agent-choice stays raw. `localeBuild.test.ts` parses and formats every selected file in both
+languages and compares it with its original Fluent resource, preserving headers and attributes.
+Actual embedded size, all other budgets and first-open checks remain release gates.
+
+Measured on WHITE, Node 26.13.0, exact older round-91 web tree
+`7685603536d36ddbc4efd30e54142b72dc1d8cdc` (before the later T19180-V3 and T-AGENTLOOK-V1 layers).
+Four clean Vite builds, one run each, the same source and settings except the named variant;
+reported build-process duration and process maximum RSS, not a whole-machine commit measurement:
+
+| variant | entry gzip | window gzip | session gzip | Office gzip | embedded deflate | duration ms | max RSS KiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A: baseline Oxc | 193,759 | 729,938 | 923,697 | 189,658 | 1,919,058 | 3,332 | 850,204 |
+| B: shared IDs only | 193,756 | 729,934 | 923,690 | 189,317 | 1,916,322 | 3,693 | 959,248 |
+| C: Terser only | 194,549 | 732,449 | 926,998 | 189,881 | 1,919,794 | 22,419 | 1,460,212 |
+| D: shared IDs and Terser | 194,550 | 732,441 | 926,991 | 189,527 | 1,917,026 | 21,007 | 1,393,468 |
+
+The selected variant is B: 2,736 fewer embedded bytes, 3,678 left below the unchanged 1,920,000 line.
+The chunks beside the entry were 13,577 bytes in A/B and 13,578 in C/D. All four passed the five
+size checks, all 18 locale-header checks (each resource once) and the 42-runtime-package license
+check. These are size/build observations, not browser frame-time or startup measurements.
+
+Terser 5.51.4 was installed only in a private ancestor of the export, with one worker, two safe
+compression passes, no property mangling and legal comments retained; project dependency files
+were unchanged. Terser was tried: it was larger and about seven times slower here, so it is not
+kept as a fallback. The generated JavaScript from C/D is not adopted.
+
+The selected locale test passed 11/11 after giving flow-setup the same `web.ftl` background on
+both sides of its formatting comparison: its setup messages reference shared machine labels.
+Other files retain their existing resource context; adding web to errors would create duplicate
+IDs. Cold first-open checks still use a built client because this encoding plugin runs only in
+production builds. Raw receipts: WHITE205 mesh messages m5418, m5420 and m5423.

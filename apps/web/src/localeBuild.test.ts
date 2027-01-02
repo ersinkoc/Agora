@@ -1,12 +1,12 @@
 import { FluentBundle, FluentResource } from '@fluent/bundle';
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { localeModule, runtimeLocale } from '../localeBuild';
+import { SHARED_ID_FILES, localeModule, runtimeLocale } from '../localeBuild';
 
 const moduleURL = (code: string) => 'data:text/javascript;base64,' + Buffer.from(code).toString('base64');
 const load = async (url: string): Promise<string> => (await import(/* @vite-ignore */ url)).default;
 
-it.each(['web', 'errors', 'device', 'office'])('preserves every parsed and formatted %s message in both languages', async (file) => {
+it.each([...SHARED_ID_FILES])('preserves every parsed and formatted %s message in both languages', async (file) => {
   const source = (lang: string) => readFileSync(`../../locales/${lang}/${file}.ftl`, 'utf8');
   const english = { source: source('en'), path: moduleURL(localeModule(source('en'))) };
   for (const lang of ['en', 'tr']) {
@@ -15,6 +15,8 @@ it.each(['web', 'errors', 'device', 'office'])('preserves every parsed and forma
     expect(built.split('\n')[0]).toBe(original.split(/\r?\n/)[0]);
     const bundle = (text: string) => {
       const b = new FluentBundle(lang, { useIsolating: false });
+      // Card messages can reference the window vocabulary (e.g. machine-flow-title).
+      if (file === 'flow-setup') expect(b.addResource(new FluentResource(readFileSync(`../../locales/${lang}/web.ftl`, 'utf8')))).toEqual([]);
       expect(b.addResource(new FluentResource(text))).toEqual([]);
       return b;
     };
