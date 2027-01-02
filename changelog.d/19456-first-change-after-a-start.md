@@ -1,1 +1,0 @@
-- After Agora starts, the first change of a very large task list holds other work up for about a third less time.

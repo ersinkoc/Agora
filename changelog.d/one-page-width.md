@@ -1,1 +1,0 @@
-- Every page of the window has the same left and right edge, and what follows a page's title starts at one height. On a wide window the cards of a Settings section stand in two columns, and a switch stays near its words.

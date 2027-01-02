@@ -1,1 +1,0 @@
-- Building labels in the 3D Office stay clear of camera controls when the controls wrap across several rows.

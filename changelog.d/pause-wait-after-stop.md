@@ -1,1 +1,0 @@
-- While agents are being paused, **Wait 5 more minutes** pressed right after **Stop now** is kept: the agents are not stopped a moment later all the same.

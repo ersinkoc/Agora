@@ -1,1 +1,0 @@
-- A queued task returned after a failed save keeps its missed delivery in the flow history across restarts. Stopping the whole flow no longer also records a missed delivery.

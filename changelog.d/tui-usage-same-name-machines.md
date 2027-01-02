@@ -1,1 +1,0 @@
-- In the **terminal client**, two machines that share a display name now keep separate plan-limit rows in Usage, in a stable order.

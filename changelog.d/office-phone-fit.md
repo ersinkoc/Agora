@@ -1,1 +1,0 @@
-- On narrow phones with large text, Office keeps the search field usable and shows the waiting count, building names and activity counts.

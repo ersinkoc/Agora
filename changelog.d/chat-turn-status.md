@@ -1,1 +1,0 @@
-- A conversation marks only the turn that needs your answer as waiting for you. Stop turn says “Stopping…” immediately, and a failed stop's message clears when that turn ends or another begins.

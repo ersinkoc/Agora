@@ -1,1 +1,0 @@
-- In the terminal client, **Usage**, the map, the card for a new device and the clean-up question show a renamed machine by its new name, as the rest of the client does.

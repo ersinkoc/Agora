@@ -6,6 +6,150 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.116
+
+### In short
+- On a project with very many tasks, typing into a terminal no longer hangs for a moment when a task changes, and the machine that runs your Agora needs far less memory.
+- An agent whose turn is over while programs it started still work says "Idle · busy in the background" instead of looking as if it did nothing.
+- On a phone, a waiting request stands once, with its buttons, and steps back to one line while you write.
+- Every page of the window has the same edges, and what follows its title starts at one height.
+- A new browser no longer starts with red text: the window says how a machine comes to trust it, and goes on by itself.
+- A part of the window that does not load no longer empties the whole window, and what you type while the connection is dead no longer disappears without a word.
+- A laptop rests better while its agents wait.
+- A backup says what you have to keep with it, and a restored one never uses a lost task's number again.
+
+### Before you update
+- Update the machine that runs your Agora first, then the others, then reload open windows. Update every machine before you set up a flow that works on several tasks at once, above all if it runs checks.
+- If a script of yours waits for `agora hub` to end: an address in use now ends it with code 74.
+- If you go back to 0.3.115 by hand on Windows and keep your agents running, start the Claude Code agents there anew afterwards: the older version does not know their new way of reporting.
+- If another machine keeps a standby copy of your Agora, update it too. Its copy goes on with the new version by itself a minute or two later; you need not restart anything for it. An older copy that takes over does not yet hold tasks with missing changes for you.
+- Linux, only where an administrator installed the updater that keeps a protected copy of Agora: if `agora status` still names the older version some minutes after the update, `agora doctor` says that the updater is not running. `sudo systemctl start agora-root-step.service` applies the waiting version; the agents keep running.
+- If a flow is running, let its check finish before you update the machine that runs your Agora. A check that is running just then can lose its result: the flow pauses and says so. Look at what the check has already done before you start the flow again: the check then runs once more.
+- After a restart, look at the Flow page for tasks that wait or are paused: a notice to the leader may not arrive.
+- Coming from 0.3.111 or older: if a flow of yours gives an accepted task to an agent, or moves a task away right after giving it, it keeps running after the update but cannot be started again as it stands: change that step before you stop or change it.
+- Coming from 0.3.111 or older: the ready-made flows changed. One you set up earlier works as before until you set it up again.
+- After a machine restarted, an agent that you resumed may need its role once more before you set up a flow: Set up a flow says so and has the button for it.
+- Coming from 0.3.104 or older: after the update an agent may get a few older messages from other agents once more, or be told once that there are older ones it may not have read. This happens once.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- The desktop app has not been looked at on a screen for this release.
+- Windows confinement and the job runner stay off by default.
+- On Windows, the first key typed in a Git Bash terminal after it changes its size can be lost. This version does not change that.
+- **Coming from 0.3.101 or older:** in a project whose folder is on one machine only, without Review and without a team, the agents forget the board's cards once more. Before you update, open such a project's board in the window and take a screenshot of the open cards, or copy them. Projects shared by two or more machines are not affected.
+- Coming from 0.3.101 or older: should the new version not start on a Windows machine while another program holds Agora's file, that machine can stay offline until the next sign-in.
+- Coming from 0.3.101 or older: if you keep an old, unchanged copy of one of Agora's own agent descriptions in your `manifests` folder on purpose, change one character in it: an unchanged old copy no longer replaces the newer one.
+- Coming from 0.3.98 or older: if the second command name `wing` is missing afterwards, type `agora update` once more in a terminal, and it is made.
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Coming from 0.3.96 or older: usage totals from before 0.3.97 can be too high for agents that kept running while Agora restarted. They are not corrected afterwards.
+- Coming from 0.3.95 or older: if you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+- 0.3.115 said that the memory of one machine that runs Agora for everyone had grown to about 1 GB after 16 hours. This version uses much less in our tests with many tasks. Whether that was the whole cause, only a longer run will show.
+
+### Agents and conversations
+- An agent whose turn is over while programs it started still work now says "Idle · busy in the background" instead of plain "Idle", and the foot of the window counts such agents.
+- On a machine with many cores, the window now hears within seconds that an idle agent's programs are working, not up to a minute later.
+- An agent that builds or runs tests shows the processor use it really has. Before, the use of each short program was forgotten as soon as it ended, and a command the agent started under its own memory limit was not counted at all, so a busy agent could look idle.
+- On Linux, an agent that kept running through an update shows again what it left running, and all it uses is counted.
+- A conversation marks only the turn that needs your answer as waiting for you. Stop turn says “Stopping…” immediately, and a failed stop's message clears when that turn ends or another begins.
+- When an agent answers a queued message immediately, the reply stays below its question without a reload.
+- An agent you close with Ctrl-D or Ctrl-C in its terminal stays closed when new messages arrive.
+- When a laptop changes its network, typing into a terminal no longer disappears without a word: after a few seconds without an answer the terminal says that what you typed may not have arrived, and the window looks for a working connection sooner.
+- Reloading an agent's page while its machine does not answer no longer leaves an empty terminal without a word: after five seconds it says that the machine did not answer in time, and clears that line once the screen arrives.
+- A project's Overview and a task's card and details no longer say "Working" of an agent whose machine is offline; they say that its machine is away.
+- **A machine that cannot open more files says so at every step of a start.** An agent's start could fail with "Something went wrong" there when the last file was taken by one of its later steps.
+- Reminders about uncommitted work could stay silent when a shared folder took more than half a second to answer. A slow drive now gets another chance on the next rounds, with a wait of up to three seconds.
+- On Linux, stopping an agent of an Agora that another agent runs no longer ends that other agent as well.
+- On Windows, Claude Code waits less before and after each tool call of an agent that Agora started: its report to Agora now starts without Git Bash in between, about 0.05 s less each time on the machine it was measured on. It applies to agents started after the update, with Claude Code 2.1.358 or later.
+- While agents are being paused, **Wait 5 more minutes** pressed right after **Stop now** is kept: the agents are not stopped a moment later all the same.
+
+### Tasks, flows and projects
+- On a project with very many tasks, typing into a terminal no longer hangs for a moment when an agent takes, returns or changes a task: your Agora now stores only the tasks that changed.
+- A project with very many tasks uses less memory on your Agora: reading, taking, or returning a task no longer copies the whole board several times over, and neither does opening a window.
+- After Agora starts, the first change of a very large task list holds other work up for about a third less time.
+- A task no longer stays with an agent that never heard of it when the machine's service ends while it waits for the board's answer. The next start gives the task back.
+- Fixed: giving a task right after its board became shared could be refused with "This task is no longer on the board."
+- The empty Flow page explains the next step for the project's machines, including where to manage flow permission.
+- In flow setup, owners can give an available agent a team role and choose that agent for a part. Manage opens the machine's flow permission without leaving the Flow page.
+- When a reviewer leaves without a report or a reason, both cards now show that the flow is waiting for another reviewer. The leader hears about it after ten minutes.
+- When a task that a flow gives is not sent because someone is typing in that agent's input box, the project's leader now hears which agent's box still holds the task's text. Until now the leader heard this only for tasks that no flow gave.
+- A queued task returned after a failed save keeps its missed delivery in the flow history across restarts. Stopping the whole flow no longer also records a missed delivery.
+- Changes stacks the file list above the code in narrow panes, keeps the selected file in view and leaves room to read the diff when resizing.
+
+### The window
+- Every page of the window has the same left and right edge, and what follows a page's title starts at one height. On a wide window the cards of a Settings section stand in two columns, and a switch stays near its words.
+- Coming back after a while says more at a glance: Home's "Needs you" also counts the requests when agents asked for several, the phone's Home says how many agents failed (a tap shows the first), which reports wait for your review (a tap opens the first, to accept or return it there) and how many messages are unread, and the list of machines says for how long one has been offline.
+- One file of the window that did not come (Pause all agents, a custom colour, the group titles, Card designs, a picture, the sign-in settings) no longer empties the whole window: its place says so and offers another try, and an error nothing expected is said too, with what you typed kept for the reload.
+- A part of the window that does not load once is fetched again by itself. If it still does not come, its place says so and has a button to try again; "Agora was updated" is now said only when Agora really was updated.
+- A part of the window whose look did not load once no longer stays bare until the window is loaded again: it is asked for again by itself.
+- Small things that looked wrong: a long "Pause its agents on …" has room in its button, Priority stands level with Labels when you add a task, the activity log calls a machine by its name, tabs that do not fit get an arrow to press, and a helper's line no longer begins with a dot. After a task was given, "Sent to …" closes by itself, and the two ways to start an agent for a task say how they differ.
+- Long repository names wrap inside confirmation dialogs. Agent cards keep the counts of claims, reviews, files held, terminals, agents and items visible when a label needs shortening.
+- **Machines** no longer moves every row down a moment after you open it when your Agora keeps no release: the line that says so is there from the start.
+- **Machines** no longer says that your Agora keeps no release after you pressed **Get it**, and **Update machines…** stands in its place from the start instead of pushing the machines down a moment later on a phone.
+- In the Office, an idle agent whose programs still work stays at its desk instead of resting in the garden, and it is counted as idle. On a narrow board card its state is shorter, so the machine's name has more room.
+- Leaving the Office right after it opened, and opening it again at once, no longer makes the window stand still for seconds on a computer without a graphics card.
+- In a short 3D Office view, camera controls and time and label settings fold into menus so building names remain visible. Show all opens the full machine list.
+- Building labels in the 3D Office stay clear of camera controls when the controls wrap across several rows.
+
+### On a phone and with large text
+- On a phone, an agent's screen shows a waiting request once, with its buttons, instead of up to three times. When the machine does not trust the phone yet, the way to approve the phone stands where Allow and Deny would be; before, you learned it only after an answer was refused.
+- On a small phone with large text, a waiting request shows what it asks and both answers together, without scrolling. On every phone, Allow and Deny wait a moment after the keyboard comes or goes, so that a tap meant for something else does not answer.
+- On a phone, while you write to an agent that waits for an answer, its request steps back to one line, so that you see what you write. Tap the line, or leave the field, and the request is back.
+- With large text the names in the phone's bottom bar are no longer cut: Home, Agents, Projects, Team chat and Machines stay whole in one row.
+- The card of a machine that asks to join says "There is more below" too, when it is higher than the window.
+- On narrow phones with large text, Office keeps the search field usable and shows the waiting count, building names and activity counts.
+- With large text on a small phone, the button of the notice at the foot no longer covers its words.
+
+### First steps and machines
+- The first start in a new browser no longer ends in red text. The window says calmly that the machine has to trust this browser once, shows this browser's fingerprint and the two ways (the command, or another device of yours), and goes on by itself once the machine trusts it.
+- Home now suggests a command for an installed agent or links to installation. Long project paths keep the folder name in view. For the owner, Devices and the first start show the same fingerprint check and command, with the program path available on demand.
+- "Connect your first machine" no longer tells you to get a code first: its text says what a machine is for, and the steps below start with the way that needs no code.
+- Adding a machine starts with the code-free option. The confirmation asks about fingerprints only when shown, the same request appears once and the joining message clears when the machine connects.
+- A first start whose port is held only for a moment tries again and then goes on to the next free port, instead of saying that Agora did not start. `agora hub` ends with code 74 when its address stays in use.
+- Starting Agora right after it was ended by force could fail while the old one was still closing; it now waits for it.
+- A start refused because the local service already runs names `agora down` when that command stops it.
+- The update command and the window now explain when a program exceeds the download size limit. A checksum mismatch has its own message.
+- On a Mac, an installation that was stopped while it replaced the desktop app no longer leaves you without one: the next one puts your app back first, and clears what was left beside it.
+- When a drive stops answering Git or Git reports a read error, clean-up keeps that workspace and continues with the others. You can still remove verified build output separately if Git answered but could not check the branch.
+
+### People who are not the owner
+- For a person who is not the owner, the window now says why something is missing or refused: no project given to them yet (in **Start an agent**, **Add a project** and **Agents**), a machine that does not trust this browser (cloning), watching only (the terminal), access to a project taken away (a pane), and, on the sign-in page, what to do when they were invited or removed.
+- For a person who is not the owner, a refusal no longer shows an inner request name in brackets, the phone and an agent's full page say that access to its project may have been taken away, and a folder's refusal no longer stays on screen once you switch to Clone.
+- A person who is not the owner now reads that only the owner sees plan limits there, on Usage and on an agent's limits, instead of being told they will appear; a viewer's Helpers settings are read-only and say why.
+- People who are not the owner are no longer offered a task's **History**, which was always refused, and someone who only watches no longer its **Conversation**.
+
+### A computer that rests
+- A laptop rests better while its agents wait: an agent that waits for your answer, for another agent's answer, or for mail at the end of its turn no longer wakes the computer many times a second.
+- With agents running, Agora wakes a Mac far less often: with eight quiet agents its service went from about 110 to 50 wake-ups a second, and the part that keeps the agents alive from 10 to 3.
+- When nothing happens, your Agora wakes the computer it runs on half as often: it now rests until another machine looks for it on the network.
+- A machine where nothing runs is woken less often by Agora: what waited a minute in tenths of a second now waits in one piece.
+- A laptop wakes up less often while structured agents that use the Mesh are quiet: with eight of them, Agora on that machine woke it about 63 times a second in our measurement, 133 before.
+- A quiet structured agent no longer wakes the computer: with eight of them, Agora's helpers beside them went from about 140 to 2 wake-ups a second.
+- When many machines reconnect at once, a slow log disk no longer makes each connection wait: Agora writes logs in the background, and notes how many lines were skipped if logging falls too far behind.
+- An open window's routine check that it is talking to the machine in charge no longer waits for the disk while another machine takes over, so that check does not hold up other connections.
+
+### Backup and the command line
+- `agora hub backup` now says what to keep with the backup (the two certificate files, without which every machine has to join again) and warns when the file lies in the folder it protects. `agora hub restore` says how far the backup reaches and that tasks made, taken or reported after it are gone.
+- After restoring a backup, importing an export, or taking over from a slightly older copy, new task numbers jump ahead (for example from `t-11` to `t-2000`) instead of reusing numbers of lost tasks.
+- **`agora status`** now says which machines the automatic takeover line counts: this machine and each machine whose standby copy is running. A machine that is only connected is not counted, so "it hears 2 of 5" no longer reads as three machines gone.
+- `agora doctor` names a damaged or unreadable `github.toml`, agent record or Agora certificate and a data folder open to other users, says which lines of the policy file it could not understand, and no longer says that every other policy change waits for a restart.
+- When Agora starts on a machine, it names a line of the policy file it does not understand by its number, and by the setting's name where that is safe, never by its value.
+- Command-line help shows only the command that was asked for, a wrong `agora agent pause` value says what is allowed, and `agora hub user list` no longer creates an empty folder.
+- Command-line errors say why in your language: reasons that were English or an internal error name are now translated. What the system or `curl` itself says stays as it is.
+- Commands wait briefly for a starting local service to open its connection. They still fail immediately when no service holds the data folder.
+- `agora hub user grant`, `revoke`, `projects` and `list` know the name you gave a machine.
+- `agora hub record --takeover` also takes the name you gave a machine, and shows it by that name before you say yes.
+- On Windows, Ctrl+C in the console of `agora node run` or `agora hub run` now lets it finish writing before it ends, as closing that window does. Before, it was cut off at once, and the last seconds of usage, an agent's last state or the newest activity rows were lost. Pressing Ctrl+C again ends it at once.
+
+### Terminal client and Turkish
+- In the **terminal client**, the box for a device that a machine does not trust yet gives the command that runs on that machine (`.\agora.exe` on Windows, `./agora` elsewhere) and `c` copies exactly that; "y / n answer" and allow or deny are offered only while a request waits; after a restart the side panel describes the open conversation; Ctrl-U empties the command filter and PageUp/PageDown move a page.
+- In the **terminal client**, a narrow pane no longer cuts the end of a word after a long agent name (the text starts on the next line), and the theme list wraps its folder sentence instead of cutting it.
+- In the **terminal client**, while your Agora cannot be reached the open tab says so instead of "terminal is opening", and tabs kept from last time are no longer shown as raw agent ids before it answers.
+- The terminal client names the same machine in the agent list and the start dialog, distinguishes matching names and shows the flow once on the board. Board shortcuts and agent selection hints fit narrow windows and long rows keep their task numbers.
+- In the terminal client, **Usage**, the map, the card for a new device and the clean-up question show a renamed machine by its new name, as the rest of the client does.
+- On the terminal client's task list, two agents that show the same name are told apart by a number also when one of them runs inside a shell.
+- In the **terminal client**, two machines that share a display name now keep separate plan-limit rows in Usage, in a stable order.
+- Fixed the terminal client's review view placing the "content hidden" line for a changed secret file on the wrong file or leaving it out when the file's name has accents, tabs, or ` b/` in it.
+- Turkish: the low-disk warning no longer puts a wrong ending after the percentage, and several sentences and lists read more naturally.
+
 ## 0.3.115
 
 ### In short

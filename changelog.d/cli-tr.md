@@ -1,1 +1,0 @@
-- Command-line errors say why in your language: reasons that were English or an internal error name are now translated. What the system or `curl` itself says stays as it is.

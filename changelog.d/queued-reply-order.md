@@ -1,1 +1,0 @@
-- When an agent answers a queued message immediately, the reply stays below its question without a reload.

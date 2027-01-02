@@ -1,1 +1,0 @@
-- An agent you close with Ctrl-D or Ctrl-C in its terminal stays closed when new messages arrive.

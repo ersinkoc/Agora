@@ -1,1 +1,0 @@
-- A start refused because the local service already runs names `agora down` when that command stops it.

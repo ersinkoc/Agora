@@ -1,1 +1,0 @@
-- With large text on a small phone, the button of the notice at the foot no longer covers its words.

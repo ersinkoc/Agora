@@ -1,1 +1,0 @@
-- "Connect your first machine" no longer tells you to get a code first: its text says what a machine is for, and the steps below start with the way that needs no code.

@@ -1,1 +1,0 @@
-- In a short 3D Office view, camera controls and time and label settings fold into menus so building names remain visible. Show all opens the full machine list.

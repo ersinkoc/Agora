@@ -1,1 +1,0 @@
-- Fixed the terminal client's review view placing the "content hidden" line for a changed secret file on the wrong file or leaving it out when the file's name has accents, tabs, or ` b/` in it.

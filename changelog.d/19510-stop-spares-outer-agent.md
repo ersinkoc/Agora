@@ -1,1 +1,0 @@
-- On Linux, stopping an agent of an Agora that another agent runs no longer ends that other agent as well.

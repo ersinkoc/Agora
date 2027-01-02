@@ -1,1 +1,0 @@
-- On the terminal client's task list, two agents that show the same name are told apart by a number also when one of them runs inside a shell.

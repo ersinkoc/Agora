@@ -1,1 +1,0 @@
-- A project's Overview and a task's card and details no longer say "Working" of an agent whose machine is offline; they say that its machine is away.

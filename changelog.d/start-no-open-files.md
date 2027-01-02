@@ -1,1 +1,0 @@
-- **A machine that cannot open more files says so at every step of a start.** An agent's start could fail with "Something went wrong" there when the last file was taken by one of its later steps.

@@ -1,1 +1,0 @@
-- When a reviewer leaves without a report or a reason, both cards now show that the flow is waiting for another reviewer. The leader hears about it after ten minutes.

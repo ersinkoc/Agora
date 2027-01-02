@@ -1,1 +1,0 @@
-- Adding a machine starts with the code-free option. The confirmation asks about fingerprints only when shown, the same request appears once and the joining message clears when the machine connects.
