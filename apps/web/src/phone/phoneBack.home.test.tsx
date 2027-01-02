@@ -94,10 +94,19 @@ it('goes back to Home once the report is decided, and not while the link is down
   expect(window.location.hash).toBe('#/');
 });
 
+it('goes Home at once from the address of a task decided elsewhere', () => {
+  vi.useFakeTimers();
+  window.location.hash = '#/home/review/shop%3At-7';
+  page([board([{ ...review('t-7'), status: 'done', review: undefined }])]);
+  act(() => { vi.advanceTimersByTime(0); });
+  expect(window.location.hash).toBe('#/');
+});
+
 it('waits a little for a report opened by its address, as a large board can come after the snapshot', () => {
   vi.useFakeTimers();
   window.location.hash = '#/home/review/shop%3At-7';
   page([]);
+  expect(host.querySelector('[role=status]')?.textContent).toBe('Reading task…');
   act(() => { vi.advanceTimersByTime(4000); });
   page([board([review('t-7')])]);
   act(() => { vi.advanceTimersByTime(10_000); });
