@@ -121,6 +121,10 @@ next frame's.
   the request on to the process `forward_stop_to` names (the supervisor's node), and `end_as_stopped` ends with code 1, what
   `TerminateProcess` gave, so a supervisor that was not asked itself starts its node again as it does after `SIGTERM` on Unix.
   `wait_unreaped` waits on the child's handle, so the pid a request is passed on to stays that child's.
+  - Ctrl+C and Ctrl+Break in the process's console are the same request (t-19321). Their handler only marks it and returns, so
+    nothing else in that console waits. For a node and a hub, a key within one second of the first request, by key or event, is that
+    request again; a later one is left to Windows, which ends the process at once. A supervisor, `standby run` and the holder pass
+    every key on and do not end by it. A process without a console, or started with Ctrl+C turned off, hears no key.
   - A confined agent's token is restricted to its own SID, `Everyone` and `Users` (t-817), never this
     user, so it cannot set the event, nor make one of that name before the process does: the session's `Local\` namespace lets none of
     those make objects in it (measured). Should such an event be there all the same, `terminate_process` never sets an event
@@ -431,7 +435,8 @@ wants to write that cannot fit one frame fails that write on the node's side, be
   whole process group), and with `AbandonProcessGroup` false kills what is left of the job's process group once the job died, which is
   after its node. Either way the node gets one request. An adapter that really ended just before the stop, whose end the loop had not taken, is let go like the others and its end is
   not recorded (the stop cannot act on it): the next node finds it ended in the holder, does not take it up, the holder lets it go, and
-  the ledger offers it for Resume (#1119). Windows stops the same way, through the node's stop event ("Stopping on Windows" above).
+  the ledger offers it for Resume (#1119). Windows stops the same way, through the node's stop event or Ctrl+C or Ctrl+Break in its
+  console ("Stopping on Windows" above).
   An agent the node does not take up (unknown to the ledger, another holder, ended, no project known for it, no session recorded) is ended through the holder.
 - **Rebuilding what waited on the person (decision 3):** the `seen` lines are read once (`agora_adapters::host::replay`, which also gives the newest
   reports above; `pending_approvals` is its requests), which keeps an `approval/request` unless a later

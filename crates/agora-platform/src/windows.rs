@@ -2880,8 +2880,40 @@ pub(crate) fn session_ending() -> bool {
     SESSION_ENDING.load(Ordering::SeqCst) || STOP_ASKED.load(Ordering::SeqCst)
 }
 
-/// A stop request reached this process's stop event ([`catch_stop_event`]).
+/// A stop request reached this process: its stop event ([`catch_stop_event`]), or Ctrl-C or Ctrl-Break in its console ([`asked_by_key`]).
 static STOP_ASKED: AtomicBool = AtomicBool::new(false);
+
+/// When the first stop request came, for [`STOP_ECHO`].
+static STOP_ASKED_AT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// A key less than this after the first request is that request again, not a second one, as on Unix (`unix::STOP_ECHO_MS`): Ctrl-C reaches
+/// every process of the console, a supervisor among them, which passes its own on; and a held key repeats.
+const STOP_ECHO: Duration = Duration::from_secs(1);
+
+/// Whether the process stops cleanly once and a second request ends it ([`crate::catch_stop_requests_once`]); else each is passed on.
+static STOP_ONCE: AtomicBool = AtomicBool::new(false);
+
+/// A stop request came: kept, and passed on to the process [`crate::forward_stop_to`] names.
+fn stop_asked() {
+    // Before the request is said caught, so whoever sees it caught also sees when.
+    let _ = STOP_ASKED_AT.set(std::time::Instant::now());
+    STOP_ASKED.store(true, Ordering::SeqCst);
+    let target = STOP_FORWARD.load(Ordering::SeqCst);
+    if target != 0 {
+        let _ = crate::terminate_process(target);
+    }
+}
+
+/// Ctrl-C or Ctrl-Break in this process's console. `false`: Windows ends the process now, as it does without a handler.
+fn asked_by_key() -> bool {
+    if STOP_ONCE.load(Ordering::SeqCst) && STOP_ASKED.load(Ordering::SeqCst) {
+        return STOP_ASKED_AT
+            .get()
+            .is_some_and(|first| first.elapsed() < STOP_ECHO);
+    }
+    stop_asked();
+    true
+}
 
 /// The process a stop request is passed on to ([`crate::forward_stop_to`]; 0: none).
 static STOP_FORWARD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -2914,11 +2946,7 @@ pub(crate) fn catch_stop_event() -> io::Result<()> {
             .spawn(move || {
                 // SAFETY: the event handle above, never closed.
                 unsafe { WaitForSingleObject(event as HANDLE, INFINITE) };
-                STOP_ASKED.store(true, Ordering::SeqCst);
-                let target = STOP_FORWARD.load(Ordering::SeqCst);
-                if target != 0 {
-                    let _ = crate::terminate_process(target);
-                }
+                stop_asked();
             });
         if let Err(e) = watcher {
             // SAFETY: the event made above; the closure that would have owned it was dropped unrun. Closed, so no request is set into
@@ -3046,6 +3074,26 @@ unsafe extern "system" fn session_window(
     }
 }
 
+/// The console handler of a process that is asked to stop by its keys alone ([`crate::catch_stop_requests`]).
+unsafe extern "system" fn console_keys(kind: u32) -> windows_sys::core::BOOL {
+    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT};
+    match kind {
+        CTRL_C_EVENT | CTRL_BREAK_EVENT => asked_by_key().into(),
+        // The console's closing and the session's end: the next handler.
+        _ => 0,
+    }
+}
+
+/// Ctrl-C and Ctrl-Break are a stop request from now on. A process without a console, or one started with Ctrl-C turned off
+/// (`CREATE_NEW_PROCESS_GROUP`), hears none, as before.
+pub(crate) fn catch_console_keys() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    // SAFETY: registers a handler that only reads and sets atomics and may ask another process to stop, on a thread the system makes for it.
+    ONCE.call_once(|| unsafe {
+        windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(console_keys), 1);
+    });
+}
+
 unsafe extern "system" fn console_stop(kind: u32) -> windows_sys::core::BOOL {
     use windows_sys::Win32::System::Console::{
         CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
@@ -3060,7 +3108,7 @@ unsafe extern "system" fn console_stop(kind: u32) -> windows_sys::core::BOOL {
             hold_for_stop();
             1
         }
-        // Ctrl-C and Ctrl-Break: the default handler, as before.
+        // Ctrl-C and Ctrl-Break: [`console_keys`].
         _ => 0,
     }
 }
@@ -3115,6 +3163,11 @@ fn session_window_loop() {
             DispatchMessageW(&msg);
         }
     }
+}
+
+/// See [`crate::catch_stop_requests_once`]: a second request by key ends the process.
+pub(crate) fn stop_once() {
+    STOP_ONCE.store(true, Ordering::SeqCst);
 }
 
 /// See [`crate::catch_stop_requests_once`] on Windows: the session's end and the console's closing become a stop request.
@@ -5245,6 +5298,89 @@ mod stop_request_tests {
         };
         // 7: it heard the request and ended by itself (TerminateProcess would have given 1).
         assert_eq!(status.code(), Some(7));
+    }
+
+    const KEY_ROLE: &str = "AGORA_TEST_KEY_HELPER";
+
+    /// A process alone in a console of its own, as [`a_console_key_is_a_stop_request`] starts it, that sends that console the keys.
+    #[test]
+    fn console_key_helper() {
+        use windows_sys::Win32::System::Console::{
+            GenerateConsoleCtrlEvent, SetConsoleCtrlHandler, CTRL_BREAK_EVENT, CTRL_C_EVENT,
+        };
+        let Ok(role) = std::env::var(KEY_ROLE) else {
+            return;
+        };
+        // A starter that had Ctrl-C turned off (a detached one) hands that on.
+        // SAFETY: plain call; this process takes Ctrl-C again.
+        unsafe { SetConsoleCtrlHandler(None, 0) };
+        let once = role.ends_with("once");
+        if once {
+            crate::catch_stop_requests_once().unwrap();
+        } else {
+            crate::catch_stop_requests().unwrap();
+        }
+        let key = || {
+            let kind = if role.starts_with("break") {
+                CTRL_BREAK_EVENT
+            } else {
+                CTRL_C_EVENT
+            };
+            // SAFETY: plain call; group 0 is every process of this console: this one alone.
+            assert_ne!(unsafe { GenerateConsoleCtrlEvent(kind, 0) }, 0);
+        };
+        assert!(!crate::stop_requested());
+        key();
+        let end = Instant::now() + Duration::from_secs(10);
+        while !crate::stop_requested() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(crate::stop_requested(), "the key was not heard");
+        // The same press again (a held key, or the one the supervisor passed on) changes nothing.
+        key();
+        std::thread::sleep(Duration::from_millis(300));
+        println!("ASKED");
+        std::thread::sleep(Duration::from_millis(1000));
+        key();
+        std::thread::sleep(Duration::from_secs(5));
+        std::process::exit(7);
+    }
+
+    /// t-19321: Ctrl-C and Ctrl-Break are a stop request the process ends cleanly on. A second press ends a process that stops on the first
+    /// one at once, as Windows ends it without a handler; a supervisor goes on passing them on.
+    #[test]
+    fn a_console_key_is_a_stop_request() {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+        const BY_KEY: u32 = 0xC000_013A;
+        let helpers = ["c-once", "break-once", "c-each"].map(|role| {
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "windows::stop_request_tests::console_key_helper",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(KEY_ROLE, role)
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            (role, child)
+        });
+        for (role, child) in helpers {
+            let out = child.wait_with_output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            let wrong = String::from_utf8_lossy(&out.stderr);
+            assert!(said.contains("ASKED"), "{role}: {said} {wrong}");
+            let expected = if role.ends_with("once") {
+                BY_KEY as i32
+            } else {
+                7
+            };
+            assert_eq!(out.status.code(), Some(expected), "{role}: {wrong}");
+        }
     }
 }
 

@@ -6403,7 +6403,7 @@ pub fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
 /// For a supervisor, and for `agora node`, which stops cleanly on them (ADR-0104 O2): from now on `SIGTERM`, `SIGINT` and `SIGHUP` do
 /// not end this process; they set [`stop_requested`] and are passed on as `SIGTERM` to the process named by [`forward_stop_to`] (none
 /// unless it is set). Windows (M2.6): an event named for this process is the request instead (what [`terminate_process`] sets, as
-/// `agora down` does), set into [`stop_requested`] and passed on the same way.
+/// `agora down` does), set into [`stop_requested`] and passed on the same way; so are Ctrl-C and Ctrl-Break in its console.
 pub fn catch_stop_requests() -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -6411,6 +6411,7 @@ pub fn catch_stop_requests() -> io::Result<()> {
     }
     #[cfg(windows)]
     {
+        windows::catch_console_keys();
         windows::catch_stop_event()
     }
     #[cfg(not(any(unix, windows)))]
@@ -6425,7 +6426,8 @@ pub fn catch_stop_requests() -> io::Result<()> {
 /// (#1119 item 4: Ctrl-C on a foreground `agora supervise node` signals the node and its supervisor, which passes its own on), and is
 /// not acted on. Windows: the session's end (a log off, a shutdown, a restart) and the console's closing are the stop
 /// request, and the system is held off while the process stops (a few seconds at most); so is the event [`catch_stop_requests`] makes
-/// (M2.6: `agora down` asks the node to stop through its supervisor, as on Unix).
+/// (M2.6: `agora down` asks the node to stop through its supervisor, as on Unix), and so are Ctrl-C and Ctrl-Break in the process's
+/// console (t-19321), of which a second one ends the process at once.
 pub fn catch_stop_requests_once() -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -6433,6 +6435,8 @@ pub fn catch_stop_requests_once() -> io::Result<()> {
     }
     #[cfg(windows)]
     {
+        windows::stop_once();
+        windows::catch_console_keys();
         windows::catch_session_end()?;
         windows::catch_stop_event()
     }
