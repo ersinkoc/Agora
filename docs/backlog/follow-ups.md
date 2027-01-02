@@ -8,6 +8,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A small leftover of the pages' one width** (t-19487, agent-305, by reading, 2027-01-02). The comment over `.agent-tasks` in
+  `apps/web/src/design/parts/panes.css` still says that its lines stay readable in a wide pane, although the column's limit is gone.
 - **The service's description says the name twice** (t-19516, agent-69, Linux, 2027-01-02). `systemctl status` reads "Starts the Agora Agora service
   when you log in", in Turkish too (`service-description` with `frontdoor-role-hub`). The words stand in the installed unit, so with a change every
   installed unit would differ from what the new version writes: change them together with the next change of the unit itself.
