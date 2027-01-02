@@ -88,6 +88,8 @@ describe('an Activity outcome', () => {
     setLanguage('tr');
     expect(errorText('approval.signature_invalid')).toBeUndefined();
     expect(errorText('auth.forbidden')).toBe('Bunu yapmaya izniniz yok. Bu Agora\'nın sahibi erişim izninizi gözden geçirebilir.');
+    // t-19464: a language that writes the action outside a bracket would lose the whole sentence here.
+    expect(errorText('auth.forbidden', { action: 'DirectoryList' })).toBe('Bunu yapmaya izniniz yok. Bu Agora\'nın sahibi erişim izninizi gözden geçirebilir.');
   });
 
   // Review of 08789c34b: "Is too large (limit:)", "Is in use by agent until", "Is not signed in on machine X".
