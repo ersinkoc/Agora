@@ -11,6 +11,7 @@
 //! ([`Scope::confine_answer`]); a start needs no second look, since the machine starts only in the exact real folder it was asked for.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use agora_protocol::v1::command_request::Command as C;
 use agora_protocol::v1::event::Body;
@@ -470,14 +471,14 @@ impl Scope {
             if task.legacy_writer.is_some() || !self.has_shared_project(&task.project_id) {
                 continue;
             }
-            let mut task = task.clone();
+            let mut task = (**task).clone();
             self.redact_task(&mut task);
             if let Some(review) = view.task_reviews.get(key) {
                 let mut review = review.clone();
                 self.redact_review(&mut review, &task.project_id);
                 out.task_reviews.insert(key.clone(), review);
             }
-            out.tasks.insert(key.clone(), task);
+            out.tasks.insert(key.clone(), Arc::new(task));
         }
         out.review_projects = view
             .review_projects
@@ -2723,13 +2724,14 @@ mod tests {
         ] {
             v.apply(&e);
         }
-        let t1 = v.tasks.get_mut("p/t-1").unwrap();
+        let t1 = Arc::make_mut(v.tasks.get_mut("p/t-1").unwrap());
         t1.anchor = Some(anchor("alpha/a"));
         t1.pickup_eligible = true;
-        let t2 = v.tasks.get_mut("p/t-2").unwrap();
+        let t2 = Arc::make_mut(v.tasks.get_mut("p/t-2").unwrap());
         t2.anchor = Some(anchor("beta/b"));
         t2.fields = Some(released("beta/b", "the build is red"));
-        v.tasks.get_mut("p/t-3").unwrap().fields = Some(released("alpha/a", "blocked"));
+        Arc::make_mut(v.tasks.get_mut("p/t-3").unwrap()).fields =
+            Some(released("alpha/a", "blocked"));
         v.review_projects.insert("p".into());
         v.task_reviews.insert(
             "p/t-2".into(),

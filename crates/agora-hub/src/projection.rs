@@ -769,8 +769,10 @@ pub(crate) type FlowBeside = (
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct View {
     /// Shared-board tasks (ADR-0040), keyed `<project>/<task id>`.
-    pub tasks: BTreeMap<String, TaskView>,
-    pub(crate) archived_tasks: Arc<BTreeMap<String, TaskView>>,
+    /// Each card is shared with the copies of this view (every window's snapshot is one, t-19270); a change makes its own card new first
+    /// ([`Arc::make_mut`]), so a copy never sees it.
+    pub tasks: BTreeMap<String, Arc<TaskView>>,
+    pub(crate) archived_tasks: Arc<BTreeMap<String, Arc<TaskView>>>,
     /// Retired legacy keys by writer for the current source run.
     pub(crate) legacy_retirements: Arc<LegacyRetirements>,
     /// ADR-0039 Amendment D: the last process run each writer's `NodeOnline` named, for writers whose run is known.
@@ -1874,7 +1876,11 @@ impl View {
             .or_default()
             .insert(key.clone());
         self.local_board_adopted_at = self.local_board_adopted_at.max(pos);
-        if shown.or(hidden).is_some_and(|row| row.done) {
+        if shown
+            .map(Arc::as_ref)
+            .or(hidden)
+            .is_some_and(|row| row.done)
+        {
             return;
         }
         let removes_shown = shown.is_some();
@@ -1904,7 +1910,7 @@ impl View {
         if removes_shown {
             match replacement {
                 Some(row) => {
-                    self.tasks.insert(key.clone(), row);
+                    self.tasks.insert(key.clone(), Arc::new(row));
                 }
                 None => {
                     self.tasks.remove(&key);
@@ -1917,14 +1923,14 @@ impl View {
         let writer = row.legacy_writer.clone();
         if let Some(previous) = self
             .tasks
-            .insert(key.clone(), row)
+            .insert(key.clone(), Arc::new(row))
             .filter(|previous| previous.legacy_writer != writer)
         {
             let history = Arc::make_mut(&mut self.legacy_shadowed)
                 .entry(key)
                 .or_default();
             history.retain(|previous| previous.legacy_writer != writer);
-            history.push(previous);
+            history.push(Arc::unwrap_or_clone(previous));
         }
     }
 
@@ -2983,13 +2989,13 @@ impl View {
             }
             Body::NodeTyping(_) => {}
             Body::TaskParentLinked(e) if producer == RESERVED_HUB_ID => {
-                if let Some(child) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)) {
+                if let Some(child) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)).map(Arc::make_mut) {
                     child.parent_task_id = Some(e.parent_task_id.clone());
                 }
             }
             Body::TaskParentLinked(_) => {}
             Body::TaskAnchorChanged(e) if producer == RESERVED_HUB_ID => {
-                if let Some(task) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)) {
+                if let Some(task) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)).map(Arc::make_mut) {
                     task.anchor.clone_from(&e.anchor);
                 }
             }
@@ -3002,7 +3008,7 @@ impl View {
                 if let Some(entry) = e.entry.as_ref().filter(|entry| {
                     entry.kind == agora_protocol::v1::TaskHistoryKind::Transferred as i32
                 }) {
-                    if let Some(task) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)) {
+                    if let Some(task) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)).map(Arc::make_mut) {
                         if !task.done
                             && !task.owner.is_empty()
                             && task.owner == entry.assignee_agent_id
@@ -3035,7 +3041,7 @@ impl View {
             // ADR-0156 slice 3 (t-3205 S8): the hub's record of the holder's checkpoint, kept with the task only while it is pinned to
             // the claim as it stands; one written under an earlier claim is not kept.
             Body::TaskCheckpointChanged(e) if producer == RESERVED_HUB_ID => {
-                if let Some(task) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)) {
+                if let Some(task) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)).map(Arc::make_mut) {
                     task.checkpoint = e
                         .checkpoint
                         .clone()
@@ -3111,10 +3117,10 @@ impl View {
                 } else if let Some(fields) = &e.fields {
                     if fields.archived {
                         if let Some(mut row) = self.tasks.remove(&key) {
-                            row.fields = Some(fields.clone());
+                            Arc::make_mut(&mut row).fields = Some(fields.clone());
                             Arc::make_mut(&mut self.archived_tasks).insert(key, row);
                         }
-                    } else if let Some(row) = self.tasks.get_mut(&key) {
+                    } else if let Some(row) = self.tasks.get_mut(&key).map(Arc::make_mut) {
                         row.fields = Some(fields.clone());
                         if self.archived_tasks.contains_key(&key) {
                             Arc::make_mut(&mut self.archived_tasks).remove(&key);
@@ -3232,12 +3238,12 @@ impl View {
             }
             // ADR-0131: the hub's word only.
             Body::TaskPickupEligible(e) if producer == RESERVED_HUB_ID => {
-                if let Some(task) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)) {
+                if let Some(task) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)).map(Arc::make_mut) {
                     task.pickup_eligible = e.eligible;
                 }
             }
             Body::TaskPickedUp(e) if producer == RESERVED_HUB_ID => {
-                if let Some(task) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)) {
+                if let Some(task) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)).map(Arc::make_mut) {
                     task.picked_up = Some(e.clone());
                 }
             }
@@ -3264,6 +3270,7 @@ impl View {
                     if let Some(row) = self
                         .tasks
                         .get_mut(&key)
+                        .map(Arc::make_mut)
                         .filter(|row| row.legacy_writer.is_none() && restates(t, row))
                     {
                         row.flow_run = t.flow_run.clone();
@@ -8045,6 +8052,49 @@ pub(crate) mod tests {
         // The last event is a message: its position is the snapshot's own, and it is sent.
         let last = crate::server::snapshot_of(&rebuilt, pos);
         assert_eq!(last.recent_messages.last().map(|p| p.pos), Some(pos));
+    }
+
+    /// t-19270: each window's snapshot is a copy of the view, so it costs no copy of the cards; a change makes only its own card new, and
+    /// the copy keeps the old one. The same when a card is archived, and for the cards archived before.
+    #[test]
+    fn a_copy_of_the_view_shares_every_card_until_one_changes() {
+        let mut v = View::default();
+        let card = |seq: u64, task: &str, title: &str| {
+            let body = Body::TaskChanged(agora_protocol::v1::TaskChanged {
+                task_id: task.into(),
+                project_id: "p".into(),
+                title: title.into(),
+                ..Default::default()
+            });
+            ev(RESERVED_HUB_ID, seq, body)
+        };
+        let archive = |seq: u64, task: &str| {
+            let body = Body::TaskFieldsChanged(agora_protocol::v1::TaskFieldsChanged {
+                project_id: "p".into(),
+                task_id: task.into(),
+                fields: Some(agora_protocol::v1::TaskFields {
+                    archived: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            ev(RESERVED_HUB_ID, seq, body)
+        };
+        for n in 1..=4 {
+            v.apply_at(n, &card(n, &format!("t-{n}"), "first"));
+        }
+        v.apply_at(5, &archive(5, "t-4"));
+        let (copy, before) = (v.clone(), format!("{v:?}"));
+        v.apply_at(6, &card(6, "t-1", "second"));
+        v.apply_at(7, &archive(7, "t-2"));
+        assert_eq!(v.tasks["p/t-1"].title, "second");
+        assert!(v.archived_tasks["p/t-2"].fields.as_ref().unwrap().archived);
+        assert!(Arc::ptr_eq(&v.tasks["p/t-3"], &copy.tasks["p/t-3"]));
+        assert!(Arc::ptr_eq(
+            &v.archived_tasks["p/t-4"],
+            &copy.archived_tasks["p/t-4"]
+        ));
+        assert_eq!(format!("{copy:?}"), before);
     }
 
     #[test]

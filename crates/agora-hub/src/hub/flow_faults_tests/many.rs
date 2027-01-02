@@ -1679,7 +1679,7 @@ fn t18560_a_held_cards_checkpoint_stays_until_the_claim_ends() {
     );
     let row = || s.hub.view().0.tasks[&format!("p/{card}")].clone();
     let revision = claim_of(&s, &card);
-    let kept = row().checkpoint.unwrap();
+    let kept = row().checkpoint.clone().unwrap();
     assert_eq!(kept.holder_agent_id, X);
     assert_eq!(kept.claim_revision, revision);
     assert_eq!(kept.summary, "half way");

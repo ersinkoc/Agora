@@ -300,7 +300,7 @@ mod tests {
     }
 
     fn row(hub: &Hub, task: &str) -> crate::projection::TaskView {
-        hub.view().0.tasks[&format!("p/{task}")].clone()
+        (*hub.view().0.tasks[&format!("p/{task}")]).clone()
     }
 
     /// t-3205 S8 (red first): the holder's run records its checkpoint, pinned to the claim revision, with its history line; it is kept

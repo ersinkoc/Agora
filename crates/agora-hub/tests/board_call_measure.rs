@@ -1,7 +1,7 @@
 //! t-19270, t-19183: what one board call costs on a board of 19,000 cards, in live Rust memory at its peak and in time (it runs under the
 //! hub's lock). On Linux also the process's own high-water mark (`VmHWM`). Run by hand, one line for each call:
 //!
-//!   cargo test --release -p agora-hub --test board_call_measure -- --ignored --nocapture
+//!   cargo test --release -p agora-hub --test board_call_measure -- --ignored --nocapture --test-threads=1
 //!
 //! `CARDS` and `CARD_BYTES` (the detail of each, a third of it again as its summary) change the board.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -184,4 +184,47 @@ fn one_board_call_on_a_big_board() {
     }
     drop(hub);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What five windows that open at once keep the hub holding: each gets a copy of the whole view under the hub's lock.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn five_windows_on_a_big_board() {
+    let cards = setting("CARDS", 19_000);
+    let store = SqliteStore::open_in_memory().unwrap();
+    shared_project(&store);
+    for seq in 1..=cards as u64 {
+        let event = v1::Event {
+            producer_id: "hub".into(),
+            seq,
+            at_ms: 1000,
+            body: Some(Body::TaskChanged(v1::TaskChanged {
+                task_id: format!("t-{seq}"),
+                project_id: "p".into(),
+                title: format!("card {seq}, with a title of an ordinary length on the board"),
+                claimed_by_agent_id: "alpha/a".into(),
+                done: true,
+                ..Default::default()
+            })),
+        };
+        store
+            .append("hub", seq, 1000, &event.encode_to_vec())
+            .unwrap();
+    }
+    let hub = Hub::open(store).unwrap();
+    assert_eq!(hub.view().0.tasks.len(), cards);
+    for _ in 0..3 {
+        let baseline = LIVE.load(Relaxed);
+        let start = Instant::now();
+        let windows: Vec<_> = (0..5).map(|_| hub.subscribe(None).unwrap()).collect();
+        let took = start.elapsed();
+        let held = LIVE.load(Relaxed).saturating_sub(baseline);
+        assert!(windows.iter().all(|w| w.snapshot.is_some()));
+        println!(
+            "five windows   {:7.1} MB held, {:7.1} ms, {:.1} MB live before",
+            held as f64 / 1e6,
+            took.as_secs_f64() * 1e3,
+            baseline as f64 / 1e6,
+        );
+    }
 }

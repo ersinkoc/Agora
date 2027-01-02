@@ -11109,7 +11109,7 @@ fn adr_0155_acceptance_flow_runs_across_two_machines() {
         if Instant::now() > end {
             panic!(
                 "U not open again: {:?} {:?}",
-                task_view(&u).map(|x| x.owner),
+                task_view(&u).map(|x| x.owner.clone()),
                 history(&mut call, &u)
             );
         }

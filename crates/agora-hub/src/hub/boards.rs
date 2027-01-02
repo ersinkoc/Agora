@@ -484,7 +484,7 @@ impl Hub {
                     None => events,
                 };
                 if let Some(row) = restored {
-                    if let Some(anchor) = row.anchor {
+                    if let Some(anchor) = row.anchor.clone() {
                         events.push(crate::task_anchor::change(&project, &id, Some(anchor)));
                     }
                     if row.pickup_eligible {
@@ -496,7 +496,7 @@ impl Hub {
                             },
                         ));
                     }
-                    if let Some(picked) = row.picked_up {
+                    if let Some(picked) = row.picked_up.clone() {
                         events.push(Body::TaskPickedUp(picked));
                     }
                 }

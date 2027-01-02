@@ -3052,8 +3052,8 @@ fn named_tasks(args: &Value) -> Vec<TaskId> {
 
 /// t-18379: card `key`'s (`<project>/<task>`) row in the hub's log, and whether it is archived there.
 fn logged_view<'v>(view: &'v View, key: &str) -> Option<(&'v crate::projection::TaskView, bool)> {
-    let live = view.tasks.get(key).map(|row| (row, false));
-    live.or_else(|| view.archived_tasks.get(key).map(|row| (row, true)))
+    let live = view.tasks.get(key).map(|row| (&**row, false));
+    live.or_else(|| view.archived_tasks.get(key).map(|row| (&**row, true)))
         .filter(|(row, _)| row.legacy_writer.is_none() && row.board_revision.is_some())
 }
 

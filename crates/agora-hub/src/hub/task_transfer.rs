@@ -902,7 +902,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn row(hub: &Hub, task: &str) -> crate::projection::TaskView {
-        hub.view().0.tasks[&format!("p/{task}")].clone()
+        (*hub.view().0.tasks[&format!("p/{task}")]).clone()
     }
 
     pub(crate) fn checkpoint(hub: &Hub, task: &str, at: u64) {

@@ -2647,6 +2647,10 @@ board, and a change makes only its own card new. What is left of a read is the l
 The store read all the board's rows, copied every card and put the record together a second time to see which card had changed. It now
 reads one row at a time beside its card, and sees from the cards' places in the record that it would go together again.
 
+Every window that opens, and every other reader of the hub's whole view, gets a copy of it under the same lock. The view's cards are shared
+with its copies in the same way. Five windows opened at once on 19,000 cards that are not archived held 191 MB and now hold 6.7 MB until
+their snapshots are sent, and the lock is taken for 1.2 to 1.7 ms instead of 10 to 18. What each window is then sent is built as before.
+
 ## 2. Tactics
 
 ### Data path

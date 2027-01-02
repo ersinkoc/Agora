@@ -6388,7 +6388,10 @@ pub(super) mod hub_tests {
         assert_eq!(hub.drive_shared_flows(now), 1);
         let d = gives(&mut rx).remove(0);
         assert_eq!(
-            row(&hub).flow_run.map(|r| (r.name, r.step_id, r.state)),
+            row(&hub)
+                .flow_run
+                .clone()
+                .map(|r| (r.name, r.step_id, r.state)),
             Some((
                 "triage".to_string(),
                 "give".to_string(),
@@ -6437,7 +6440,10 @@ pub(super) mod hub_tests {
             (revision, "n2/dev", true),
             "the claim revision and the checkpoint stay"
         );
-        assert_eq!(after.flow_run.map(|r| r.step_id), Some("hold".to_string()));
+        assert_eq!(
+            after.flow_run.clone().map(|r| r.step_id),
+            Some("hold".to_string())
+        );
         // A scoped window that holds the project gets the restatement whole; one that holds none of it gets no change of the card.
         let (view, _) = hub.view();
         let mut sees =
@@ -6464,7 +6470,7 @@ pub(super) mod hub_tests {
             .unwrap()
             .unwrap();
         assert_eq!(
-            row(&hub).flow_run.map(|r| (r.step_id, r.state)),
+            row(&hub).flow_run.clone().map(|r| (r.step_id, r.state)),
             Some(("hold".to_string(), v::TaskFlowRunState::Paused as i32))
         );
         assert_eq!(row(&hub).board_revision, revision);
@@ -6483,7 +6489,7 @@ pub(super) mod hub_tests {
         assert!(bodies.is_empty(), "nothing stated again: {bodies:?}");
         assert_eq!(changes(&hub).len(), stopped);
         assert_eq!(
-            row(&hub).flow_run.map(|r| r.state),
+            row(&hub).flow_run.clone().map(|r| r.state),
             Some(v::TaskFlowRunState::Paused as i32)
         );
         // The run holding a card the hub's view has no row of: that card is never stated, and t-1, out of the run now, is restated
