@@ -2,6 +2,7 @@
 // AGORA_SCREENSHOTS=<dir> saves the owner's Activity page in both themes.
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 
@@ -37,7 +38,10 @@ try {
   for (const { label } of requests) {
     const row = page.locator('#settings-audit li').filter({ has: page.getByText(label, { exact: true }) });
     await row.waitFor();
-    assert.match(await row.innerText(), new RegExp(`Owner[\\s\\S]*${agent}[\\s\\S]*laptop`));
+    // The window names the machine as everywhere else, by its name, not by its id ('laptop', which the export below keeps).
+    const said = await row.innerText();
+    assert.match(said, new RegExp(`Owner[\\s\\S]*${agent}`));
+    assert.ok(said.slice(said.indexOf(agent)).includes(hostname()), said);
     const request = await row.getByText(`from ${agent}`, { exact: false }).boundingBox();
     const outcome = await row.getByText(label, { exact: true }).boundingBox();
     assert.ok(request && outcome && Math.abs(request.y - outcome.y) <= 2, `${label} is inline with the request`);
