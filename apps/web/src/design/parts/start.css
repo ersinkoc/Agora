@@ -71,7 +71,7 @@
   .start-path__field { @apply grid min-w-0 flex-1 grid-cols-1; }
   .start-path__field > * { grid-area: 1 / 1; }
   .start-path__field > span { @apply pointer-events-none min-w-0 self-center px-3 text-body text-ink; }
-  .start-path__field > input:focus + span { display: none; }
+  .start-path__field:focus-within > span { display: none; }
   @media (forced-colors: none) {
     .start-path__field > input:not(:focus):has(+ span) { color: transparent; }
   }
