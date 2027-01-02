@@ -4088,7 +4088,8 @@ fn began(pid: u32) -> Option<u64> {
 }
 
 /// Whether none of `listed` started before `pid`, one of them. One of the same hundredth of a second, as the agent's first child may be,
-/// is not older; one that ended since the list was read does not count; one that is `there` without a start leaves it unknown.
+/// is not older; one that ended since the list was read does not count; one that is `there` without a start leaves it unknown,
+/// and so does a 0: the system's word for one outside this process's own pid namespace (a node in a container sees such).
 fn oldest_of(
     pid: u32,
     listed: &[u32],
@@ -4104,7 +4105,7 @@ fn oldest_of(
         match started(*p) {
             Some(t) if t < began => return Some(false),
             Some(_) => {}
-            None => unknown |= there(*p),
+            None => unknown |= *p == 0 || there(*p),
         }
     }
     (!unknown).then_some(true)
@@ -4829,6 +4830,7 @@ mod scope_tests {
         assert_eq!(ask(3, &[1, 3]), Some(false));
         assert_eq!(ask(1, &[1, 4, 6]), Some(false));
         assert_eq!(ask(1, &[1, 6]), None);
+        assert_eq!(ask(1, &[1, 0]), None, "one outside this pid namespace");
         assert_eq!(ask(1, &[2, 3]), None, "it stands there no more");
         assert_eq!(ask(5, &[5]), None);
     }
