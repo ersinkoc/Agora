@@ -1,0 +1,1 @@
+- The terminal client names the same machine in the agent list and the start dialog, distinguishes matching names and shows the flow once on the board. Board shortcuts and agent selection hints fit narrow windows and long rows keep their task numbers.

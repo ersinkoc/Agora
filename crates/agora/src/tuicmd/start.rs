@@ -2,6 +2,23 @@
 
 use super::*;
 
+/// Use the list's machine name in both start paths. Only a name shared by two machines needs its id.
+pub(super) fn start_machine(snapshot: &Snapshot, id: &str) -> String {
+    let Some(node) = snapshot.nodes.iter().find(|n| n.node_id == id) else {
+        return plain(id);
+    };
+    let name = plain(agora_tui::split::machine_name(node));
+    if snapshot
+        .nodes
+        .iter()
+        .any(|other| other.node_id != id && plain(agora_tui::split::machine_name(other)) == name)
+    {
+        format!("{name} ({})", plain(id))
+    } else {
+        name
+    }
+}
+
 /// `s`: asks which agent to start on the machine the pointer is on (or the first online one with a project), then starts it in that
 /// project. Returns the line to show.
 pub(super) fn start(
@@ -29,7 +46,8 @@ pub(super) fn start(
     let Some((node, project)) = target else {
         return say.text(key!("tui-start-nowhere"), &[]);
     };
-    let machine = [("machine", Arg::Str(node.clone()))];
+    let shown = start_machine(snapshot, &node);
+    let machine = [("machine", Arg::Str(shown.clone()))];
     let all = match session.agent_kinds_all(&node) {
         Ok(all) => all,
         Err(code) => return say.text(key!("tui-start-failed"), &[("code", Arg::Str(code))]),
@@ -49,7 +67,7 @@ pub(super) fn start(
     let pick = pick_kind(
         say,
         ask,
-        &node,
+        &shown,
         &[],
         &kinds,
         missing.as_deref(),
@@ -187,11 +205,7 @@ pub(super) fn browse_folders(
     let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
     'browse: loop {
         let node = online[at];
-        let name = if node.hostname.is_empty() {
-            node.node_id.clone()
-        } else {
-            node.hostname.clone()
-        };
+        let name = start_machine(snapshot, &node.node_id);
         let folder = match &target {
             At::Projects => {
                 let first = nav.probe(snapshot, &node.node_id);
@@ -439,7 +453,8 @@ pub(super) fn start_folder(
         Err(e) => return start_refusal(say, &e, "DirectoryInspect"),
     };
     // Which agent: the machine's installed kinds by number, as `s` asks.
-    let machine = [("machine", Arg::Str(node.clone()))];
+    let shown = start_machine(snapshot, &node);
+    let machine = [("machine", Arg::Str(shown.clone()))];
     let mut levels = std::collections::HashMap::new();
     let mut listing = std::collections::HashSet::new();
     let mut accounting = std::collections::HashSet::new();
@@ -468,7 +483,7 @@ pub(super) fn start_folder(
         let pick = pick_kind(
             say,
             ask,
-            &node,
+            &shown,
             &[plain(&info.path)],
             &kinds,
             missing.as_deref(),

@@ -814,6 +814,27 @@ mod adr0069_tests {
     }
 
     #[test]
+    fn t19128_start_uses_the_list_name_and_distinguishes_twins() {
+        let mut s = Snapshot::default();
+        s.nodes.push(agora_protocol::v1::NodeSnapshot {
+            node_id: "laptop".into(),
+            hostname: "studio".into(),
+            ..Default::default()
+        });
+        assert_eq!(start_machine(&s, "laptop"), "studio");
+        s.nodes[0].display_name = "Lab".into();
+        assert_eq!(start_machine(&s, "laptop"), "Lab");
+        s.nodes.push(agora_protocol::v1::NodeSnapshot {
+            node_id: "desktop".into(),
+            hostname: "Lab".into(),
+            ..Default::default()
+        });
+        assert_eq!(start_machine(&s, "desktop"), "Lab (desktop)");
+        assert_eq!(start_machine(&s, "laptop"), "Lab (laptop)");
+        assert_eq!(start_machine(&s, "gone"), "gone");
+    }
+
+    #[test]
     fn a_missing_agent_names_the_program_its_machine_looked_for() {
         let say = Say(Catalog::english());
         let (ok, line) = split_kinds(

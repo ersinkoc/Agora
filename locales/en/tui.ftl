@@ -248,7 +248,10 @@ tui-split-status = { $online }/{ $total } { $total ->
     } · { $agents } { $agents ->
         [one] agent
        *[other] agents
-    } · { $waiting } need you
+    } · { $waiting } { $waiting ->
+        [one] needs you
+       *[other] need you
+    }
 tui-split-keys = ↑↓ choose · Enter open · s start · f folder · x stop · u resume · d remove · a ask · v devices · q quit
 # ADR-0106: a viewer's list shows only the keys that read.
 tui-split-keys-viewer = ↑↓ choose · Enter open · a ask · q quit
@@ -590,9 +593,9 @@ tui-board-find-text = / filter: { $text }
 tui-board-find-keys = Type a task's number, title, label, agent or machine · Enter keeps the filter · Esc clears it
 tui-board-lane = { $name } ({ $count })
 tui-board-keys = ↑↓ choose · q back · Enter/g give · m offer · r report · c conversation · f files · h history · S settings
-tui-board-keys-viewer = ↑↓ choose · c conversation · f files · h history · q or Esc back
-tui-board-local-keys = ↑↓ choose · r report · c conversation · f files · h history · q back
-tui-board-local-give-keys = ↑↓ choose · Enter/g give · r report · c conversation · f files · h history · q back
+tui-board-keys-viewer = ↑↓ choose · q or Esc back · c conversation · f files · h history
+tui-board-local-keys = ↑↓ choose · q back · r report · c conversation · f files · h history
+tui-board-local-give-keys = ↑↓ choose · q back · Enter/g give · r report · c conversation · f files · h history
 tui-board-partial = Only part of the task board is shown.
 tui-board-local-give-unavailable = The machine that keeps this board cannot give its tasks to an agent yet.
 tui-board-frozen = This board is read-only while it moves to the shared board.

@@ -1266,7 +1266,8 @@ pub fn find_words(query: &str, fields: &[&str]) -> bool {
 fn lines_for(b: &Board, selected: Option<usize>, t: Text<'_>) -> Vec<(LineKind, String)> {
     let count = |n: usize| ("count", Arg::Num(i64::try_from(n).unwrap_or(i64::MAX)));
     let mut out = Vec::new();
-    if let Some(flow) = &b.flow {
+    // The full board pins the flow above the scrolling rows. A tile has no separate header.
+    if let (None, Some(flow)) = (selected, &b.flow) {
         out.push((LineKind::Quiet, flow.clone()));
     }
     if b.is_empty() {
@@ -1537,6 +1538,24 @@ fn top_for(at: usize, top: usize, room: usize) -> usize {
     }
 }
 
+/// Keep the number usable for search when a long card row would show only its prefix.
+fn fit_card_row(line: String, card: Option<&Card>, width: usize) -> String {
+    use crate::app::{clip_to, text_width};
+    if text_width(&line) <= width {
+        return line;
+    }
+    if let Some(id) = card.and_then(|c| shown_id(&c.task_id)) {
+        let suffix = format!(" · {}", one_line(id, tasks::TASK_ID_BYTES));
+        let room = width.saturating_sub(text_width(&suffix));
+        if room >= 16 {
+            if let Some(prefix) = line.strip_suffix(&suffix) {
+                return format!("{}{suffix}", clip_to(prefix, room));
+            }
+        }
+    }
+    clip_to(&line, width)
+}
+
 fn parts(f: &mut Frame<'_>, heads: &[Line<'_>], body: Vec<Line<'_>>, foot: Line<'_>) {
     let area = f.area();
     let height = area.height.saturating_sub(1).min(heads.len() as u16);
@@ -1559,6 +1578,23 @@ fn parts(f: &mut Frame<'_>, heads: &[Line<'_>], body: Vec<Line<'_>>, foot: Line<
         },
         buf,
     );
+    // Keep the notice and banner. Shorten only the trailing shortcut list, between whole commands.
+    let mut foot = foot;
+    let width = usize::from(area.width);
+    let used = foot.width();
+    if used > width {
+        if let Some(keys) = foot.spans.last_mut() {
+            let room = width.saturating_sub(used.saturating_sub(keys.width()));
+            let mut shown = keys.content.as_ref();
+            while crate::app::text_width(shown) > room {
+                let Some((head, _)) = shown.rsplit_once('·') else {
+                    break;
+                };
+                shown = head.trim_end();
+            }
+            keys.content = crate::app::clip_to(shown, room).into();
+        }
+    }
     foot.render(
         Rect {
             y: area.bottom().saturating_sub(1),
@@ -1601,7 +1637,8 @@ pub fn draw_board(
     let strong = Style::default().add_modifier(Modifier::BOLD);
     let dim = Style::default().add_modifier(Modifier::DIM);
     let chosen = Style::default().add_modifier(Modifier::REVERSED);
-    let room = usize::from(f.area().height.saturating_sub(3)).max(1);
+    let fixed = 3 + u16::from(b.flow.is_some());
+    let room = usize::from(f.area().height.saturating_sub(fixed)).max(1);
     let lines = lines_for(b, Some(selected), t);
     let at = lines
         .iter()
@@ -1619,14 +1656,21 @@ pub fn draw_board(
         files + metadata
     });
     let top = top_for(at + detail.min(room.saturating_sub(1)), 0, room);
+    let width = usize::from(f.area().width);
     let body: Vec<Line<'_>> = lines
         .into_iter()
         .skip(top)
         .take(room)
         .map(|(k, l)| match k {
             LineKind::Heading => Line::styled(l, strong),
-            LineKind::Card(n) if n == selected => Line::styled(l, chosen),
-            LineKind::Card(_) => Line::raw(l),
+            LineKind::Card(n) => {
+                let line = fit_card_row(l, cards.get(n).map(|(_, card)| *card), width);
+                if n == selected {
+                    Line::styled(line, chosen)
+                } else {
+                    Line::raw(line)
+                }
+            }
             LineKind::Quiet => Line::styled(l, dim),
         })
         .collect();
@@ -1925,7 +1969,16 @@ pub fn draw_picker(
     if choices.is_empty() {
         body.push(Line::styled(t(key!("tui-give-none"), &project), dim));
     } else {
-        body.push(Line::styled(t(key!("tui-give-pick-hint"), &project), dim));
+        let hint = t(key!("tui-give-pick-hint"), &project);
+        let width = usize::from(f.area().width).max(1);
+        // Keep a row for the selected agent even in a short terminal.
+        let limit = usize::from(f.area().height.saturating_sub(6)).max(1);
+        body.extend(
+            crate::render::wrap_row(&hint, width, width)
+                .into_iter()
+                .take(limit)
+                .map(|row| Line::styled(row, dim)),
+        );
         body.push(Line::raw(String::new()));
         let room = usize::from(f.area().height.saturating_sub(2))
             .saturating_sub(body.len())
@@ -3734,6 +3787,90 @@ mod tests {
         // The hub's word wins: a task it shows done stays done.
         let given = [("t3".to_string(), "mac/agent-3".to_string())];
         assert_eq!(board(&s, "p1", &given, &text).columns[2].total, 1);
+    }
+
+    #[test]
+    fn t19128_the_board_keeps_whole_shortcuts_and_wraps_the_picker_hint() {
+        use ratatui::{backend::TestBackend, Terminal};
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let banner = "B".repeat(57);
+        term.draw(|f| {
+            parts(
+                f,
+                &[],
+                vec![],
+                footer(&banner, "", "d details · ↑↓ choose·q back".into()),
+            )
+        })
+        .unwrap();
+        let row = |term: &Terminal<TestBackend>, y: u16| {
+            (0..80)
+                .map(|x| term.backend().buffer()[(x, y)].symbol().to_string())
+                .collect::<String>()
+        };
+        assert_eq!(
+            row(&term, 23).trim_end(),
+            format!("{banner}  d details · ↑↓ choose")
+        );
+        let hint = format!("{} lastword", "a".repeat(77));
+        term.draw(|f| {
+            draw_picker(
+                f,
+                "task",
+                "project",
+                &[("a".into(), "Agent A".into())],
+                0,
+                "",
+                "",
+                &|id, _| {
+                    if id == "tui-give-pick-hint" {
+                        hint.clone()
+                    } else {
+                        id.into()
+                    }
+                },
+            )
+        })
+        .unwrap();
+        assert_eq!(row(&term, 4).trim(), "lastword");
+        assert!(row(&term, 6).contains("Agent A"));
+    }
+
+    #[test]
+    fn t19128_the_flow_is_shown_once_on_the_board_and_in_its_tile() {
+        let mut b = board(&snapshot(), "p1", &[], &text);
+        b.flow = Some("Running 1/3".into());
+        assert_eq!(
+            board_lines(&b, &text)
+                .iter()
+                .filter(|(_, s)| s == "Running 1/3")
+                .count(),
+            1
+        );
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 8)).unwrap();
+        term.draw(|f| draw_board(f, &b, 2, "", "", &text, false))
+            .unwrap();
+        let screen = term
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<String>();
+        assert_eq!(screen.matches("Running 1/3").count(), 1);
+        assert!(screen.contains("Write docs"), "{screen}");
+    }
+
+    #[test]
+    fn t19128_the_board_keeps_the_whole_searchable_number() {
+        let mut b = board(&snapshot(), "p1", &[], &text);
+        let card = &mut b.columns[0].cards[0];
+        card.task_id = "t-1798805666749006".into();
+        let line = format!("  {} · {}", "文".repeat(36), card.task_id);
+        let shown = fit_card_row(line.clone(), Some(card), 80);
+        assert!(shown.ends_with("… · t-1798805666749006"));
+        assert!(crate::app::text_width(&shown) <= 80);
+        assert_eq!(fit_card_row(line.clone(), Some(card), 144), line);
     }
 
     #[test]
