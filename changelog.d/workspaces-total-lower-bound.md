@@ -1,0 +1,1 @@
+- `agora workspaces` marks the total size with `+` when the size of one of the workspaces is a lower bound.

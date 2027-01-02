@@ -148,6 +148,16 @@ fn users(data: &Path, socket: &Path) -> Users {
     u
 }
 
+/// Total size of listed workspaces as a short token, with `+` if any entry is a lower bound.
+fn total_size_token(listed: &[Listed]) -> String {
+    let total = listed
+        .iter()
+        .map(|l| l.size_bytes)
+        .fold(0u64, u64::saturating_add);
+    let truncated = listed.iter().any(|l| l.size_truncated);
+    size_token(total, truncated)
+}
+
 /// `agora workspaces`.
 pub(crate) fn list(say: &Say, o: &Opts) -> ExitCode {
     let (data, worktrees) = paths(o);
@@ -173,12 +183,11 @@ pub(crate) fn list(say: &Say, o: &Opts) -> ExitCode {
         .iter()
         .filter(|l| matches!(l.state, State::Cleanable | State::Waiting { .. }))
         .count();
-    let total: u64 = listed.iter().map(|l| l.size_bytes).sum();
     say.out(
         key!("cli-workspaces-summary"),
         &[
             ("count", (listed.len() as i64).into()),
-            ("size", size_token(total, false).into()),
+            ("size", total_size_token(&listed).into()),
             ("cleanable", (cleanable as i64).into()),
         ],
     );
@@ -312,5 +321,26 @@ mod tests {
         assert_eq!(parse_age("+7d"), None);
         assert_eq!(parse_age("+5"), None);
         assert_eq!(parse_age("7d"), Some(7 * 24 * 60 * 60 * 1000));
+    }
+
+    #[test]
+    fn total_size_keeps_plus_when_any_workspace_is_truncated() {
+        let entry = |size_bytes, size_truncated| Listed {
+            path: PathBuf::from("/w/a"),
+            branch: "main".into(),
+            state: State::Cleanable,
+            size_bytes,
+            size_truncated,
+            free_since_ms: None,
+            needed: Vec::new(),
+        };
+        assert_eq!(
+            total_size_token(&[entry(1 << 20, false), entry(2 << 20, false)]),
+            "3.0M"
+        );
+        assert_eq!(
+            total_size_token(&[entry(1 << 20, false), entry(2 << 20, true)]),
+            "3.0M+"
+        );
     }
 }
