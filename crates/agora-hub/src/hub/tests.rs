@@ -10236,6 +10236,36 @@ pub(super) mod hub_tests {
         remove_db(&path);
     }
 
+    /// t-19456: a damaged folded board alongside a readable legacy spelling must still be refused as unavailable (not replaced by the legacy board).
+    #[test]
+    fn t19456_damaged_folded_board_with_legacy_spelling_is_unavailable() {
+        let (hub, path) = hub_on_file("t19456-bad-folded");
+        let (old, folded) = two_spellings(&hub);
+        hub.store()
+            .set_setting(&format!("board.{folded}"), b"{not-json")
+            .unwrap();
+        hub.store()
+            .set_setting(
+                &format!("board.{old}"),
+                br#"{"next": 2, "tasks": [{"id": "t-1", "title": "legacy only", "detail": "", "depends_on": [], "done": false, "owner": null, "summary": ""}], "leases": []}"#,
+            )
+            .unwrap();
+        hub.board_join_settled("old", &folded);
+        hub.board_join_settled("new", &folded);
+        let listed = hub.board_call("new", &board_call_0115(&folded, "task_list", "{}"), 6);
+        assert!(
+            matches!(
+                listed.verdict,
+                crate::board::Verdict::Invalid(ref e) if e.code == agora_protocol::ErrorCode::BoardUnavailable
+            ),
+            "{:?}",
+            listed.verdict
+        );
+        assert!(!hub.boards.has(&folded));
+        drop(hub);
+        remove_db(&path);
+    }
+
     /// ADR-0115: an older hub kept a board per spelling. Every one is merged into the folded project's board once (an id taken twice
     /// gets a new one, its dependency follows), stored under the folded id, and a restarted hub does not add them again.
     #[test]

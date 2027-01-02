@@ -1613,11 +1613,24 @@ impl Boards {
         kept_leases: BTreeMap<AgentId, u64>,
         node_starts: &BTreeMap<String, u64>,
     ) -> Vec<Notice> {
-        use agora_mesh::broker::{TaskEntry, TaskStatus};
         let Ok(v) = serde_json::from_slice::<Value>(bytes) else {
             return Vec::new();
         };
-        let marked = provenance::marked(&v);
+        self.load_retaining_value(project, &v, now_ms, retained, kept_leases, node_starts)
+    }
+
+    /// Restores a stored board from an already-parsed JSON value (t-19456). A damaged value is ignored.
+    pub(crate) fn load_retaining_value(
+        &self,
+        project: &str,
+        v: &Value,
+        now_ms: u64,
+        retained: BTreeMap<TaskId, AgentId>,
+        kept_leases: BTreeMap<AgentId, u64>,
+        node_starts: &BTreeMap<String, u64>,
+    ) -> Vec<Notice> {
+        use agora_mesh::broker::{TaskEntry, TaskStatus};
+        let marked = provenance::marked(v);
         let Some(task_values) = v["tasks"].as_array() else {
             return Vec::new();
         };
@@ -1984,15 +1997,15 @@ impl Boards {
             }
         }
         // ADR-0155 (t-2931 slice 3a): its team, read before the board is taken; a damaged one is left out, the board kept.
-        let team = teams::team_of(&v);
+        let team = teams::team_of(v);
         // t-3205 S11b: who set its grant, kept only for the grant restored with it.
         let granted_by = team
             .as_ref()
-            .and_then(|team| Some((team.grant()?.version, teams::granted_by_of(&v, team)?)));
+            .and_then(|team| Some((team.grant()?.version, teams::granted_by_of(v, team)?)));
         // ADR-0169 Amendment A (t-6269 S3d-1a, S3d-2b): what its flow has done, kept only for the flow restored with it.
         let mut flows = team
             .as_ref()
-            .map(|team| teams::flows_of_keeping_check(&v, team))
+            .map(|team| teams::flows_of_keeping_check(v, team))
             .unwrap_or_default();
         let restarted = self
             .restarted
@@ -2078,7 +2091,7 @@ impl Boards {
         // A merged board's holders each stand for their own part's position (`positions`); the rest for `through`.
         let loaded_now = through.map(|through| Loaded {
             through,
-            holders: positions_of(&v),
+            holders: positions_of(v),
         });
         let dead: BTreeSet<AgentId> = tasks
             .iter()
@@ -3188,9 +3201,14 @@ fn logged_row(view: &View, project: &str, task: &str) -> Option<agora_mesh::brok
 /// are stored in one transaction. Read from the stored bytes, before the claims of ended runs are given back, so a card whose agent
 /// ended while the hub was away is not one of them. Only a card both know counts: one only the board knows (made in a merge) is left
 /// alone, and one only the log knows keeps its number (t-15811).
-pub(crate) fn behind_cards(view: &View, project: &str, stored: Option<&[u8]>) -> BTreeSet<String> {
+/// t-19456: reads the cards behind the log from an already-parsed JSON value. `None` (no record or unreadable JSON) yields an empty set.
+pub(crate) fn behind_cards_value(
+    view: &View,
+    project: &str,
+    board: Option<&Value>,
+) -> BTreeSet<String> {
     let mut behind = BTreeSet::new();
-    let Some(board) = stored.and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok()) else {
+    let Some(board) = board else {
         return behind;
     };
     let Some(tasks) = board["tasks"].as_array() else {

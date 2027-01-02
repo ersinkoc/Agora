@@ -84,7 +84,7 @@ impl Hub {
         if let Some(bytes) = self.store.setting(&key).map_err(|_| unavailable())? {
             parts.push(bytes);
         }
-        let own = parts.first().cloned();
+        let has_own = !parts.is_empty();
         // ADR-0115: boards an older hub stored under the project's spellings in another case (one per spelling it saw). Each is
         // merged into the folded project's board once (`board-merged.<spelling>` remembers it, so a restart does not add it twice)
         // and the result is stored under the folded id; the old records are left for a downgrade.
@@ -149,11 +149,14 @@ impl Hub {
         let Some(first) = parts.first() else {
             return Ok((key, Vec::new()));
         };
+        // t-19456: parse the canonical stored board once (without cloning its bytes) and hand it to all three readers.
+        let own_value = has_own
+            .then(|| serde_json::from_slice::<serde_json::Value>(first).ok())
+            .flatten();
         // Merging may skip a damaged legacy spelling. It must not replace the canonical board
         // when even that board's header could not be read.
-        if !merged.is_empty() && own.is_some() {
-            let header: serde_json::Value =
-                serde_json::from_slice(first).map_err(|_| unavailable())?;
+        if !merged.is_empty() && has_own {
+            let header = own_value.as_ref().ok_or_else(unavailable)?;
             if header["next"].as_u64().is_none()
                 || !header["tasks"].is_array()
                 || !header["leases"].is_array()
@@ -167,14 +170,37 @@ impl Hub {
         });
         let mut did_merge = merged_board.is_some();
         let checkpoint = self.boards.checkpoint(project);
-        let mut restore_notices = self.boards.load_retaining(
-            project,
-            merged_board.as_ref().map_or(first, |m| &m.bytes),
-            now_ms,
-            runs.retained.clone(),
-            runs.kept_leases.clone(),
-            &g.view.node_starts,
-        );
+        let mut restore_notices = match &merged_board {
+            Some(m) => self.boards.load_retaining(
+                project,
+                &m.bytes,
+                now_ms,
+                runs.retained.clone(),
+                runs.kept_leases.clone(),
+                &g.view.node_starts,
+            ),
+            None if has_own => own_value
+                .as_ref()
+                .map(|v| {
+                    self.boards.load_retaining_value(
+                        project,
+                        v,
+                        now_ms,
+                        runs.retained.clone(),
+                        runs.kept_leases.clone(),
+                        &g.view.node_starts,
+                    )
+                })
+                .unwrap_or_default(),
+            None => self.boards.load_retaining(
+                project,
+                first,
+                now_ms,
+                runs.retained.clone(),
+                runs.kept_leases.clone(),
+                &g.view.node_starts,
+            ),
+        };
         // F2420: boards that each load alone can still be refused together (two live leases under one id, which the merge
         // keeps). The folded board is then used alone, as before the merge, and no merged marker is written, so the merge is
         // tried again at the next restore. With no folded board there is nothing to fall back to.
@@ -183,10 +209,10 @@ impl Hub {
             crate::log_line!(
                 "board merge: {project}: the merged board is refused; the folded board is used alone until the next restore"
             );
-            if let Some(bytes) = &own {
-                restore_notices = self.boards.load_retaining(
+            if let Some(v) = own_value.as_ref() {
+                restore_notices = self.boards.load_retaining_value(
                     project,
-                    bytes,
+                    v,
                     now_ms,
                     runs.retained.clone(),
                     runs.kept_leases.clone(),
@@ -201,9 +227,10 @@ impl Hub {
             return Err(unavailable());
         }
         // Before anything stores the board: what it was stored with is then no longer known.
-        let logged = self.logged_flows(g, project, own.as_deref());
+        let logged = self.logged_flows_value(g, project, own_value.as_ref());
         // t-18379: the cards the log knows more of than the board as it was stored, held until their agent or a person acts.
-        let behind = crate::board::behind_cards(&g.view, project, own.as_deref());
+        let behind = crate::board::behind_cards_value(&g.view, project, own_value.as_ref());
+        drop(own_value);
         if !behind.is_empty() {
             // Operational log, not UI text.
             crate::log_line!("board: {project}: held behind the log: {behind:?}");
@@ -282,20 +309,18 @@ impl Hub {
                 .is_ok();
         if !stored {
             self.boards.restore(project, checkpoint);
-            if did_merge {
-                if let Some(bytes) = own {
-                    let before_fallback = self.boards.checkpoint(project);
-                    let retry = self.boards.load_retaining(
-                        project,
-                        &bytes,
-                        now_ms,
-                        runs.retained,
-                        runs.kept_leases,
-                        &g.view.node_starts,
-                    );
-                    if !retry.is_empty() {
-                        self.boards.restore(project, before_fallback);
-                    }
+            if did_merge && has_own {
+                let before_fallback = self.boards.checkpoint(project);
+                let retry = self.boards.load_retaining(
+                    project,
+                    first,
+                    now_ms,
+                    runs.retained,
+                    runs.kept_leases,
+                    &g.view.node_starts,
+                );
+                if !retry.is_empty() {
+                    self.boards.restore(project, before_fallback);
                 }
             }
             if !self.boards.has(project) {

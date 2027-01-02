@@ -1951,14 +1951,26 @@ impl Hub {
     /// t-15684: what the log says beside `stored`, the very bytes a board of `project` is loaded from. The board and its events are stored
     /// in one transaction, so on a hub that only stopped the two agree. A standby copy gets the events as they are stored and the boards
     /// with the next round of its tables, so a hub taken over from it may know of a claim that its board does not show.
+    #[cfg(test)]
     pub(super) fn logged_flows(
         &self,
         g: &Inner,
         project: &str,
         stored: Option<&[u8]>,
     ) -> LoggedFlows {
-        let hub_seq = stored
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+        let board =
+            stored.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok());
+        self.logged_flows_value(g, project, board.as_ref())
+    }
+
+    /// [`Self::logged_flows`] from an already-parsed JSON value (t-19456). `None` (no record or unreadable JSON) marks it not comparable.
+    pub(super) fn logged_flows_value(
+        &self,
+        g: &Inner,
+        project: &str,
+        board: Option<&serde_json::Value>,
+    ) -> LoggedFlows {
+        let hub_seq = board
             .and_then(|board| board["hub_seq"].as_u64())
             .filter(|stored| *stored <= g.hub_seq);
         let prefix = format!("{project}/");
