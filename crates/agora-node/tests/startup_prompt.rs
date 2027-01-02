@@ -270,6 +270,11 @@ fn ready_box(s: &str) -> bool {
     s.contains("BOOT-FOOTER") && s.lines().any(|l| l.trim_end() == ">")
 }
 
+/// The empty box after a turn ended: `WORKING:` also draws `BOOT-FOOTER` and `>`, so `ready_box` alone passes at the turn's start.
+fn turn_ended(s: &str) -> bool {
+    ready_box(s) && !s.contains("WORKING:")
+}
+
 fn not_ready(r: &Result<(), (String, String)>) -> bool {
     matches!(r, Err((code, reason)) if code == "agent.blocked" && reason.contains("not_ready"))
 }
@@ -788,7 +793,7 @@ fn wait_submitted(env: &Env, want: &[&str]) {
 #[test]
 fn a_prompt_sent_as_a_turn_ends_does_not_stay_in_the_box() {
     let (env, id) = in_a_turn("turn-end");
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     let sent = sent_or_late(&env, &id, "second");
     if sent {
         assert_eq!(submitted(&env).len(), 2, "said to be sent, and it was");
@@ -800,7 +805,7 @@ fn a_prompt_sent_as_a_turn_ends_does_not_stay_in_the_box() {
 #[test]
 fn a_command_behind_a_waiting_prompt_is_answered_at_once() {
     let (env, id) = in_a_turn("turn-end-beside");
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     let mut client = env.client();
     client
         .writer()
@@ -873,7 +878,7 @@ fn prompts_of_one_connection_keep_their_order() {
 #[test]
 fn a_prompt_left_in_the_box_goes_though_the_terminal_got_the_focus() {
     let (env, id) = in_a_turn("turn-end-focus");
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     std::thread::scope(|s| {
         let asked = s.spawn(|| sent_or_late(&env, &id, "second"));
         env.wait_screen(&id, "the text in the box", |s| s.contains("> second"));
@@ -889,7 +894,7 @@ fn a_prompt_left_in_the_box_goes_though_the_terminal_got_the_focus() {
 #[test]
 fn a_folded_prompt_sent_as_a_turn_ends_goes_too() {
     let (env, id) = in_a_turn("turn-end-fold");
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     let long = "x".repeat(1000);
     sent_or_late(&env, &id, &long);
     wait_submitted(&env, &["submitted first", &format!("submitted {long}|")]);
@@ -966,7 +971,7 @@ fn prompts_one_below_the_other_go_with_one_enter() {
 #[test]
 fn a_prompt_in_a_box_a_person_types_in_gets_no_enter() {
     let (env, id) = in_a_turn("turn-end-person");
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     let answer = std::thread::scope(|s| {
         let asked = s.spawn(|| env.prompt(&id, "second"));
         env.wait_screen(&id, "the text in the box", |s| s.contains("> second"));
@@ -1007,7 +1012,7 @@ fn with_letters<T: Send>(env: &Env, id: &str, text: &str, ask: impl FnOnce() -> 
 #[test]
 fn letters_typed_with_a_prompt_are_never_sent_by_the_node() {
     let (env, id) = in_a_turn("turn-end-letters");
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     // Past the moment in which the program reads nothing: a prompt goes at once now.
     std::thread::sleep(Duration::from_millis(2500));
     let before = inputs_of(&env, &id);
@@ -1049,7 +1054,7 @@ fn letters_typed_with_a_prompt_are_never_sent_by_the_node() {
 /// box holds `left`.
 fn taken_back(tag: &str, letters: usize, left: &str) {
     let (env, id) = in_a_turn(tag);
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     // Past the moment in which the program reads nothing: a prompt goes at once now.
     std::thread::sleep(Duration::from_millis(2500));
     let hands = input_of(&env, &id);
@@ -1108,7 +1113,7 @@ fn an_image_of_a_prompt_left_in_the_box_stays_the_agents() {
         }))
         .unwrap()
         .unwrap();
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     // Past the moment in which the program reads nothing: a prompt goes at once now.
     std::thread::sleep(Duration::from_millis(2500));
     let ask = || {
@@ -1136,7 +1141,7 @@ fn box_not_empty(r: &Result<(), (String, String)>) -> bool {
 #[test]
 fn a_prompt_behind_a_persons_words_is_refused_with_box_not_empty() {
     let (env, id) = in_a_turn("after-person-draft");
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     input_of(&env, &id).write_input(b"my draft").unwrap();
     env.wait_screen(&id, "the person's draft", |s| s.contains("> my draft"));
     let answer = env.prompt(&id, "from window");
@@ -1163,7 +1168,7 @@ fn a_prompt_with_an_image_behind_a_persons_words_keeps_its_image() {
         }))
         .unwrap()
         .unwrap();
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     input_of(&env, &id).write_input(b"draft").unwrap();
     env.wait_screen(&id, "the person's draft", |s| s.contains("> draft"));
     let send = || {
@@ -1190,7 +1195,7 @@ fn a_prompt_with_an_image_behind_a_persons_words_keeps_its_image() {
     input_of(&env, &id)
         .write_input(b"\x7f\x7f\x7f\x7f\x7f")
         .unwrap();
-    env.wait_screen(&id, "the cleared box", ready_box);
+    env.wait_screen(&id, "the cleared box", turn_ended);
     let began = Instant::now();
     let sent = send();
     assert_sent_or_late(&sent, began.elapsed());
@@ -1200,7 +1205,7 @@ fn a_prompt_with_an_image_behind_a_persons_words_keeps_its_image() {
 #[test]
 fn a_prompt_into_an_empty_box_after_startup_goes_through() {
     let (env, id) = in_a_turn("after-empty-box");
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     sent_or_late(&env, &id, "second");
     wait_submitted(&env, &["submitted first", "submitted second|"]);
 }
@@ -1209,7 +1214,7 @@ fn a_prompt_into_an_empty_box_after_startup_goes_through() {
 #[test]
 fn a_prompt_behind_the_nodes_own_standing_prompt_goes_through() {
     let (env, id) = in_a_turn("after-own-standing");
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     let first = env.prompt(&id, "second");
     assert!(first.is_ok() || typed_only(&first), "{first:?}");
     let next = env.prompt(&id, "third");
@@ -1220,11 +1225,11 @@ fn a_prompt_behind_the_nodes_own_standing_prompt_goes_through() {
 #[test]
 fn letters_typed_and_deleted_do_not_block_the_prompt_after_the_nodes_enter() {
     let (env, id) = in_a_turn("after-deleted-draft");
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     input_of(&env, &id).write_input(b"ab").unwrap();
     env.wait_screen(&id, "the letters", |s| s.contains("> ab"));
     input_of(&env, &id).write_input(b"\x7f\x7f").unwrap();
-    env.wait_screen(&id, "the cleared box", ready_box);
+    env.wait_screen(&id, "the cleared box", turn_ended);
     sent_or_late(&env, &id, "second");
     wait_submitted(&env, &["submitted first", "submitted second"]);
     sent_or_late(&env, &id, "third");
@@ -1234,7 +1239,7 @@ fn letters_typed_and_deleted_do_not_block_the_prompt_after_the_nodes_enter() {
 #[test]
 fn a_prompt_after_a_person_sent_their_own_words_goes_through() {
     let (env, id) = in_a_turn("after-person-sent");
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     input_of(&env, &id).write_input(b"hi").unwrap();
     env.wait_screen(&id, "the person's text", |s| s.contains("> hi"));
     input_of(&env, &id).write_input(b"\r").unwrap();
@@ -1251,7 +1256,7 @@ fn a_prompt_after_a_person_sent_their_own_words_goes_through() {
 #[test]
 fn a_plus_x_plus_b_never_submits_all_three_together() {
     let (env, id) = in_a_turn("after-a-x-b");
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     let (ra, rb) = std::thread::scope(|s| {
         let a = s.spawn(|| env.prompt(&id, "alpha"));
         env.wait_screen(&id, "alpha in box", |sc| sc.contains("> alpha"));
@@ -1296,9 +1301,9 @@ fn a_plus_x_plus_b_never_submits_all_three_together() {
 #[test]
 fn a_submitted_before_x_still_refuses_b_with_x_in_the_box() {
     let (env, id) = in_a_turn("after-a-then-x-b");
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     sent_or_late(&env, &id, "alpha");
-    env.wait_screen(&id, "the box ready after alpha", ready_box);
+    env.wait_screen(&id, "the box ready after alpha", turn_ended);
     let before = submitted(&env);
     let before_norm: Vec<&str> = before.iter().map(|l| l.trim_end_matches('|')).collect();
     assert_eq!(
@@ -1328,7 +1333,7 @@ fn a_submitted_before_x_still_refuses_b_with_x_in_the_box() {
 #[test]
 fn r1_two_line_box_drawn_whole_refuses_b() {
     let (env, id) = in_a_turn("r1-two-line");
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     // Coalesce Enter and `x` into one write so `turn-end` stores `"alpha\nx"` and draws `> alpha\r\n  x`.
     input_of(&env, &id).write_input(b"alpha\rx").unwrap();
     env.wait_screen(&id, "two-line box drawn whole", |sc| {
@@ -1431,6 +1436,16 @@ fn r2c_working_empty_box_after_arrow_key_lets_b_through() {
         Ok(()),
         "R2c: B must go through when box is readable with placeholder while working: {rb:?}"
     );
+}
+
+/// t-19394: kept on purpose after `turn_ended` replaced `ready_box`: a prompt sent while the program is still in `WORKING:`
+/// (when the empty box is drawn underneath) still reaches the agent once.
+#[test]
+fn a_prompt_sent_while_the_turn_still_works_does_not_stay_in_the_box() {
+    let (env, id) = in_a_turn("turn-end-working");
+    env.wait_screen(&id, "the box while working", ready_box);
+    sent_or_late(&env, &id, "second");
+    wait_submitted(&env, &["submitted first", "submitted second|"]);
 }
 
 /// t-19359: a retry Enter that the program takes only at about 4 s returns Ok and submits once.
