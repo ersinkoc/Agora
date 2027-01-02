@@ -3706,14 +3706,13 @@ mod usage_page_tests {
     /// What people do not type: started by Agora itself, or a switch only Agora's own processes pass.
     const NOT_FOR_PEOPLE_COMMANDS: [&str; 4] = ["supervise", "hold", "mcp-launch", "mcp-bridge"];
     /// `--auto` is parsed for `hub record` (ADR-0086 Amendment E) and read by nothing yet, so there is nothing to list.
-    const NOT_FOR_PEOPLE_FLAGS: [&str; 7] = [
+    const NOT_FOR_PEOPLE_FLAGS: [&str; 6] = [
         "--",
         "--auto",
         "--handoff",
         "--home",
         "--log",
         "--if-policy-revision",
-        "--max-agents",
     ];
 
     /// The text of a source file with `\n` line ends: a Windows checkout has `\r\n`, and the markers below end in `\n`.

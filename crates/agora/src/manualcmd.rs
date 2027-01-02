@@ -249,7 +249,7 @@ mod tests {
         out
     }
 
-    /// Ends a shell line at ` || ` or ` && ` (a single ` | ` is kept, so a usage pattern with ` | ` is still refused).
+    /// Ends a shell line at ` || ` or ` && `, so only the first command of a line is checked (a single ` | ` is kept, so a usage pattern with ` | ` is still refused).
     fn trim_shell_list(line: &str) -> &str {
         match (line.find(" || "), line.find(" && ")) {
             (Some(a), Some(b)) => &line[..a.min(b)],
