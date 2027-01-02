@@ -1092,11 +1092,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (t-17708): from the pass that reads it until the run is over the card is the flow's, and both boards refuse an agent's own claim. Shown on
   the way ask, message, take (`no_second_return_can_come_while_the_first_is_followed` in the table, the hub and the node); other shapes not
   shown.
-- **Some test starts still pick a free port without retrying if it is taken first** (t-18330; seen on gmktec 2026-12-30 in `front_door`
-  and on blackview 2026-12-31 in `hub_takeover_standby`, port 42877). `hub_takeover_part`, `hub_takeover_standby` (first starts),
-  `tui_code_password`, `helper_signin`, and `front_door::agora_down_right_after_the_hubs_supervisor_died_lets_the_next_start_take_its_address`
-  now retry through `support/ports.rs::start_on_free_port`; the remaining `free_port()` sites in `front_door.rs`, `hub_takeover_keep.rs`,
-  and the ignored drills `takeover_drill.rs` and `takeover_auto_drill.rs` still share `ports::free_port()` without retry.
+- **The ignored takeover drills still pick a free port without retrying if it is taken first** (t-18330, t-19018).
+  The ordinary starts in `front_door.rs` and `hub_takeover_keep.rs` now retry through `support/ports.rs::start_on_free_port` only before
+  this home has served the address; later starts still expose a hub left running by mistake. The ignored drills `takeover_drill.rs`
+  and `takeover_auto_drill.rs` still use `ports::free_port()` without retry. Changing their signed bootstrap and relay needs a separate
+  run of those drills; they were not changed with the ordinary tests.
 - **A card paused on an older machine does not say that the machine is older** (update rehearsal, 2026-12-30). A machine of 0.3.111 refuses the
   check of a flow with several cards at once, since it does not know `at_once`. The card pauses with the general words ("A step was refused
   or could not finish …") and the leader is told, but neither says that updating the machine is the way on.

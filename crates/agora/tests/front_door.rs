@@ -7,6 +7,7 @@
 mod fake_agent_bin;
 #[path = "support/login_stand_in.rs"]
 mod login_stand_in;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -115,6 +116,138 @@ fn loopback_listener() -> std::net::TcpListener {
 #[path = "support/ports.rs"]
 mod ports;
 use ports::free_port;
+
+/// The first start only. Once a test has saved or signed its address, its later
+/// fixed-address behavior is the feature under test and is not changed on a retry.
+fn up_on_free_port(home: &Path, pick: impl FnMut() -> u16, mut prepare: impl FnMut(u16)) -> u16 {
+    let ((), port) = ports::start_on_free_port("127.0.0.1", pick, |port| {
+        prepare(port);
+        let since = ports::StartLogs::new(home);
+        let (code, out, err) = run(home, &[]);
+        if code == 0 {
+            Ok(())
+        } else {
+            let failure = format!("exit {code}: {out}{err}{}", since.read());
+            let _ = run(home, &["down"]);
+            Err(failure)
+        }
+    });
+    port
+}
+
+fn up_at_saved_address(home: &Path, address: &str) -> (i32, String, String) {
+    let address: std::net::SocketAddr = address.parse().unwrap();
+    // Only for an address this home has never served. Keep its saved identity
+    // fixed; never retry a later start that could hide our own lingering hub.
+    ports::start_on_free_port(
+        &address.ip().to_string(),
+        || address.port(),
+        |_| {
+            let since = ports::StartLogs::new(home);
+            let result = run(home, &[]);
+            if result.0 == 0 {
+                Ok(result)
+            } else {
+                let failure = format!(
+                    "exit {}: {}{}{}",
+                    result.0,
+                    result.1,
+                    result.2,
+                    since.read()
+                );
+                let _ = run(home, &["down"]);
+                Err(failure)
+            }
+        },
+    )
+    .0
+}
+
+fn client_on_free_port(
+    home: &Path,
+    pick: impl FnMut() -> u16,
+    mut prepare: impl FnMut(u16),
+) -> (Client, u16) {
+    ports::start_on_free_port("127.0.0.1", pick, |port| {
+        prepare(port);
+        let since = ports::StartLogs::new(home);
+        let output = home.join("client.out");
+        let out = std::fs::File::create(&output).unwrap();
+        let mut client = Client(
+            agora(home, &[])
+                .stdout(out.try_clone().unwrap())
+                .stderr(out)
+                .spawn()
+                .unwrap(),
+        );
+        let address = format!("127.0.0.1:{port}");
+        let until = Instant::now() + Duration::from_secs(90);
+        loop {
+            let failed = client.0.try_wait().unwrap().is_some_and(|s| !s.success());
+            if !failed
+                && std::fs::read_to_string(home.join("hub/listen"))
+                    .is_ok_and(|s| s.trim() == address)
+            {
+                return Ok(client);
+            }
+            if failed || Instant::now() >= until {
+                drop(client);
+                let said = std::fs::read_to_string(&output).unwrap_or_default();
+                let failure = format!("front-door client did not start: {said}{}", since.read());
+                let _ = run(home, &["down"]);
+                return Err(failure);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    })
+}
+
+fn manual_hub_on_free_port(
+    home: &Path,
+    dir: &Path,
+    pick: impl FnMut() -> u16,
+    mut prepare: impl FnMut(&str),
+) -> (Client, String) {
+    let (hub, port) = ports::start_on_free_port("127.0.0.1", pick, |port| {
+        let addr = format!("127.0.0.1:{port}");
+        prepare(&addr);
+        let error = home.join("manual-hub.err");
+        let mut child = Client(
+            agora(
+                home,
+                &[
+                    "hub",
+                    "run",
+                    "--listen",
+                    &addr,
+                    "--name",
+                    "localhost",
+                    "--hub-dir",
+                ],
+            )
+            .arg(dir)
+            .stdout(Stdio::piped())
+            .stderr(std::fs::File::create(&error).unwrap())
+            .spawn()
+            .unwrap(),
+        );
+        let mut output = BufReader::new(child.0.stdout.take().unwrap());
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        if line.contains("running on") {
+            std::thread::spawn(move || std::io::copy(&mut output, &mut std::io::sink()));
+            Ok(child)
+        } else {
+            drop(output);
+            drop(child);
+            Err(format!(
+                "{line}{}",
+                std::fs::read_to_string(&error).unwrap()
+            ))
+        }
+    });
+    (hub, format!("127.0.0.1:{port}"))
+}
 
 fn toml_string(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
@@ -284,8 +417,11 @@ fn agora_brings_the_machine_up_and_killing_the_interface_leaves_agents_running()
         ),
     )
     .unwrap();
-    let port = free_port();
-    std::fs::write(
+    let _down = Down(home.clone());
+    // Keep this first start in the interface process: pre-starting the daemons
+    // separately would stop testing the feature this case promises.
+    let (mut client, port) = client_on_free_port(&home, free_port, |port| {
+        std::fs::write(
         home.join("machine.toml"),
         format!(
             "roles = [\"hub\", \"node\"]\nui = \"tui\"\nhub_listen = \"127.0.0.1:{port}\"\nhub_names = [\"localhost\"]\nhub_dir = {}\nnode_projects = [{}]\n",
@@ -293,18 +429,8 @@ fn agora_brings_the_machine_up_and_killing_the_interface_leaves_agents_running()
             toml_string(&repo.to_string_lossy()),
         ),
     )
-    .unwrap();
-    let _down = Down(home.clone());
-
-    // The interface: plain `agora`, its output going to a file (no terminal, so the terminal client prints its plain list).
-    let out = std::fs::File::create(home.join("client.out")).unwrap();
-    let mut client = Client(
-        agora(&home, &[])
-            .stdout(out.try_clone().unwrap())
-            .stderr(out)
-            .spawn()
-            .unwrap(),
-    );
+      .unwrap();
+    });
     // The node's row says it is connected, as this machine's node: "connected to <hub> as <id>".
     let linked = format!("connected to wss://localhost:{port} as ");
     let mut s = String::new();
@@ -509,6 +635,94 @@ fn machine_at(home: &Path, addr: &str) {
 }
 
 #[test]
+fn t19018_an_occupied_first_port_is_retried_before_the_front_door_start() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let home = tmp("port-retry");
+    let _down = Down(home.clone());
+    let held = loopback_listener();
+    let taken = held.local_addr().unwrap().port();
+    let mut first = Some(taken);
+    let port = up_on_free_port(
+        &home,
+        || first.take().unwrap_or_else(free_port),
+        |port| {
+            machine_at(&home, &format!("127.0.0.1:{port}"));
+        },
+    );
+    assert!(first.is_none(), "the occupied port must actually be tried");
+    assert_ne!(port, taken);
+    wait_for_link(&home, &format!("wss://localhost:{port}"));
+}
+
+#[test]
+fn t19018_an_occupied_first_port_is_retried_for_a_manual_hub() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let home = tmp("manual-port-retry");
+    let held = loopback_listener();
+    let taken = held.local_addr().unwrap().port();
+    let mut first = Some(taken);
+    let (hub, address) = manual_hub_on_free_port(
+        &home,
+        &home.join("hub"),
+        || first.take().unwrap_or_else(free_port),
+        |_| (),
+    );
+    assert!(first.is_none());
+    assert_ne!(address, held.local_addr().unwrap().to_string());
+    assert!(std::net::TcpStream::connect(&address).is_ok());
+    drop(hub);
+}
+
+#[test]
+fn t19018_an_unrelated_start_error_is_not_retried_even_with_an_old_bind_error() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let home = tmp("port-non-bind");
+    let held = loopback_listener();
+    let port = held.local_addr().unwrap().port();
+    let calls = std::cell::Cell::new(0usize);
+    std::fs::create_dir_all(home.join("logs")).unwrap();
+    std::fs::write(
+        home.join("logs/hub.log"),
+        "old-bind-error: address already in use\n",
+    )
+    .unwrap();
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        up_on_free_port(
+            &home,
+            || {
+                calls.set(calls.get() + 1);
+                port
+            },
+            |_| {
+                std::fs::write(home.join("machine.toml"), "roles = [").unwrap();
+            },
+        )
+    }))
+    .unwrap_err();
+    let text = failed
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| failed.downcast_ref::<&str>().copied())
+        .unwrap_or_default();
+    assert_eq!(
+        calls.get(),
+        1,
+        "a real start failure must stop at its first attempt"
+    );
+    assert!(text.contains("try 1/"), "{text}");
+    assert!(
+        !text.contains("old-bind-error"),
+        "an old log cannot justify a new retry: {text}"
+    );
+}
+
+#[test]
 fn setup_guidance_confirms_a_saved_address_even_when_the_port_is_taken() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
@@ -542,7 +756,6 @@ fn setup_guidance_only_suggests_a_restart_for_an_address_not_in_use_yet() {
         let home = tmp(&format!("listen-hint-{lang}"));
         let reserved = loopback_listener();
         let other = reserved.local_addr().unwrap().to_string();
-        let addr = format!("127.0.0.1:{}", free_port());
         std::fs::write(
             home.join("machine.toml"),
             format!(
@@ -564,7 +777,32 @@ fn setup_guidance_only_suggests_a_restart_for_an_address_not_in_use_yet() {
                 .collect::<Vec<_>>()
                 .join("\n")
         };
-        let started = change(&addr);
+        let ((started, addr), _) = ports::start_on_free_port("127.0.0.1", free_port, |port| {
+            let addr = format!("127.0.0.1:{port}");
+            let since = ports::StartLogs::new(&home);
+            let result = agora(&home, &["--listen", &addr])
+                .env("AGORA_LANG", lang)
+                .output()
+                .unwrap();
+            let out = String::from_utf8_lossy(&result.stdout);
+            if result.status.success() {
+                let rows = out
+                    .lines()
+                    .filter(|line| line.contains(&addr))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                Ok((rows, addr))
+            } else {
+                let failure = format!(
+                    "{out}{}{}",
+                    String::from_utf8_lossy(&result.stderr),
+                    since.read()
+                );
+                let _ = run(&home, &["down"]);
+                Err(failure)
+            }
+        });
+        assert!(started.contains(&addr), "{started}");
         assert!(!started.contains("agora down"), "{started}");
         drop(reserved);
         let pending = change(&other);
@@ -794,21 +1032,44 @@ fn a_saved_port_that_another_home_takes_meanwhile_is_named_and_kept() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
-    let homes = [tmp("same-a"), tmp("same-b")];
-    let addr = format!("127.0.0.1:{}", free_port());
-    let _down = homes.each_ref().map(|h| {
-        machine_at(h, &addr);
-        Down(h.to_path_buf())
+    let ((homes, _down, ran), port) = ports::start_on_free_port("127.0.0.1", free_port, |port| {
+        let homes = [tmp("same-a"), tmp("same-b")];
+        let addr = format!("127.0.0.1:{port}");
+        let down = homes.each_ref().map(|h| {
+            machine_at(h, &addr);
+            Down(h.to_path_buf())
+        });
+        for home in &homes {
+            prepare_hub(home);
+        }
+        let since = homes.each_ref().map(|h| ports::StartLogs::new(h));
+        let ran = std::thread::scope(|s| {
+            homes
+                .each_ref()
+                .map(|h| s.spawn(|| run(h, &[])))
+                .map(|t| t.join().unwrap())
+        });
+        // The intended loser never retries. Only an external occupant that prevents
+        // BOTH homes from starting makes the whole fresh collision fixture retry.
+        if ran.iter().all(|r| r.0 != 0) {
+            let failures: Vec<String> = ran
+                .iter()
+                .zip(&since)
+                .map(|(r, log)| format!("exit {}: {}{}{}", r.0, r.1, r.2, log.read()))
+                .collect();
+            let failure = failures
+                .iter()
+                .find(|f| !ports::addr_in_use(f))
+                .cloned()
+                .unwrap_or_else(|| failures.join("\n"));
+            drop(down);
+            drop(homes);
+            Err(failure)
+        } else {
+            Ok((homes, down, ran))
+        }
     });
-    for home in &homes {
-        prepare_hub(home);
-    }
-    let ran = std::thread::scope(|s| {
-        homes
-            .each_ref()
-            .map(|h| s.spawn(|| run(h, &[])))
-            .map(|t| t.join().unwrap())
-    });
+    let addr = format!("127.0.0.1:{port}");
     let said = format!("{ran:?}{}{}", logs(&homes[0]), logs(&homes[1]));
     let lost = usize::from(ran[0].0 == 0);
     assert_eq!((ran[1 - lost].0, ran[lost].0), (0, 1), "{said}");
@@ -857,27 +1118,9 @@ fn a_hub_started_by_hand_in_this_home_can_still_take_its_node() {
         return;
     }
     let home = tmp("hand");
-    let addr = format!("127.0.0.1:{}", free_port());
-    machine_at(&home, &addr);
     let hub = home.join("hub");
-    let _hub = Client(
-        agora(
-            &home,
-            &[
-                "hub",
-                "run",
-                "--listen",
-                &addr,
-                "--name",
-                "localhost",
-                "--hub-dir",
-            ],
-        )
-        .arg(&hub)
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap(),
-    );
+    let (_hub, addr) =
+        manual_hub_on_free_port(&home, &hub, free_port, |addr| machine_at(&home, addr));
     let _down = Down(home.clone());
     wait_for("the manual hub", Duration::from_secs(30), || {
         std::fs::read_to_string(hub.join("listen")).is_ok_and(|s| s.trim() == addr)
@@ -963,27 +1206,10 @@ fn a_stale_listener_with_an_unreadable_ca_is_unverified() {
 fn a_stale_listener_used_by_another_hub_is_busy() {
     let home = tmp("ours");
     let other = tmp("theirs");
-    let addr = format!("127.0.0.1:{}", free_port());
-    previous_hub(&home, &addr);
     let hub = other.join("hub");
-    let _hub = Client(
-        agora(
-            &other,
-            &[
-                "hub",
-                "run",
-                "--listen",
-                &addr,
-                "--name",
-                "localhost",
-                "--hub-dir",
-            ],
-        )
-        .arg(&hub)
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap(),
-    );
+    let (_hub, addr) = manual_hub_on_free_port(&other, &hub, free_port, |addr| {
+        previous_hub(&home, addr);
+    });
     wait_for("the second hub", Duration::from_secs(30), || {
         std::fs::read_to_string(hub.join("listen")).is_ok_and(|s| s.trim() == addr)
     });
@@ -1035,7 +1261,7 @@ fn the_local_node_follows_the_hubs_listener_after_a_restart() {
     )
     .unwrap();
     let _down = Down(home.clone());
-    let (code, out, err) = run(&home, &[]);
+    let (code, out, err) = up_at_saved_address(&home, &original);
     assert_eq!(code, 0, "{out}{err}{}", logs(&home));
     let link = home.join("link");
     let old_url = std::fs::read_to_string(link.join("url")).unwrap();
@@ -1054,7 +1280,7 @@ fn the_local_node_follows_the_hubs_listener_after_a_restart() {
     );
     let (code, out, err) = run(&home, &["down"]);
     assert_eq!(code, 0, "{out}{err}{}", logs(&home));
-    let (code, out, err) = run(&home, &[]);
+    let (code, out, err) = up_at_saved_address(&home, &next);
     assert_eq!(code, 0, "{out}{err}{}", logs(&home));
     let url = std::fs::read_to_string(link.join("url")).unwrap();
     let status = run(&home, &["status"]).1;
@@ -1121,18 +1347,19 @@ fn the_window_of_a_running_older_hub_opens_and_its_database_is_not_touched() {
         return;
     }
     let home = tmp("older-hub");
-    let listen = format!("127.0.0.1:{}", free_port());
-    std::fs::write(
+    let _down = Down(home.clone());
+    let port = up_on_free_port(&home, free_port, |port| {
+        let listen = format!("127.0.0.1:{port}");
+        std::fs::write(
         home.join("machine.toml"),
         format!(
             "roles = [\"hub\"]\nui = \"none\"\nhub_listen = \"{listen}\"\nhub_names = [\"localhost\"]\nhub_dir = {}\nnode_projects = []\n",
             toml_string(&home.join("hub").to_string_lossy()),
         ),
     )
-    .unwrap();
-    let _down = Down(home.clone());
-    let (code, out, err) = run(&home, &[]);
-    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+      .unwrap();
+    });
+    let listen = format!("127.0.0.1:{port}");
     // The hub that runs goes on with the form of version 28; this program knows one more.
     let db = home.join("hub").join("hub.db");
     rusqlite::Connection::open(&db)
@@ -1279,26 +1506,40 @@ fn a_caller_capturing_the_output_is_not_kept_waiting_by_the_daemons() {
         return;
     }
     let home = tmp("pipe");
-    let port = free_port();
-    std::fs::write(
+    let _down = Down(home.clone());
+    let (out, _) = ports::start_on_free_port("127.0.0.1", free_port, |port| {
+        std::fs::write(
         home.join("machine.toml"),
         format!(
             "roles = [\"hub\", \"node\"]\nui = \"none\"\nhub_listen = \"127.0.0.1:{port}\"\nhub_names = [\"localhost\"]\nhub_dir = {}\nnode_projects = []\n",
             toml_string(&home.join("hub").to_string_lossy()),
         ),
     )
-    .unwrap();
-    let _down = Down(home.clone());
-    let (tx, rx) = std::sync::mpsc::channel();
-    let h = home.clone();
-    // `output()` returns only when the pipes reach their end: with a daemon holding them it would wait for `agora down`.
-    std::thread::spawn(move || {
-        let _ = tx.send(agora(&h, &[]).output());
+      .unwrap();
+        let since = ports::StartLogs::new(&home);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let h = home.clone();
+        // `output()` returns only when the pipes reach their end: with a daemon holding them it would wait for `agora down`.
+        std::thread::spawn(move || {
+            let _ = tx.send(agora(&h, &[]).output());
+        });
+        let out = rx
+            .recv_timeout(Duration::from_secs(60))
+            .expect("`agora` with captured output did not return while its daemons run")
+            .unwrap();
+        if out.status.success() {
+            Ok(out)
+        } else {
+            let failure = format!(
+                "{}{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr),
+                since.read()
+            );
+            let _ = run(&home, &["down"]);
+            Err(failure)
+        }
     });
-    let out = rx
-        .recv_timeout(Duration::from_secs(60))
-        .expect("`agora` with captured output did not return while its daemons run")
-        .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         out.status.success(),
@@ -1330,14 +1571,29 @@ fn a_second_start_says_that_the_first_ones_terminal_ends_agora() {
         (out, errors.join().unwrap())
     };
     let first = |home: &Path| {
-        let mut c = agora(home, &[]);
-        c.stdout(Stdio::piped()).stderr(Stdio::piped());
-        // A job that ends all it holds when it is closed and lets nothing leave: what such a terminal does.
-        let (mut child, job) = agora_platform::spawn_bounded_child(&mut c).unwrap();
-        let (out, err) = read(&mut child);
-        let ok = child.wait().unwrap().success();
-        assert!(ok, "{out}{err}{}", logs(home));
-        (job, out, err)
+        let address: std::net::SocketAddr = saved_address(home).parse().unwrap();
+        ports::start_on_free_port(
+            &address.ip().to_string(),
+            || address.port(),
+            |_| {
+                let since = ports::StartLogs::new(home);
+                let mut c = agora(home, &[]);
+                c.stdout(Stdio::piped()).stderr(Stdio::piped());
+                // A job that ends all it holds when it is closed and lets nothing leave: what such a terminal does.
+                let (mut child, job) = agora_platform::spawn_bounded_child(&mut c).unwrap();
+                let (out, err) = read(&mut child);
+                let ok = child.wait().unwrap().success();
+                if ok {
+                    Ok((job, out, err))
+                } else {
+                    let failure = format!("{out}{err}{}", since.read());
+                    drop(job);
+                    let _ = run(home, &["down"]);
+                    Err(failure)
+                }
+            },
+        )
+        .0
     };
     let (terminal, out, err) = first(&home);
     let held = "it ends when the terminal that started it closes";
@@ -2646,8 +2902,9 @@ fn a_power_loss_takes_hub_node_and_agents_at_once_and_all_come_back_by_themselve
     )
     .unwrap();
     // This machine is the hub and a node, and resumes what it ran (as blackview is set up).
-    let port = free_port();
-    std::fs::write(
+    let _down = DownAgents(home.clone());
+    let port = up_on_free_port(&home, free_port, |port| {
+        std::fs::write(
         home.join("machine.toml"),
         format!(
             "roles = [\"hub\", \"node\"]\nui = \"none\"\nhub_listen = \"127.0.0.1:{port}\"\nhub_names = [\"localhost\"]\nhub_dir = {}\nnode_projects = [{}]\nresume = \"auto\"\n",
@@ -2655,8 +2912,8 @@ fn a_power_loss_takes_hub_node_and_agents_at_once_and_all_come_back_by_themselve
             toml_string(&repo.to_string_lossy()),
         ),
     )
-    .unwrap();
-    let _down = DownAgents(home.clone());
+      .unwrap();
+    });
     let linked = format!("connected to wss://localhost:{port} as ");
     let up = || {
         let (code, out, err) = run(&home, &[]);

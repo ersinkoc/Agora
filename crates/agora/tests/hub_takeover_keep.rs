@@ -112,8 +112,64 @@ impl Rig {
 mod ports;
 use ports::free_port;
 
+/// Retry bootstrap on a fresh, private fixture. A failed bind must not cause a
+/// second takeover to be signed against the already changed fixture.
+fn takeover_on_free_port<C>(
+    name: &str,
+    pick: impl FnMut() -> u16,
+    mut prepare: impl FnMut(&Rig) -> C,
+    answers: &[(&str, &[u8])],
+) -> (Rig, C, String, String, usize) {
+    let ((rig, prepared, seen, came), port) =
+        ports::start_on_free_port("127.0.0.1", pick, |port| {
+            let rig = Rig::new(name);
+            let prepared = prepare(&rig);
+            let since = ports::StartLogs::new(&rig.0.home);
+            let listen = format!("127.0.0.1:{port}");
+            let (ok, seen, came) = rig.takeover(&listen, answers);
+            if ok {
+                Ok((rig, prepared, seen, came))
+            } else {
+                let failure = format!("{seen}{}", since.read());
+                drop(prepared);
+                drop(rig);
+                Err(failure)
+            }
+        });
+    (rig, prepared, format!("127.0.0.1:{port}"), seen, came)
+}
+
 fn answers(listen: &str) -> bool {
     std::net::TcpStream::connect(listen).is_ok()
+}
+
+#[test]
+fn t19018_an_occupied_first_port_retries_takeover_on_a_fresh_fixture() {
+    if !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = held.local_addr().unwrap().port();
+    let mut first = Some(taken);
+    let attempts = std::cell::Cell::new(0usize);
+    let (r, (), listen, seen, came) = takeover_on_free_port(
+        "keep-port-retry",
+        || first.take().unwrap_or_else(free_port),
+        |r| {
+            attempts.set(attempts.get() + 1);
+            r.save_settings("[\"node\"]", &r.0.home.join("hub"), "");
+        },
+        &[(FROM_NOW_ON, b"y\r"), (LOGIN, b"n\r")],
+    );
+    assert!(first.is_none());
+    assert!(attempts.get() >= 2);
+    assert_ne!(listen, held.local_addr().unwrap().to_string());
+    assert_eq!(came, 2, "{seen}");
+    assert!(answers(&listen), "{seen}");
+    assert_eq!(agora_node::hub_record::epoch(&r.0.home.join("data")), 2);
+    let signed =
+        agora_node::hub_record::read_file(&r.hub_dir().join("hub-record-epoch2.bin")).unwrap();
+    assert_eq!(r.record(), signed, "the successful fixture signs only once");
 }
 
 /// Yes: the settings hold the hub (and what they held), it answers, this machine follows epoch 2, and the record is the one signed at
@@ -123,11 +179,14 @@ fn yes_makes_this_machine_run_the_hub_from_now_on() {
     if !agora_platform::PTY_SUPPORTED {
         return;
     }
-    let r = Rig::new("keep-yes");
-    r.save_settings("[\"node\"]", &r.0.home.join("hub"), "");
-    let listen = format!("127.0.0.1:{}", free_port());
-    let (ok, seen, came) = r.takeover(&listen, &[(FROM_NOW_ON, b"y\r"), (LOGIN, b"n\r")]);
-    assert!(ok, "{seen}");
+    let (r, (), listen, seen, came) = takeover_on_free_port(
+        "keep-yes",
+        free_port,
+        |r| {
+            r.save_settings("[\"node\"]", &r.0.home.join("hub"), "");
+        },
+        &[(FROM_NOW_ON, b"y\r"), (LOGIN, b"n\r")],
+    );
     assert_eq!(came, 2, "{seen}");
     // What it would save was said before the name was typed.
     let plan = seen.find("This machine (").expect(&seen);
@@ -280,12 +339,15 @@ fn a_hub_service_that_is_on_already_still_gets_its_hub_started() {
 }
 
 fn with_the_node_at_login(name: &str, hub_on: bool) {
-    let r = Rig::new(name);
-    let fake = fake_bin(&r.0.home);
-    let systemctl = fake.join("systemctl");
-    std::fs::write(
-        &systemctl,
-        r#"#!/bin/sh
+    let (r, (fake, units, node), listen, seen, came) = takeover_on_free_port(
+        name,
+        free_port,
+        |r| {
+            let fake = fake_bin(&r.0.home);
+            let systemctl = fake.join("systemctl");
+            std::fs::write(
+                &systemctl,
+                r#"#!/bin/sh
 d=$(dirname "$0"); u="$XDG_CONFIG_HOME/systemd/user"
 echo "$*" >> "$d/systemctl.log"
 shift
@@ -297,34 +359,36 @@ case "$1" in
 esac
 exit 0
 "#,
-    )
-    .unwrap();
-    assert!(Command::new("chmod")
-        .arg("755")
-        .arg(&systemctl)
-        .status()
-        .unwrap()
-        .success());
-    let units = r.0.root.join("fake-config/systemd/user");
-    std::fs::create_dir_all(&units).unwrap();
-    let home = r.0.home.canonicalize().unwrap();
-    let node = format!(
+            )
+            .unwrap();
+            assert!(Command::new("chmod")
+                .arg("755")
+                .arg(&systemctl)
+                .status()
+                .unwrap()
+                .success());
+            let units = r.0.root.join("fake-config/systemd/user");
+            std::fs::create_dir_all(&units).unwrap();
+            let home = r.0.home.canonicalize().unwrap();
+            let node = format!(
         "# Login service (ADR-0062 item 6): written and removed by its own service command; edits are not kept.\n[Service]\nWorkingDirectory={}\n",
         home.display()
     );
-    std::fs::write(units.join("agora-node.service"), &node).unwrap();
-    std::fs::write(fake.join("on-agora-node.service"), "").unwrap();
-    if hub_on {
-        std::fs::write(units.join("agora-hub.service"), &node).unwrap();
-        std::fs::write(fake.join("on-agora-hub.service"), "").unwrap();
-    }
-    r.save_settings("[\"node\"]", &r.0.home.join("hub"), "");
-    let listen = format!("127.0.0.1:{}", free_port());
-    let (ok, seen, came) = r.takeover(&listen, &[(FROM_NOW_ON, b"y\r"), (LOGIN, b"n\r")]);
-    assert!(ok, "{seen}");
+            std::fs::write(units.join("agora-node.service"), &node).unwrap();
+            std::fs::write(fake.join("on-agora-node.service"), "").unwrap();
+            if hub_on {
+                std::fs::write(units.join("agora-hub.service"), &node).unwrap();
+                std::fs::write(fake.join("on-agora-hub.service"), "").unwrap();
+            }
+            r.save_settings("[\"node\"]", &r.0.home.join("hub"), "");
+            (fake, units, node)
+        },
+        &[(FROM_NOW_ON, b"y\r"), (LOGIN, b"n\r")],
+    );
     assert_eq!(came, 1, "{seen}");
     assert!(answers(&listen), "{seen}");
     assert!(seen.contains("(starts when you log in)"), "{seen}");
+    let home = r.0.home.canonicalize().unwrap();
     let hub = std::fs::read_to_string(units.join("agora-hub.service")).unwrap();
     assert!(
         hub.contains(&format!("WorkingDirectory={}", home.display())),
@@ -415,7 +479,8 @@ fn the_machine_that_was_taken_over_offers_once_to_stop_starting_its_hub() {
     let (home, dir) = (r.0.home.clone(), r.0.home.join("hub"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(&r.0.export, dir.join("hub.db")).unwrap();
-    let listen = format!("127.0.0.1:{}", free_port());
+    let port = free_port();
+    let listen = format!("127.0.0.1:{port}");
     let before = r.save_settings("[\"hub\", \"node\"]", &dir, &listen);
     // Another machine took over: this hub stepped down for its record.
     let new_ca = agora_hub::ca::Ca::generate("mac").unwrap();
@@ -441,7 +506,32 @@ fn the_machine_that_was_taken_over_offers_once_to_stop_starting_its_hub() {
             &agora_hub::hub_record::encode(&record).unwrap(),
         )
         .unwrap();
-    let start = |typed: &[u8]| at_a_terminal(&home, &["--ui", "none"], &[(RETIRE, typed)], |_| ());
+    let first_start = std::cell::Cell::new(true);
+    let start = |typed: &[u8]| {
+        if !first_start.replace(false) {
+            // Later starts must expose this home's hub lingering after down.
+            return at_a_terminal(&home, &["--ui", "none"], &[(RETIRE, typed)], |_| ());
+        }
+        // The stepped-down record already names this address. Keep it fixed;
+        // only a transient address-in-use result is retried, at most five times.
+        ports::start_on_free_port(
+            "127.0.0.1",
+            || port,
+            |_| {
+                let since = ports::StartLogs::new(&home);
+                let result = at_a_terminal(&home, &["--ui", "none"], &[(RETIRE, typed)], |_| ());
+                let failure = format!("{}{}", result.1, since.read());
+                if !result.0 && ports::addr_in_use(&failure) {
+                    let _ = r.agora(&["down"]);
+                    Err(failure)
+                } else {
+                    // Other outcomes remain visible to the original assertions.
+                    Ok(result)
+                }
+            },
+        )
+        .0
+    };
 
     let (_, seen, came) = start(b"y\r");
     assert_eq!(came, 0, "its node does not follow the record yet: {seen}");
@@ -492,12 +582,15 @@ fn a_move_back_into_the_same_folder_says_what_to_do_and_then_works() {
     if !agora_platform::PTY_SUPPORTED {
         return;
     }
-    let a = Rig::new("back");
+    let (a, (), listen, _, _) = takeover_on_free_port(
+        "back",
+        free_port,
+        |a| {
+            a.save_settings("[\"node\"]", &a.0.home.join("hub"), "");
+        },
+        &[(FROM_NOW_ON, b"y\r"), (LOGIN, b"n\r")],
+    );
     let dir = a.hub_dir();
-    a.save_settings("[\"node\"]", &a.0.home.join("hub"), "");
-    let listen = format!("127.0.0.1:{}", free_port());
-    let (ok, seen, _) = a.takeover(&listen, &[(FROM_NOW_ON, b"y\r"), (LOGIN, b"n\r")]);
-    assert!(ok, "{seen}");
     let at_a = a.record();
     let export = |from: &Rig, name: &str| {
         let to = from.0.root.join(name);
