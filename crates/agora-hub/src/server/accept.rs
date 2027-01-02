@@ -218,7 +218,7 @@ where
                 first,
                 &role,
                 Some(&ready),
-                &|| !state.hub.lease_lapsed() && state.hub.superseded().is_none(),
+                &|| !state.hub.lease_lapsed() && !state.hub.superseded_for_window(),
                 life,
             )
             .await

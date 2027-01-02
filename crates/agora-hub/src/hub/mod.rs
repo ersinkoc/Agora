@@ -269,6 +269,10 @@ type SteppedDown = (agora_protocol::v1::HubRecord, std::time::Instant);
 /// [`SteppedDown`] as the hub caches it: the outer `None` until its settings were read.
 type Superseded = Option<Option<SteppedDown>>;
 
+const WINDOW_TAKEOVER_UNKNOWN: u8 = 0;
+const WINDOW_TAKEOVER_SERVING: u8 = 1;
+const WINDOW_TAKEOVER_DOWN: u8 = 2;
+
 /// Test only: what [`Hub::at_between`] runs.
 #[cfg(test)]
 type Between = Box<dyn FnOnce() + Send>;
@@ -711,6 +715,8 @@ pub struct Hub {
     /// ADR-0086 step 3: the record this hub stepped down for (read from its settings once: the outer `None` until then), and when this
     /// process saw it.
     superseded: Mutex<Superseded>,
+    /// The window's yes/no verdict, published with the cache under its mutex, only after a successful read or durable step-down.
+    window_takeover: std::sync::atomic::AtomicU8,
     /// Test only: run once between a hub record's check and its write (a step down, a publish), to show what a second one does there.
     #[cfg(test)]
     between: Mutex<Option<Between>>,
@@ -1236,6 +1242,7 @@ impl Hub {
             reach_cache: tokio::sync::Mutex::new(None),
             refused_notice: Mutex::new(std::collections::HashMap::new()),
             superseded: Mutex::new(None),
+            window_takeover: std::sync::atomic::AtomicU8::new(WINDOW_TAKEOVER_UNKNOWN),
             #[cfg(test)]
             between: Mutex::new(None),
             hub_dir: std::sync::OnceLock::new(),
@@ -1309,6 +1316,8 @@ impl Hub {
         // Upgrade queues created before ADR-0121. The write also initializes expired rows.
         hub.refresh_handoff_statuses(now_ms, true, |_| false)?;
         hub.refresh_task_review_projects(now_ms)?;
+        // t-19099: load the takeover verdict before serving anyone. A failed read leaves it unknown, with the old retry behavior.
+        let _ = hub.superseded();
         Ok(hub)
     }
 
@@ -2014,6 +2023,19 @@ impl Hub {
         let _ = self.hub_dir.set(dir);
     }
 
+    /// The window's yes/no takeover check, without waiting for the cache mutex while a step-down is being written.
+    /// Until that write succeeds the hub is still serving. Only a failed read at open leaves this unknown: retry it as before.
+    pub(crate) fn superseded_for_window(&self) -> bool {
+        match self
+            .window_takeover
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            WINDOW_TAKEOVER_SERVING => false,
+            WINDOW_TAKEOVER_DOWN => true,
+            _ => self.superseded().is_some(),
+        }
+    }
+
     /// ADR-0086 step 3: the record this hub stepped down for, if it did (read from its settings once).
     pub fn superseded(&self) -> Option<agora_protocol::v1::HubRecord> {
         self.superseded_since().map(|(r, _)| r)
@@ -2038,6 +2060,14 @@ impl Hub {
             .and_then(|b| agora_protocol::v1::HubRecord::decode(b.as_slice()).ok())
             .map(|r| (r, std::time::Instant::now()));
         *held = Some(current.clone());
+        self.window_takeover.store(
+            if current.is_some() {
+                WINDOW_TAKEOVER_DOWN
+            } else {
+                WINDOW_TAKEOVER_SERVING
+            },
+            std::sync::atomic::Ordering::Release,
+        );
         Ok(current)
     }
 
@@ -2108,6 +2138,8 @@ impl Hub {
                 .set_setting(crate::hub_record::SUPERSEDED_KEY, &r.encode_to_vec())
                 .map_err(internal)?;
             *held = Some(Some((r.clone(), std::time::Instant::now())));
+            self.window_takeover
+                .store(WINDOW_TAKEOVER_DOWN, std::sync::atomic::Ordering::Release);
         }
         // K14: the open minutes of terminal input go into the trail before it is kept (the copy below never misses them), and so do the
         // refused sign-ins counted so far.
@@ -2821,3 +2853,6 @@ fn presence_of(event: &Event) -> Option<&str> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod superseded_window_tests;

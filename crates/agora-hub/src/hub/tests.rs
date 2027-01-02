@@ -15575,11 +15575,24 @@ mod local_node_tests {
         let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
         // Control: nothing stored is no record, and that answer is kept.
         assert!(hub.superseded().is_none());
-        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
-        let table = |sql: &str| hub.store().lock().unwrap().execute(sql, []).unwrap();
-        table("ALTER TABLE settings RENAME TO settings_away");
+        assert!(!hub.superseded_for_window());
+        let store = SqliteStore::open_in_memory().unwrap();
+        // Inject the failure before open: a BLOB read of this integer fails, without breaking the hub's other startup reads.
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO settings (key, value) VALUES (?1, 1)",
+                [crate::hub_record::SUPERSEDED_KEY],
+            )
+            .unwrap();
+        assert!(store.setting(crate::hub_record::SUPERSEDED_KEY).is_err());
+        let hub = Hub::open(store).unwrap();
         assert!(hub.superseded().is_none(), "the read fails: no answer yet");
-        table("ALTER TABLE settings_away RENAME TO settings");
+        assert!(
+            !hub.superseded_for_window(),
+            "retain the existing read-error verdict"
+        );
         let record = agora_protocol::v1::HubRecord {
             epoch: 5,
             ..Default::default()
@@ -15587,6 +15600,10 @@ mod local_node_tests {
         hub.store()
             .set_setting(crate::hub_record::SUPERSEDED_KEY, &record.encode_to_vec())
             .unwrap();
+        assert!(
+            hub.superseded_for_window(),
+            "a failed startup read must be retried"
+        );
         assert_eq!(hub.superseded().map(|r| r.epoch), Some(5));
     }
 }
