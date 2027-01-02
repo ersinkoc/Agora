@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentAvatar } from '../components/kit/AgentAvatar';
 import {
   AGENT_LOOK_KEY,
@@ -51,6 +51,8 @@ describe('agentLook', () => {
   });
 
   it('persists character and emoji locally and clears storage on logo', () => {
+    // Keep this storage test from starting a real import that could finish inside the retry test.
+    setCharacterLookupForTest(stubLookup);
     setAgentLook('character');
     expect(localStorage.getItem(AGENT_LOOK_KEY)).toBe('character');
     setAgentLook('emoji');
@@ -103,11 +105,11 @@ describe('agentLook', () => {
 
     await act(async () => {
       setAgentLook('emoji');
-      await Promise.resolve();
-      await Promise.resolve();
+      await vi.waitFor(() => {
+        expect(calls).toBe(2);
+        expect(getCharacterLookup()).toBe(stubLookup);
+      }, { timeout: 1000 });
     });
-    expect(calls).toBe(2);
-    expect(getCharacterLookup()).toBe(stubLookup);
     act(() => root.render(<AgentAvatar accent="var(--agent-teal)" kind="codex" size="m" />));
     expect(host.querySelector('[data-agent-look="emoji"]')?.textContent).toBe('🤖');
   });
