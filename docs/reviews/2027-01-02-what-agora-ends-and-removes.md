@@ -3,9 +3,9 @@
 **The rule: what cannot be proved to be ours at that very moment is left alone.** A name or a number alone is no proof; a start time, a
 record of our own, a lock, a held handle or standing inside is. Who adds a place that ends a process or removes a file adds its row here.
 
-Made by reading the product's code on Linux (t-19517), tests left out. The Windows code was read and not run. On macOS the session, parent
-watch, start time, `agora down`, keeper and login job rows were tried with stand-ins (t-19519): nothing that was not ours was ended or
-removed. Not read line by line: the root step's own file moves, the install scripts, the desktop app, the website and `scripts/`.
+Made by reading the product's code on Linux (t-19517), tests left out. The Windows code was read and not run. Six macOS rows were tried
+as well (the end of this page). Not read line by line: the root step's own file moves, the install scripts, the desktop app, the
+website and `scripts/`.
 
 ## Ends a process
 
@@ -50,3 +50,20 @@ removed. Not read line by line: the root step's own file moves, the install scri
 | standby copy | fixed names | real folder, no link | good |
 | Codex plugin folder in ~/.codex | agent id | the node's own list of folders; two nodes of one user with an agent of the same id share the folder | known limit, ADR-0122 |
 | file named by a manifest's [mcp] path | path in the worktree | no link followed; what stands there is replaced (docs/specs/agent-manifest.md); the built-in kinds name a file of Agora's own | known |
+
+## Tried on macOS
+
+2027-01-02 (t-19519, macOS 27.2), in scratch homes, with stand-in programs only. Nothing that was not ours was ended or removed.
+
+- *A session ended through audit tokens*, 20 ends each: a member that starts a child every 0.2 ms or without a pause leaves nothing behind (up to
+  1,501 members, 68 ms at most); one that replaces itself every 0.2 ms or faster was left in 3 to 10 of 20 ends, every 1 ms in none. The
+  log now says when the last look still found members (t-19521).
+- *The parent watch*, 550 runs with two programs beside it: neither was ever signalled. What a child that ended first had started stayed in 250 of
+  250; since t-19521 it ends when the parent goes within 2 s: 0 of 250.
+- *The start time* is exact to the microsecond; of 300 programs started one after another the nearest two were 588 µs apart.
+- *`agora down --agents`* with three locks and a keeper's note that name living programs, each start off by 1 µs: all four lived, the locks went,
+  the note stayed.
+- *The keeper ended by force* while it hung, one entry of its ledger naming another program: the real agent and the keeper ended, the other
+  program was named and sent nothing.
+- *The login job's file*, in a folder and with a `launchctl` of the trial's own: another program's file or a link at its name is refused and stays;
+  a file put there at 0 to 180 ms of a removal was still there in 120 of 120.
