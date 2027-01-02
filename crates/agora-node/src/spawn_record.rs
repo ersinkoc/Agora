@@ -53,6 +53,14 @@ pub struct Spawned {
     pub agent: String,
     pub process: ProcessIdentity,
     pub before_ms: u64,
+    /// ADR-0210: machine boot id when noted (`agora_platform::boot_id`), so an unreadable row from a previous boot can be dropped.
+    /// Windows' boot number does not count a shutdown with Fast Startup, so such a row waits there for a real Restart.
+    pub machine_boot: Option<String>,
+}
+
+fn current_boot_id() -> Option<&'static str> {
+    static BOOT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    BOOT.get_or_init(agora_platform::boot_id).as_deref()
 }
 
 /// The rows, kept in memory and written to the file by a thread of the record's own (t-10692): a change is made in memory, under the
@@ -232,6 +240,7 @@ impl SpawnRecord {
             agent: agent.as_str().to_string(),
             process,
             before_ms,
+            machine_boot: current_boot_id().map(str::to_string),
         });
         while s.rows.len() > MAX_ROWS {
             s.rows.remove(0);
@@ -355,6 +364,7 @@ fn encode(rows: &[Spawned]) -> String {
                 "boot": r.process.boot,
                 "name": r.process.name,
                 "before_ms": r.before_ms,
+                "machine_boot": r.machine_boot,
             })
         })
         .collect();
@@ -380,6 +390,7 @@ fn decode(bytes: &[u8]) -> Option<Vec<Spawned>> {
                     name: text(v, "name")?,
                 },
                 before_ms: num(v, "before_ms")?,
+                machine_boot: text(v, "machine_boot"),
             })
         })
         .collect()
@@ -509,6 +520,26 @@ pub fn reconcile(
     end: impl Fn(&ProcessIdentity) -> io::Result<bool>,
     now_ms: u64,
 ) -> (Vec<(String, Reconciled)>, Vec<Spawned>) {
+    reconcile_with_boot(
+        rows,
+        ledger,
+        taken_up,
+        identity,
+        end,
+        now_ms,
+        current_boot_id(),
+    )
+}
+
+fn reconcile_with_boot(
+    rows: Vec<Spawned>,
+    ledger: &crate::ledger::Ledger,
+    taken_up: &[&str],
+    identity: impl Fn(u32) -> io::Result<ProcessIdentity>,
+    end: impl Fn(&ProcessIdentity) -> io::Result<bool>,
+    now_ms: u64,
+    current_boot: Option<&str>,
+) -> (Vec<(String, Reconciled)>, Vec<Spawned>) {
     let mut done = Vec::new();
     let mut left = Vec::new();
     for row in rows {
@@ -519,6 +550,11 @@ pub fn reconcile(
             Ok(Some(now)) => now,
             Ok(None) => continue,
             Err(_) => {
+                if let (Some(then), Some(now)) = (row.machine_boot.as_deref(), current_boot) {
+                    if agora_platform::restarted_since(then, now) {
+                        continue;
+                    }
+                }
                 left.push(row);
                 continue;
             }
@@ -707,6 +743,7 @@ mod tests {
             agent: "agent-1".into(),
             process: proc(77, "fake"),
             before_ms: 1,
+            machine_boot: None,
         };
         let mut later = proc(77, "someone-elses");
         later.started += 1;
@@ -741,6 +778,7 @@ mod tests {
             agent: agent.into(),
             process,
             before_ms: 5,
+            machine_boot: None,
         }
     }
 
@@ -816,6 +854,70 @@ mod tests {
         assert!(left.is_empty());
         assert_eq!(*ended.borrow(), [34]);
         assert_eq!(held, 33);
+    }
+
+    /// t-14062 / t-15640: an unreadable row from a surely earlier boot is dropped; same boot, unknown boot, or a readable row whose
+    /// ledger process is unreadable all stay.
+    #[test]
+    fn an_unreadable_row_from_an_earlier_boot_is_dropped() {
+        let (d, ledger) = interrupted("unreadable-reboot", &["ledger-unreadable"]);
+        let own = std::process::id();
+        ledger.set_process("ledger-unreadable", Some(proc(own, "agent")), 1, 2);
+        let make = |agent: &str, pid: u32, boot: Option<&str>| Spawned {
+            agent: agent.into(),
+            process: proc(pid, "agent"),
+            before_ms: 5,
+            machine_boot: boot.map(str::to_string),
+        };
+        let rows = vec![
+            make("from-old-boot", own, Some("windows:41")),
+            make("same-boot", own, Some("windows:42")),
+            make("no-boot", own, None),
+            make("ledger-unreadable", own + 1, Some("windows:41")),
+        ];
+        let (done, left) = reconcile_with_boot(
+            rows,
+            &ledger,
+            &[],
+            |pid| {
+                if pid == own {
+                    Err(io::Error::other("access denied"))
+                } else {
+                    Ok(proc(pid, "agent"))
+                }
+            },
+            |_| panic!("nothing is ended"),
+            9,
+            Some("windows:42"),
+        );
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(done.is_empty());
+        let kept: Vec<&str> = left.iter().map(|r| r.agent.as_str()).collect();
+        assert_eq!(kept, ["same-boot", "no-boot", "ledger-unreadable"]);
+        // Old-format JSON without machine_boot decodes cleanly as None.
+        let legacy_json = r#"[{"agent":"a","pid":12,"group":12,"started":99,"boot":"b","name":"n","before_ms":1}]"#;
+        let decoded = decode(legacy_json.as_bytes()).unwrap();
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded[0].machine_boot, None);
+        // New-format JSON with machine_boot still has every field an older reader reads.
+        let encoded = encode(&[make(
+            "a",
+            12,
+            Some("linux:0b1f3c52-9f0e-4c55-8d2a-3e6f0a7c1d11"),
+        )]);
+        let val: Value = serde_json::from_str(&encoded).unwrap();
+        let obj = &val.as_array().unwrap()[0];
+        for key in [
+            "agent",
+            "pid",
+            "group",
+            "started",
+            "boot",
+            "name",
+            "before_ms",
+        ] {
+            assert!(obj.get(key).is_some(), "missing legacy key {key}");
+        }
     }
 
     /// Only a process that is surely gone lets its row go: one the system will not name now is neither ended nor forgotten, and no
@@ -1173,33 +1275,39 @@ mod tests {
                 agent: "agent-1".into(),
                 process: proc(11, "systemd-run"),
                 before_ms: 5,
+                machine_boot: None,
             },
             Spawned {
                 agent: "agent-2".into(),
                 process: proc(22, "fake"),
                 before_ms: 5,
+                machine_boot: None,
             },
             Spawned {
                 agent: "agent-3".into(),
                 process: proc(34, "fake"),
                 before_ms: 5,
+                machine_boot: None,
             },
             // Its pid was given to another process meanwhile (another start time): left alone.
             Spawned {
                 agent: "agent-4".into(),
                 process: proc(44, "fake"),
                 before_ms: 5,
+                machine_boot: None,
             },
             Spawned {
                 agent: "agent-5".into(),
                 process: proc(55, "fake"),
                 before_ms: 5,
+                machine_boot: None,
             },
             // Taken up from the holder: the node runs it again.
             Spawned {
                 agent: "agent-6".into(),
                 process: proc(66, "fake"),
                 before_ms: 5,
+                machine_boot: None,
             },
         ];
         let identity = |pid: u32| -> io::Result<ProcessIdentity> {
@@ -1259,6 +1367,7 @@ mod tests {
             agent: "signin-agent-1".into(),
             process: proc(12, "fake"),
             before_ms: 5,
+            machine_boot: None,
         }];
         let ended = RefCell::new(Vec::new());
         let (done, left) = reconcile(
@@ -1300,11 +1409,13 @@ mod tests {
                 agent: "a".into(),
                 process: proc(40, "sh"),
                 before_ms: 7,
+                machine_boot: None,
             },
             Spawned {
                 agent: "b".into(),
                 process: proc(41, "sh"),
                 before_ms: 8,
+                machine_boot: None,
             },
         ];
         let now = |pid: u32| Ok(proc(pid, "renamed"));
