@@ -3,6 +3,7 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as Dialog from './Dialog';
+import { readStyles } from '../../design/readStyles';
 import { Menu } from '../../layout/Menu';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -14,6 +15,10 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+it('lets a long repository name wrap in a dialog title', () => {
+  expect(readStyles()).toMatch(/\.kit-dialog__title\s*\{[^}]*overflow-wrap:\s*anywhere/);
+});
 
 function Example({ remove, onCloseAutoFocus }: { remove?: boolean; onCloseAutoFocus?: (event: Event) => void }) {
   const [shown, show] = useState(false);

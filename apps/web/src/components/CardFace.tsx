@@ -197,9 +197,14 @@ export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Fa
     // What the agent uses says what each figure is of, and a reading gone old is drawn in italics (agent-resources.md section 2).
     const use = (field === 'cpu' || field === 'ram') && a.resources;
     const old = use && staleResources(use, facts.now);
+    // Keep the number outside the label's ellipsis. Keep any existing compact icon and count.
+    const split = field in COUNT_WORD ? label.lastIndexOf(' · ') : -1;
     return <span key={field} data-featured={field === layout.featured || undefined} data-fact={field} data-stale={old ? '' : undefined} className={old ? 'italic' : undefined}
       title={field === 'number' ? facts.number?.full : use ? figureTitle(use, facts.machine?.machine?.cpuCount ?? 0, facts.now) : label}>
-      {icon && <Icon name={icon} className="size-3" />}<bdi className="truncate">{label}</bdi>
+      {icon && <Icon name={icon} className="size-3" />}
+      {split < 0 ? <bdi className="truncate">{label}</bdi> : <bdi className="flex min-w-0">
+        <span className="truncate">{label.slice(0, split)}</span><span className="shrink-0 whitespace-pre">{label.slice(split)}</span>
+      </bdi>}
       {count !== undefined && <span aria-hidden className="card-count">{count}</span>}
     </span>;
   };

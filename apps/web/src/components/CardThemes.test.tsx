@@ -28,6 +28,19 @@ const agent: AgentTileModel = {
 };
 
 describe('agent card designs', () => {
+  it('lets labels shorten without taking their counts with them', () => {
+    const host = document.createElement('div');
+    host.innerHTML = renderToStaticMarkup(<CardFace layout={{ ...presets.board!, lines: [['claims', 'reviews', 'leases'], ['items', 'missing']] }}
+      facts={{ agent: { ...agent, sharedItems: ['a', 'b'], notGivenItems: [{ name: 'c', code: 'offline' }] }, now: 1, work: { claims: 1, reviews: 2, leases: 13 } }} preview />);
+    for (const [field, n] of [['claims', 1], ['reviews', 2], ['leases', 13], ['items', 2], ['missing', 1]] as const) {
+      const fact = host.querySelector(`[data-fact="${field}"]`)!;
+      expect(fact.querySelector('bdi .truncate')?.textContent).toBe(t(`cards-${field}`));
+      expect(fact.querySelector('bdi .shrink-0')?.textContent).toBe(` · ${n}`);
+      expect(fact.querySelector('bdi')?.textContent).toBe(fact.getAttribute('title'));
+      if (field !== 'items' && field !== 'missing') expect(fact.querySelector('.card-count')?.textContent).toBe(String(n));
+    }
+  });
+
   it('returns to the Settings button after Escape in the standalone editor', async () => {
     const trigger = document.body.appendChild(document.createElement('button'));
     const host = document.body.appendChild(document.createElement('div'));

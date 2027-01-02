@@ -401,7 +401,7 @@
   .kit-popover { @apply z-50 overflow-auto rounded-m text-ink; width: 19rem; max-width: calc(100vw - 2 * var(--space-3)); padding: var(--space-3);
     border: var(--line-width, 1px) solid var(--border); background: var(--surface-1); box-shadow: var(--shadow); }
   .kit-popover:focus { outline: none; }
-  .kit-dialog__title { @apply m-0 font-semibold normal-case tracking-normal text-ink; font-size: var(--text-title); }
+  .kit-dialog__title { @apply m-0 font-semibold normal-case tracking-normal text-ink; font-size: var(--text-title); overflow-wrap: anywhere; }
   .kit-dialog__body { @apply col-start-2 m-0 text-muted; }
   .kit-dialog__actions { @apply col-span-2 mt-4 flex flex-wrap justify-end gap-2; }
   @media (hover: hover) and (pointer: fine) {
