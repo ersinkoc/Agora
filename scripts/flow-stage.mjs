@@ -27,8 +27,8 @@ export const flowText = (atOnce) => readFileSync(join(import.meta.dirname, '../m
   .replace('slots = ["developer", "reviewer"]', `slots = ["developer", "reviewer"]${atOnce > 1 ? `\nat_once = ${atOnce}` : ''}`)
   .replace('argv = ["cargo", "test"]', 'argv = ["sh", "gate.sh"]');
 
-/** `machines`: ids; `policy(pid)`: each one's node policy. */
-export async function flowStage({ name, machines, policy }) {
+/** `machines`: ids; `policy(pid)`: each one's node policy; `through(id, port)`: the port that machine finds the hub at instead. */
+export async function flowStage({ name, machines, policy, through }) {
   if (process.platform === 'win32') { console.log(`UNSUPPORTED ${name}: its check is a shell script (exit 77).`); process.exit(77); }
   let failed = 0;
   const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; return ok; };
@@ -68,7 +68,7 @@ export async function flowStage({ name, machines, policy }) {
     const nodeEnv = { ...env, AGORA_HOME: home, HOSTNAME: id };
     const cli = (args) => execFileSync(bin, args, { env: nodeEnv, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
     const code = run(['hub', 'code', '--hub-dir', hubDir]).match(/[A-Z0-9]{4}-[A-Z0-9]{4}/)[0];
-    cli(['node', 'enroll', '--hub', `wss://localhost:${port}`, '--ca', join(hubDir, 'ca.pem'), '--code', code, '--id', id]);
+    cli(['node', 'enroll', '--hub', `wss://localhost:${(await through?.(id, port)) ?? port}`, '--ca', join(hubDir, 'ca.pem'), '--code', code, '--id', id]);
     const back = async () => {
       const mark = join(home, 'run', 'node.version');
       rmSync(mark, { force: true });
