@@ -23,6 +23,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   of the 10 in it one claim and one report. The reported card stood as being worked on again, by an agent whose report had been taken.
   Nothing said so: `resyncs` stayed empty and no log had a line. A machine that joined after the backup saw only transport errors, and its
   agent `board.unavailable`. `agora hub restore` says it to the person who runs it; the window and the agents need a field of their own.
+  A shared flow goes on without a new signature, but waits for a report that was given after the backup, while the window says that nothing
+  needs the person (t-19144, by browser, 2027-01-02).
 
 - **CLI exit status after a lost reply** (t-18864, **decision**). A mutation may have succeeded even when the command exits 1.
   Decide whether to document a state check before retrying or reserve a distinct exit status for scripts.
