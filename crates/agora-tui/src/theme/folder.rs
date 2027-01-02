@@ -187,7 +187,7 @@ pub fn load(path: &Path) -> Loaded {
 }
 
 /// At most `cap` + 1 bytes of the file at `path`: enough to tell it is over the cap without reading the rest.
-fn read_capped(path: &Path, cap: u64) -> std::io::Result<Vec<u8>> {
+pub(crate) fn read_capped(path: &Path, cap: u64) -> std::io::Result<Vec<u8>> {
     let f = std::fs::File::open(path)?;
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(

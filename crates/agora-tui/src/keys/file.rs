@@ -233,7 +233,8 @@ pub fn load(path: &Path) -> Result<Option<KeyFile>, Vec<Issue>> {
     if meta.len() > MAX_FILE_BYTES {
         return Err(vec![Issue::TooBig]);
     }
-    let bytes = std::fs::read(path).map_err(|_| vec![Issue::Unreadable])?;
+    let bytes = crate::theme::folder::read_capped(path, MAX_FILE_BYTES)
+        .map_err(|_| vec![Issue::Unreadable])?;
     // The file may have grown between the two looks.
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(vec![Issue::TooBig]);
