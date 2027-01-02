@@ -37,6 +37,10 @@ use crate::{home, Opts, Say};
 /// How often the holder looks for a node's end, an ended agent and a new connection.
 const TICK: Duration = Duration::from_millis(50);
 
+/// The same while a node is connected and nothing is under way ([`Holder::look_every`]). A request and the node's end wake the holder at
+/// once, as they come on the link it waits at; an agent that ended, a stop and a new connection are seen at the next look.
+const REST: Duration = Duration::from_millis(250);
+
 /// How long a peer that passed the pid check may take to begin its hello. One that begins a frame and stalls holds the holder for up
 /// to [`FRAME_TIMEOUT`] (5 s); only the process that holds the node lock can be that peer.
 const HELLO_WAIT: Duration = Duration::from_secs(1);
@@ -619,8 +623,27 @@ impl Holder {
         });
     }
 
+    /// How long to wait for the connected node's next request before the next look: [`REST`], or [`TICK`] while something may change that
+    /// no request tells of: a start the node has not kept, a node that left and may still read the terminals, a terminal agent that was asked
+    /// to end (its terminal may have to be read for it; a pipe agent needs nothing), an ended one whose output is still read.
+    fn look_every(&self) -> Duration {
+        let under_way = !self.starting.is_empty()
+            || !self.kept.is_empty()
+            || !self.departed.is_empty()
+            || self.agents.iter().any(|a| match a.exit {
+                None => a.ending.is_some(),
+                Some(_) => !a.eof && a.reader.is_some(),
+            });
+        if under_way {
+            TICK
+        } else {
+            REST
+        }
+    }
+
     /// Serves the node's next request. `None` when no node is connected; `Some(true)` when the holder is done.
     fn serve_node(&mut self) -> Option<bool> {
+        let wait = self.look_every();
         let node = self.node.as_mut()?;
         if node.watch.ended() {
             self.detach();
@@ -629,7 +652,8 @@ impl Holder {
         // A descriptor beside the frame is taken only by a passing start (ADR-0162 (b)); with any other frame it is closed when the
         // request has been handled. ADR-0160 Amendment A: a confined start takes several, counted in `handle_confined`; every other
         // request keeps the first, as before, and the rest are closed here.
-        let (payload, beside) = match read_frame_beside(&mut node.stream, TICK) {
+        // `wait` is for a frame to begin. Within one, a receive returns with what came, and never waits past the frame's own time.
+        let (payload, beside) = match read_frame_beside(&mut node.stream, wait) {
             Ok(Some(f)) => f,
             Ok(None) => return Some(false),
             Err(_) => {
@@ -637,6 +661,11 @@ impl Holder {
                 return Some(false);
             }
         };
+        // After a rest the last look may be that long ago: the answer is about now. Only then: `REST` means no start was waiting to be
+        // kept, and one whose process just ended must still be there for its `Keep`, which makes it an agent that ended with its code.
+        if wait == REST {
+            self.reap();
+        }
         let Ok(request) = Request::decode(&payload) else {
             // A node that sends what this version cannot read is not served.
             self.detach();
@@ -2959,6 +2988,211 @@ mod tests {
             .expect("read")
             .expect("answer");
         Reply::decode(&payload).expect("decode")
+    }
+
+    /// t-19229: the holder looks rarely only while a node is connected and nothing is under way.
+    #[cfg(unix)]
+    #[test]
+    fn the_holder_rests_only_while_nothing_is_under_way() {
+        let (mut holder, node, home) = passing_holder("rests", LINK_VERSION);
+        let child = |end: &str| {
+            std::process::Command::new("/bin/sh")
+                .args(["-c", end])
+                .spawn()
+                .unwrap()
+        };
+        assert_eq!(holder.look_every(), REST, "no agent");
+        holder.agents.push(agent_with_output());
+        assert_eq!(holder.look_every(), REST, "an agent at work");
+
+        holder.agents[0].ending = Some(Instant::now());
+        assert_eq!(holder.look_every(), TICK, "an agent asked to end");
+        holder.agents[0].ending = None;
+
+        holder.starting.push(Starting {
+            id: "s".into(),
+            child: child("sleep 30"),
+            terminal: true,
+            pipes: Vec::new(),
+        });
+        assert_eq!(holder.look_every(), TICK, "a start not kept yet");
+        let mut started = holder.starting.pop().unwrap().child;
+        let _ = started.kill();
+        let _ = started.wait();
+
+        let me = std::process::id();
+        let mine = agora_platform::process_start_time(me).unwrap();
+        holder.departed.push(ProcessWatch::open(me, mine).unwrap());
+        assert_eq!(
+            holder.look_every(),
+            TICK,
+            "a node that left and still reads"
+        );
+        holder.departed.clear();
+        assert_eq!(holder.look_every(), REST);
+
+        // And the wait is that long: with nothing sent, one pass takes a rest, and a tick while something is under way.
+        let pass = |holder: &mut Holder| {
+            let began = Instant::now();
+            assert_eq!(holder.serve_node(), Some(false));
+            began.elapsed()
+        };
+        assert!(pass(&mut holder) >= Duration::from_millis(200));
+        holder.agents[0].ending = Some(Instant::now());
+        let shortest = (0..5).map(|_| pass(&mut holder)).min().unwrap();
+        assert!(shortest < Duration::from_millis(200), "{shortest:?}");
+        holder.end_agents();
+        drop((holder, node));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Asks for the list 40 ms from now while the holder waits (after `before`); the list, and how long its answer took.
+    fn list_in_a_rest(
+        holder: &mut Holder,
+        node: &mut LocalStream,
+        before: &dyn Fn(),
+    ) -> (Vec<AgentInfo>, Duration) {
+        std::thread::scope(|s| {
+            let asked = s.spawn(move || {
+                std::thread::sleep(Duration::from_millis(40));
+                let began = Instant::now();
+                write_frame(node, &Request::List.encode(), None).unwrap();
+                let (payload, _) = read_frame(node, Duration::from_secs(5)).unwrap().unwrap();
+                let took = began.elapsed();
+                let Reply::Agents(list) = Reply::decode(&payload).unwrap() else {
+                    panic!("no list");
+                };
+                (list, took)
+            });
+            before();
+            assert_eq!(holder.serve_node(), Some(false));
+            asked.join().unwrap()
+        })
+    }
+
+    /// t-19229: a request and the end of the node's link do not wait for the next look.
+    #[test]
+    fn a_resting_holder_answers_at_once_and_sees_its_node_go() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let me = std::process::id();
+        let home = std::env::temp_dir().join(format!("agora-rest-answers-{me}"));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let mine = agora_platform::process_start_time(me).unwrap();
+        let mut holder = Holder::open(&home, Box::new(move |_| Some(mine))).unwrap();
+        let mut node = agora_platform::local_connect(&socket_path(&home)).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        let stream = loop {
+            match holder.listener.accept() {
+                Ok(s) => break s,
+                Err(e) => assert!(Instant::now() < until, "{e}"),
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        holder.node = Some(Node {
+            stream,
+            version: LINK_VERSION,
+            watch: ProcessWatch::open(me, mine).unwrap(),
+            attached: true,
+            made: Vec::new(),
+        });
+        // The shortest of five: a loaded machine may hold up any one of them.
+        let shortest = (0..5)
+            .map(|_| list_in_a_rest(&mut holder, &mut node, &|| {}).1)
+            .min()
+            .unwrap();
+        assert!(shortest < Duration::from_millis(100), "{shortest:?}");
+
+        let gone = std::thread::scope(|s| {
+            let gone = s.spawn(move || {
+                std::thread::sleep(Duration::from_millis(40));
+                drop(node);
+                Instant::now()
+            });
+            assert_eq!(holder.serve_node(), Some(false));
+            gone.join().unwrap()
+        });
+        assert!(holder.node.is_none(), "the end of the link was not seen");
+        assert!(gone.elapsed() < Duration::from_millis(200));
+        drop(holder);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// t-19229: an answer never says that an agent runs which ended while the holder rested.
+    #[cfg(unix)]
+    #[test]
+    fn a_resting_holder_knows_of_an_agent_that_just_ended() {
+        let (mut holder, mut node, home) = passing_holder("rest-ended", LINK_VERSION);
+        holder.agents.push(agent_with_output());
+        // The agent ends after the last look, which still saw it run.
+        let pid = holder.agents[0].info().pid;
+        assert_eq!(holder.agents[0].state(), AgentState::Running);
+        let end = || {
+            let _ = std::process::Command::new("/bin/kill")
+                .args(["-KILL", &pid.to_string()])
+                .status();
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        // Its terminal is the node's to read; nobody here does, so its output is taken first.
+        {
+            let a = &mut holder.agents[0];
+            std::thread::sleep(Duration::from_millis(300));
+            a.eof = a.term.drain(&mut a.held).unwrap();
+        }
+        let (list, _) = list_in_a_rest(&mut holder, &mut node, &end);
+        assert!(
+            matches!(list[0].state, AgentState::Exited { .. }),
+            "{:?}",
+            list[0].state
+        );
+
+        drop((holder, node));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A start whose process ends before the node keeps it is kept all the same, and ends with its code: a wrong option or a missing
+    /// sign-in is an agent that ended, never a start that failed (agent-305's review of t-19229).
+    #[cfg(unix)]
+    #[test]
+    fn a_start_that_ended_before_its_keep_is_kept_with_its_code() {
+        let (mut holder, mut node, home) = passing_holder("keep-ended", LINK_VERSION_CONFINED);
+        let other = agent_with_output();
+        let master = other.term.handle().unwrap();
+        let child = std::process::Command::new("/bin/sh")
+            .args(["-c", "sleep 0.1; exit 7"])
+            .spawn()
+            .unwrap();
+        holder.starting.push(Starting {
+            id: "k".into(),
+            child,
+            terminal: true,
+            pipes: Vec::new(),
+        });
+        // The last look saw it run; it ends before the request comes.
+        holder.reap();
+        assert_eq!(holder.starting.len(), 1);
+        std::thread::sleep(Duration::from_millis(400));
+        let keep = Request::Keep { agent: "k".into() };
+        assert_eq!(
+            served(&mut holder, &mut node, &keep, Some(master)),
+            Reply::Ok
+        );
+        // The next pass's look.
+        holder.reap();
+        let Reply::Agents(list) = served(&mut holder, &mut node, &Request::List, None) else {
+            panic!("no list");
+        };
+        assert_eq!(list.len(), 1);
+        assert!(
+            matches!(list[0].state, AgentState::Exited { code: Some(7), .. }),
+            "{:?}",
+            list[0].state
+        );
+        holder.agents.clear();
+        drop((holder, node, other));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[cfg(unix)]

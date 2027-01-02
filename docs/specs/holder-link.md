@@ -291,6 +291,12 @@ next frame's.
 4. **Busy after a drop:** when a node drops the link and connects again at once, the holder notices the old end of file one pass (50 ms)
    later and answers `Refused(Busy)` until then. `Client` users retry on `Busy` for a few seconds (the tests do) and treat it as "try
    again", never as "a second node exists".
+   **How often it looks** (t-19229): while a node is connected and nothing is under way, the holder waits up to 250 ms for a request before
+   it looks again for an ended agent (whose token it then forgets), a stop and a new connection, so each of these may be seen a quarter of a
+   second late. A request and
+   the end of the node's link wake it at once (so it still reads an agent's last output within the 0.6 s macOS keeps it), and before it
+   answers it looks at its agents. It looks every 50 ms while a start is not kept yet, a node that left may still read, an agent was
+   asked to end, an ended one's output is still read, or no node is connected.
 5. **Dropping the link** while the node process keeps running does not make the holder read (item 5 above): a node that wants the
    holder to buffer for it must close its copies of the masters (or end).
 6. **A different node process taking the lock while the old one still runs:** admitting it clears the "departed" watch of the old

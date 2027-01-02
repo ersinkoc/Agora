@@ -364,7 +364,7 @@ are left out: together 2 in the hub and 2 in the node.
 | --- | ---: | --- | --- | --- |
 | node `agora-uplink` | 42 | 50 ms: a new event to send, activity and clone lines, link silence, stop | **Done** ([t-19067](#the-two-links-sleep-t-19067-2027-01-01)): each of them wakes it, with one look a second below that | |
 | hub `tokio-rt-worker` | 40 to 47 | 50 ms for each machine's link: acknowledges what is stored, paced lines, silence | **Done** (t-19067): only while an acknowledgement or a line waits | |
-| keeper `main` | 21 | 50 ms: a stop, an ended agent, a new node | Partly: ended agents and connections can end one wait | Medium: it holds everybody's agents |
+| keeper `main` | 21 | 50 ms: a stop, an ended agent, a new node | **Done** (t-19229): every 250 ms while its node is connected and nothing starts, ends or is handed over; a request wakes it at once | |
 | node `agora-mesh-inboxes` | 18 | 50 ms: new inbox items to keep on disk | Yes: a signal from the broker when an ordinary item or a read mark changes | Medium: a missed signal loses mail at a crash |
 | node `agora-supervise` | 11 | 100 ms: ended processes, deadlines, detection | Partly, see [what wakes supervision](#what-wakes-supervision-on-linux-t-13360) | High: detection |
 | node `agora-git` | 10 → 0.7, 0.2 without an agent | 100 ms: a flag that an agent started, a commit hook's mark; Git itself every 5 s | **Done** (t-13912): the start wakes it; the mark, where it is turned on, is still read once a second | |
@@ -382,6 +382,9 @@ The whole process, wake-ups a second by the system's count, before → after:
 | | Node | Hub | Keeper |
 | --- | ---: | ---: | ---: |
 | 8 quiet agents | 185 → 162 | 69 → 56 | 53 → 53 |
+
+The keeper alone since t-19229 (2027-01-01, the same Mac, 8 quiet agents, two runs of 60 s, the system's count): 42.7 and 42.4 wake-ups a
+second before, 10.8 and 10.6 after.
 
 Without an agent the node had 157, the hub 69, before the change. Supervisors: 0.0. On Windows the stop watches still look every 100 ms.
 
