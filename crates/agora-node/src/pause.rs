@@ -154,7 +154,7 @@ pub struct Pause {
     /// [`OPEN_MAX`] after its begin.
     last: Instant,
     agents: BTreeMap<String, Agent>,
-    /// A person said "stop now": the next look begins the stop.
+    /// A person said "stop now": the next look begins the stop, unless "Wait longer" or Cancel comes first.
     stop_now: bool,
     /// Since when it is [`Phase::Paused`].
     finished: Option<Instant>,
@@ -248,13 +248,15 @@ impl Pause {
         next
     }
 
-    /// "Wait longer": from now when the time is over, else on top of what is left, up to [`OPEN_MAX`] in all.
+    /// "Wait longer": from now when the time is over, else on top of what is left, up to [`OPEN_MAX`] in all. Also takes back a
+    /// "stop now" that no look has begun (as [`Self::cancel`] does).
     pub fn wait_longer(&mut self, more: Duration, now: Instant) -> Result<(), Gone> {
         let from = match self.phase {
             Phase::Waiting(until) => until.max(now),
             Phase::Asking(_) => now,
             Phase::Stopping | Phase::Paused | Phase::Off(_) => return Err(Gone),
         };
+        self.stop_now = false;
         self.phase = Phase::Waiting(self.last.min(from + more));
         Ok(())
     }
@@ -759,6 +761,25 @@ mod tests {
         p.cancel().unwrap();
         assert_eq!(p.look(&seen, t + SEC), Next::default());
         assert_eq!(p.phase(), Phase::Off(Why::Cancelled));
+    }
+
+    #[test]
+    fn wait_longer_before_stop_begins_clears_stop_now() {
+        let t = Instant::now();
+        let seen = all([("a", works())]);
+        let mut p = Pause::new(5 * MIN, t);
+        p.look(&seen, t);
+        p.stop_now().unwrap();
+        // Before the next look begins the stop, the person extends the pause.
+        p.wait_longer(5 * MIN, t + SEC).unwrap();
+        assert_eq!(p.phase(), Phase::Waiting(t + 10 * MIN));
+        let next = p.look(&seen, t + 2 * SEC);
+        assert_eq!(next.stop, None);
+        assert_eq!(p.phase(), Phase::Waiting(t + 10 * MIN));
+        // A new "stop now" after it still stops at the next look.
+        p.stop_now().unwrap();
+        assert!(p.look(&seen, t + 3 * SEC).stop.is_some());
+        assert_eq!(p.phase(), Phase::Stopping);
     }
 
     /// Two entries that name each other as parent, which a damaged record could hold, hold each other and end nothing.
