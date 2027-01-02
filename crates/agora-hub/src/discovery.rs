@@ -475,10 +475,63 @@ pub struct Ipv6 {
     pub interfaces: Box<dyn Fn() -> Vec<u32> + Send + Sync>,
 }
 
+/// How long an answerer on the discovery port waits for one datagram. Its end comes by [`wake`]; this is the net below that, should the
+/// datagram not arrive. A wait of 100 ms, only to see its stop, woke an idle hub 20 times a second (t-19500).
+pub(crate) const ANSWER_WAIT: Duration = Duration::from_secs(5);
+
+/// Ends the wait of the answerer whose socket is bound at `local`: an empty datagram to that very address, or to this machine's own
+/// where it is bound to all. Sent after the stop is set, so the answerer sees the stop whether it waits already or not.
+fn wake(local: SocketAddr) {
+    let (to, any): (IpAddr, IpAddr) = match local.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => {
+            (Ipv4Addr::LOCALHOST.into(), Ipv4Addr::UNSPECIFIED.into())
+        }
+        IpAddr::V6(ip) if ip.is_unspecified() => (
+            std::net::Ipv6Addr::LOCALHOST.into(),
+            std::net::Ipv6Addr::UNSPECIFIED.into(),
+        ),
+        ip @ IpAddr::V4(_) => (ip, Ipv4Addr::UNSPECIFIED.into()),
+        ip @ IpAddr::V6(_) => (ip, std::net::Ipv6Addr::UNSPECIFIED.into()),
+    };
+    // From a socket of its own: a datagram that bounces shows up as an error at the sender's next read on Windows.
+    if let Ok(s) = UdpSocket::bind((any, 0)) {
+        let _ = s.send_to(&[], (to, local.port()));
+    }
+}
+
+/// Ends the answerers of the sockets bound at `locals` and waits for them, but for the one that calls this (it holds the last of a
+/// [`Responder`] and ends by itself). `stop` ends them, never a datagram: that only ends their wait, and is sent again until they are
+/// gone, as one may be lost.
+pub(crate) fn end_answerers(
+    stop: &AtomicBool,
+    locals: &[SocketAddr],
+    mut threads: Vec<JoinHandle<()>>,
+) {
+    stop.store(true, Ordering::SeqCst);
+    let cur = std::thread::current().id();
+    threads.retain(|t| t.thread().id() != cur);
+    let mut round = 0u32;
+    while threads.iter().any(|t| !t.is_finished()) {
+        if round.is_multiple_of(25) {
+            locals.iter().copied().for_each(wake);
+        }
+        round += 1;
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    for t in threads {
+        let _ = t.join();
+    }
+}
+
+/// Room for any datagram: on Windows one larger than the buffer is an error, not a cut one, and an answerer rests after an error.
+pub(crate) const ANY_DATAGRAM: usize = 65_536;
+
 struct Running {
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     local: SocketAddr,
+    /// Where each of the threads' sockets is bound.
+    sockets: Vec<SocketAddr>,
     /// The interfaces whose IPv6 group membership the responder holds while open (their indexes).
     joined6: Vec<u32>,
 }
@@ -534,10 +587,7 @@ impl Responder {
         let mut running = self.lock();
         if !open {
             if let Some(r) = running.take() {
-                r.stop.store(true, Ordering::SeqCst);
-                for t in r.threads {
-                    let _ = t.join();
-                }
+                end_answerers(&r.stop, &r.sockets, r.threads);
             }
             self.set_scopes6(Vec::new());
             return Ok(());
@@ -546,7 +596,7 @@ impl Responder {
             return Ok(());
         }
         let socket = UdpSocket::bind(SocketAddr::from((self.cfg.bind, self.cfg.port)))?;
-        socket.set_read_timeout(Some(Duration::from_millis(100)))?;
+        socket.set_read_timeout(Some(ANSWER_WAIT))?;
         let local = socket.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
         let mut threads = Vec::new();
@@ -557,6 +607,7 @@ impl Responder {
         }));
         // IPv6: the same port, its own socket, the group joined on each interface that will have it; none joined, no socket.
         let mut joined6 = Vec::new();
+        let mut sockets = vec![local];
         if let Some(v6) = &self.cfg.ipv6 {
             if let Ok(socket6) = (v6.bind)(local.port()) {
                 for i in (v6.interfaces)() {
@@ -564,11 +615,8 @@ impl Responder {
                         joined6.push(i);
                     }
                 }
-                if !joined6.is_empty()
-                    && socket6
-                        .set_read_timeout(Some(Duration::from_millis(100)))
-                        .is_ok()
-                {
+                if !joined6.is_empty() && socket6.set_read_timeout(Some(ANSWER_WAIT)).is_ok() {
+                    sockets.extend(socket6.local_addr());
                     // Before the thread that answers starts: it answers only on these interfaces.
                     self.set_scopes6(joined6.clone());
                     let me = Arc::downgrade(self);
@@ -585,6 +633,7 @@ impl Responder {
             stop,
             threads,
             local,
+            sockets,
             joined6,
         });
         Ok(())
@@ -615,10 +664,13 @@ impl Responder {
     }
 
     fn serve_weak(me: std::sync::Weak<Self>, socket: &UdpSocket, stop: &AtomicBool) {
-        let mut buf = [0u8; 2048];
+        let mut buf = vec![0u8; ANY_DATAGRAM];
         while !stop.load(Ordering::SeqCst) && me.strong_count() > 0 {
             match socket.recv_from(&mut buf) {
                 Ok((n, src)) => {
+                    if stop.load(Ordering::SeqCst) {
+                        break; // Most likely the empty one that ends the wait.
+                    }
                     let Some(this) = me.upgrade() else {
                         break;
                     };
@@ -1002,13 +1054,7 @@ impl Drop for Responder {
             .unwrap_or_else(PoisonError::into_inner)
             .take()
         {
-            r.stop.store(true, Ordering::SeqCst);
-            let cur = std::thread::current().id();
-            for t in r.threads {
-                if t.thread().id() != cur {
-                    let _ = t.join();
-                }
-            }
+            end_answerers(&r.stop, &r.sockets, r.threads);
         }
     }
 }
@@ -1726,6 +1772,96 @@ mod tests {
         r.sync(true).unwrap();
         assert!(r.bound().is_some());
         r.sync(true).unwrap();
+        r.sync(false).unwrap();
+    }
+
+    /// t-19500: the answerers wait long for a datagram, and closing (or dropping) the responder ends them at once all the same, whether its
+    /// socket is bound to one address or to all, and the IPv6 one where this machine lets it join.
+    #[test]
+    fn closing_ends_the_answerers_long_before_their_wait() {
+        for bind in [Ipv4Addr::LOCALHOST, Ipv4Addr::UNSPECIFIED] {
+            let r = Responder::new(Config {
+                port: 0,
+                bind,
+                name: Box::new(|| "testhub".into()),
+                hub_port: 7443,
+                ca_fingerprint: FP,
+                version: "9.9.9",
+                addresses: Box::new(Vec::new),
+                ipv6: Some(Ipv6 {
+                    bind: Box::new(|port| {
+                        agora_platform::bind_udp_v6only(std::net::SocketAddrV6::new(
+                            std::net::Ipv6Addr::UNSPECIFIED,
+                            port,
+                            0,
+                            0,
+                        ))
+                    }),
+                    interfaces: Box::new(|| {
+                        agora_platform::interface_addresses()
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|i| i.index)
+                            .collect()
+                    }),
+                }),
+                find: None,
+            });
+            r.sync(true).unwrap();
+            let at = r.bound().unwrap();
+            println!("{at}, IPv6 on {} interfaces", r.listening6().len());
+            // Both are in their wait by then.
+            std::thread::sleep(Duration::from_millis(300));
+            let from = Instant::now();
+            r.sync(false).unwrap();
+            assert!(from.elapsed() < ANSWER_WAIT / 5, "{:?}", from.elapsed());
+            UdpSocket::bind(at).unwrap();
+            r.sync(true).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            let from = Instant::now();
+            drop(r);
+            assert!(from.elapsed() < ANSWER_WAIT / 5, "{:?}", from.elapsed());
+        }
+    }
+
+    /// t-19500 (agent-305): datagrams far larger than any request do not hold up the next true one (on Windows a larger one than the buffer is
+    /// an error, and after an error the answerer rests).
+    #[test]
+    fn large_datagrams_do_not_hold_up_the_next_request() {
+        let r = responder(0, vec![ip("127.0.0.1")]);
+        r.sync(true).unwrap();
+        let at = r.bound().unwrap();
+        let c = UdpSocket::bind("127.0.0.1:0").unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        for _ in 0..20 {
+            c.send_to(&[7u8; 4000], at).unwrap();
+        }
+        let from = Instant::now();
+        c.send_to(&request([8; 16]), at).unwrap();
+        let mut b = [0u8; 2048];
+        c.recv_from(&mut b).unwrap();
+        assert!(
+            from.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            from.elapsed()
+        );
+        r.sync(false).unwrap();
+    }
+
+    /// t-19500: only the stop closes a listener; an empty datagram from elsewhere does nothing, and the next request is answered.
+    #[test]
+    fn an_empty_datagram_from_elsewhere_closes_nothing() {
+        let r = responder(0, vec![ip("127.0.0.1")]);
+        r.sync(true).unwrap();
+        let at = r.bound().unwrap();
+        let c = UdpSocket::bind("127.0.0.1:0").unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        for _ in 0..3 {
+            c.send_to(&[], at).unwrap();
+        }
+        c.send_to(&request([9; 16]), at).unwrap();
+        let mut b = [0u8; 2048];
+        assert!(c.recv_from(&mut b).is_ok());
         r.sync(false).unwrap();
     }
 

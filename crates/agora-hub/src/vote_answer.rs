@@ -371,6 +371,8 @@ struct Running {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     threads: Vec<std::thread::JoinHandle<()>>,
     local: std::net::SocketAddr,
+    /// Where each of the threads' sockets is bound.
+    sockets: Vec<std::net::SocketAddr>,
 }
 
 /// The member's listener: a socket on 7446 (and IPv6's, with the group joined) exactly while [`Config::facts`] says this machine is
@@ -406,7 +408,7 @@ impl Listener {
     /// it every few seconds). The vote book is read when they open: a book that exists but cannot be read keeps them closed (a vote
     /// given before must never be forgotten). An error to bind is returned for the caller to say once.
     pub fn sync(self: &std::sync::Arc<Self>) -> std::io::Result<()> {
-        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::atomic::AtomicBool;
         let facts = (self.cfg.facts)().filter(|f| {
             f.part.is_member(&NodeId::new(&f.node_id))
                 && f.part.in_force(&f.hub, crate::server::now_ms())
@@ -422,10 +424,7 @@ impl Listener {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !listed {
             if let Some(r) = running.take() {
-                r.stop.store(true, Ordering::SeqCst);
-                for t in r.threads {
-                    let _ = t.join();
-                }
+                crate::discovery::end_answerers(&r.stop, &r.sockets, r.threads);
             }
             return Ok(());
         }
@@ -456,12 +455,13 @@ impl Listener {
             }
         }
         let socket = std::net::UdpSocket::bind((self.cfg.bind, self.cfg.port))?;
-        socket.set_read_timeout(Some(std::time::Duration::from_millis(100)))?;
+        socket.set_read_timeout(Some(crate::discovery::ANSWER_WAIT))?;
         let local = socket.local_addr()?;
         let stop = std::sync::Arc::new(AtomicBool::new(false));
         let mut threads = Vec::new();
         let (me, flag) = (std::sync::Arc::clone(self), std::sync::Arc::clone(&stop));
         threads.push(std::thread::spawn(move || me.serve(&socket, &flag)));
+        let mut sockets = vec![local];
         if let Some(v6) = &self.cfg.ipv6 {
             if let Ok(socket6) = (v6.bind)(local.port()) {
                 let joined = (v6.interfaces)()
@@ -474,9 +474,10 @@ impl Listener {
                     .count();
                 if joined > 0
                     && socket6
-                        .set_read_timeout(Some(std::time::Duration::from_millis(100)))
+                        .set_read_timeout(Some(crate::discovery::ANSWER_WAIT))
                         .is_ok()
                 {
+                    sockets.extend(socket6.local_addr());
                     let (me, flag) = (std::sync::Arc::clone(self), std::sync::Arc::clone(&stop));
                     threads.push(std::thread::spawn(move || me.serve(&socket6, &flag)));
                 }
@@ -486,17 +487,33 @@ impl Listener {
             stop,
             threads,
             local,
+            sockets,
         });
         Ok(())
     }
 
     fn serve(&self, socket: &std::net::UdpSocket, stop: &std::sync::atomic::AtomicBool) {
-        let mut buf = [0u8; 2048];
+        let mut buf = vec![0u8; crate::discovery::ANY_DATAGRAM];
         while !stop.load(std::sync::atomic::Ordering::SeqCst) {
-            if let Ok((n, src)) = socket.recv_from(&mut buf) {
-                if let Some(reply) = self.datagram(&buf[..n], src.ip()) {
-                    let _ = socket.send_to(&reply, src);
+            match socket.recv_from(&mut buf) {
+                Ok((n, src)) => {
+                    if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                        break; // Most likely the empty one that ends the wait.
+                    }
+                    if let Some(reply) = self.datagram(&buf[..n], src.ip()) {
+                        let _ = socket.send_to(&reply, src);
+                    }
                 }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock
+                            | std::io::ErrorKind::TimedOut
+                            | std::io::ErrorKind::Interrupted
+                            | std::io::ErrorKind::ConnectionReset
+                    ) => {}
+                // A socket that only fails must not fill a core.
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
             }
         }
     }
@@ -1054,11 +1071,21 @@ mod tests {
         client
             .set_read_timeout(Some(std::time::Duration::from_secs(5)))
             .unwrap();
+        // Datagrams far larger than any request do not hold up the next true one (t-19500; on Windows they were an error each).
+        for _ in 0..20 {
+            client.send_to(&[7u8; 4000], at).unwrap();
+        }
+        let from = std::time::Instant::now();
         client
             .send_to(&request(&mac, "mac", 1, 1, GROUP), at)
             .unwrap();
         let mut buf = [0u8; 2048];
         let (n, _) = client.recv_from(&mut buf).unwrap();
+        assert!(
+            from.elapsed() < std::time::Duration::from_millis(500),
+            "{:?}",
+            from.elapsed()
+        );
         let vote = TakeoverVote::decode(parse_vote_answer(&buf[..n]).unwrap()).unwrap();
         assert!(vote.granted);
         assert_eq!(std::fs::read_to_string(&book).unwrap(), "1 mac\n");
@@ -1075,9 +1102,16 @@ mod tests {
             );
         }
         assert_eq!(AGAIN.load(std::sync::atomic::Ordering::SeqCst), 1);
-        // The part goes: the socket closes.
+        // The part goes: the socket closes, long before its wait for a datagram ends (t-19500).
         listed.store(false, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let from = std::time::Instant::now();
         l.sync().unwrap();
+        assert!(
+            from.elapsed() < crate::discovery::ANSWER_WAIT / 5,
+            "{:?}",
+            from.elapsed()
+        );
         assert_eq!(l.bound(), None);
         // A book that exists but cannot be read (a folder): it does not listen.
         listed.store(true, std::sync::atomic::Ordering::SeqCst);

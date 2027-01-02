@@ -534,6 +534,27 @@ watch, workspaces, Git and control 10 each. The other seven at 10 each are those
 against `06ac0e446`): the node 226.8 → 115.9 a second, the hub 89.4 → 51.1, the keeper 20.5 → 21.4, the supervisors 0. CPU time is not
 compared: one is a release build, the other a debug build.
 
+#### A minute in tenths of a second, and the discovery port (t-19500, 2027-01-02)
+
+Two waits looked ten times a second whether they had to stop, and nothing else. Linux (gmktec), release builds, hub and node in a scratch home
+without a keeper, 8 fake agents that do nothing, each thread's own voluntary switches over 60 s, one run each (two before):
+
+| Wake-ups a second | No agent, before → after | 8 quiet agents, before → after |
+| --- | ---: | ---: |
+| node | 43, 43 → 25 | 57, 56 → 38 |
+| hub | 37, 39 → 18 | 40, 40 → 18 |
+
+- **Node, `agora-uplink`:** it woke 25 times a second, 18 of them for this: the notice to a hub that was replaced is tried once a minute, and that minute was 600 waits of
+  100 ms. It is one wait now. The stop ends the runtime and the task with it, so nothing waits longer for it.
+- **Hub, two threads without a name, 10 each:** what answers a machine that looks for a hub (IPv4 and IPv6) waited 100 ms at a time on its
+  socket. It waits 5 s now, and closing ends that wait with an empty datagram to the socket's own address, sent again every 50 ms until the
+  thread is gone; the datagram only wakes, the stop ends. The listener for a takeover's votes does the same. This is also why of two hubs on one
+  computer the one started first woke 31 times a second and the other 11: only the first gets the port.
+
+With no agent the two together are at 43 a second, under the 50 proposed above. Most of what is left: with 8 agents each terminal's own
+question once a second (8), supervision (7), the activity lines and the ping (7), the inbox writer (2); in the hub its runtime (9) and the
+look at the write-ahead log (4).
+
 #### How much of the idle node goes to the inbox writer? (t-13360)
 
 On WHITE at `8f4eb36c2` two instrumented release runs with 40 quiet terminals attributed 78.8% and 81.1%

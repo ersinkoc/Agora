@@ -1,0 +1,1 @@
+- A hub with nothing to do wakes its computer half as often: it now rests until another machine looks for it on the network.
