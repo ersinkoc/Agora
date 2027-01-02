@@ -6,6 +6,8 @@
 set -u
 # This script makes a repository of its own: the caller's git variables must not send that work to the caller's (scripts/own-git.mjs).
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE
+# Nor what a real node gives its terminals, or a supervisor its node (scripts/own-node.mjs).
+unset AGORA_SUPERVISOR AGORA_SUPERVISOR_PID AGORA_PROGRAM AGORA_AGENT_SOCKET AGORA_REPORT_TOKEN AGORA_OPEN_URL_SOCKET AGORA_OPEN_URL_TOKEN AGORA_HOOK_CALL AGORA_HOOK_TOOL
 BIN=${1:?the agora program}
 EXPECT=${2:-expect-yes}
 T=$(mktemp -d /tmp/agora-ns-e2e.XXXX)

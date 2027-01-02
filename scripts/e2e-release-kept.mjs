@@ -51,6 +51,10 @@ await new Promise((ok) => host.listen(0, '127.0.0.1', ok));
 const url = `http://127.0.0.1:${host.address().port}/download`;
 process.env.AGORA_RELEASE_URL = url;
 
+// Machines speaks of kept releases only while a machine takes updates, so each node here is told that a supervisor runs it, as an
+// installed one is. The program an update would swap is a path in this run's folder, where nothing stands; never the real program.
+const nodeEnv = { AGORA_SUPERVISOR: 'update-v1', AGORA_PROGRAM: join(dir, 'programs', 'agora') };
+
 const row = { phone: '[data-phone-machine-row]', desktop: '[data-machine-health-row]' };
 // Where the first machine's row stands, frame by frame from its first drawing on, and what the page said meanwhile.
 const look = async (page, origin, size) => {
@@ -77,7 +81,7 @@ const answered = async (page, origin) => {
 
 let stack;
 try {
-  stack = await startStack({ viewport: { width: 390, height: 844 } });
+  stack = await startStack({ viewport: { width: 390, height: 844 }, nodeEnv });
   {
     const { page, origin, hubDir, errors, env, work, addNode, nodePid } = stack;
     copyFileSync(`${key}.pub`, join(hubDir, 'release-key'));
@@ -106,7 +110,7 @@ try {
     const proj = join(work, 'proj-b');
     mkdirSync(proj);
     for (const a of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'init']]) execFileSync('git', ['-C', proj, ...a], { env });
-    await addNode({ id: 'beta', project: proj, hostname: 'beta' });
+    await addNode({ id: 'beta', project: proj, hostname: 'beta', nodeEnv });
     process.kill(nodePid);
     await nothingKept();
     await get.click();
@@ -123,7 +127,7 @@ try {
     writeFileSync(both, `#!/bin/sh\nif [ "$1" = hub ]; then exec ${JSON.stringify(bin)} "$@"; fi\nexec ${JSON.stringify(old)} "$@"\n`);
     chmodSync(both, 0o755);
     symlinkSync(join(dirname(old), 'agora-fake-agent'), join(dir, 'agora-fake-agent'));
-    stack = await startStack({ viewport: { width: 1440, height: 900 }, binary: both });
+    stack = await startStack({ viewport: { width: 1440, height: 900 }, binary: both, nodeEnv });
     const { page, origin, hubDir, errors, env, work, addNode } = stack;
     copyFileSync(`${key}.pub`, join(hubDir, 'release-key'));
     publish(now);
@@ -131,7 +135,7 @@ try {
     const proj = join(work, 'proj-b');
     mkdirSync(proj);
     for (const a of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'init']]) execFileSync('git', ['-C', proj, ...a], { env });
-    await addNode({ id: 'beta', project: proj, hostname: 'beta' });
+    await addNode({ id: 'beta', project: proj, hostname: 'beta', nodeEnv });
     for (const [size, width, height] of [['desktop', 1440, 900], ['phone', 390, 844]]) {
       await page.setViewportSize({ width, height });
       await page.goto(`${origin}/#/`);

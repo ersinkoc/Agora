@@ -529,8 +529,8 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     };
     // A separately enrolled node, with its own home, policy, processes and cloned project folder. `policy` is its node policy's text,
     // written before it starts; `restart` stops its process and starts it again on the same home (`stop` only ends it), running
-    // `between` (if given) while it is stopped.
-    const addNode = async ({ id, project, hostname: host, projects: extraProjects = [], policy }) => {
+    // `between` (if given) while it is stopped. `nodeEnv`: variables for this node alone, as startStack's are for the first one.
+    const addNode = async ({ id, project, hostname: host, projects: extraProjects = [], policy, nodeEnv: ownVars = {} }) => {
       if (remote) throw new Error('addNode needs the hub on this machine');
       const nodeHome = join(work, `node-${id}`);
       mkdirSync(nodeHome);
@@ -539,7 +539,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
         mkdirSync(join(nodeHome, 'data'), { recursive: true });
         writeFileSync(join(nodeHome, 'data/policy'), policy);
       }
-      const nodeEnv = { ...env, AGORA_HOME: nodeHome, ...(host ? { HOSTNAME: host } : {}) };
+      const nodeEnv = { ...env, AGORA_HOME: nodeHome, ...(host ? { HOSTNAME: host } : {}), ...ownVars };
       const nodeRun = args => timedRun(args, nodeEnv);
       const enrollment = run(['hub', 'code', '--hub-dir', hubDir]).match(/[A-Z0-9]{4}-[A-Z0-9]{4}/)[0];
       nodeRun(['node', 'enroll', '--hub', `wss://localhost:${port}`, '--ca', join(hubDir, 'ca.pem'), '--code', enrollment, '--id', id]);
