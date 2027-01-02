@@ -1102,12 +1102,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   walk reached all 506 checks. The production section-row collapse was measured and fixed separately; it does not explain the remaining
   timeout. The helper now keeps width, theme, stage and child-page state in one error line. Keep that evidence on the next occurrence;
   the cause is not established, and no retry or skipped assertion was added.
-- **A second Return between two looks of a flow has not been ruled out on every path** (t-17325, t-18489, t-19234).
+- **A second Return between two looks of a flow has not been ruled out on every path** (t-17325, t-18489, t-19234, t-19267).
   In the 2026-12-30 harness an agent took an open card between passes and reported it again. The run still remembered the first
   Return and ended without telling the leader about the second. Both boards now refuse a claim while the flow keeps the card
-  (t-17708). The table, hub and node cover ask → message → take. The table also checks the claim guard after restoring each
-  pass on the way back to the same agent from an ask or a wait for review, and to another agent when the person returns the
-  work just before or just after a failed check answers. Those paths have not been replayed on both boards.
+  (t-17708). The table, hub and node cover ask → message → take. The table and hub also cover
+  a give back to the same agent from an ask or a wait for review, and a give to another agent when the person returns
+  the work just before or just after a failed check answers. The table restores the run before each pass. The hub refuses
+  the agent's own claim and accepts the dispatch. These paths have not been replayed on the node's local board.
 - **The ignored takeover drills still pick a free port without retrying if it is taken first** (t-18330, t-19018).
   The ordinary starts in `front_door.rs` and `hub_takeover_keep.rs` now retry through `support/ports.rs::start_on_free_port` only before
   this home has served the address; later starts still expose a hub left running by mistake. The ignored drills `takeover_drill.rs`

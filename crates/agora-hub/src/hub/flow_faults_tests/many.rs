@@ -1948,3 +1948,171 @@ fn the_check_after_a_review_goes_to_the_reviewer_when_fresh_pins_name_another_de
     assert_eq!(named, ("n1", "d1"), "the fresh pins");
     s.end();
 }
+
+/// t-19267: on every pass between Return and the next dispatch, an agent's own
+/// claim must fail for the flow's reason. A claim with the dispatch itself succeeds.
+fn return_reserved(s: &Stand, task: &str) {
+    assert_eq!(s.status(task), TaskStatus::Open);
+    let args = format!(r#"{{"task_id":"{task}"}}"#);
+    let answer = s.call("n2", "d2", "task_claim", &args);
+    let crate::board::Verdict::Done {
+        result,
+        is_error: true,
+    } = answer.verdict
+    else {
+        panic!("own claim went through: {:?}", answer.verdict);
+    };
+    let reason = result.to_string();
+    assert!(
+        reason.contains("flow.not_enabled") && reason.contains("giving"),
+        "{reason}"
+    );
+}
+
+fn returned_give(s: &mut Stand, task: &str, agent: &str) {
+    for _ in 0..10 {
+        return_reserved(s, task);
+        let gives = s.pass();
+        if gives.is_empty() {
+            continue;
+        }
+        assert_eq!(gives.len(), 1);
+        let out = &gives[0];
+        assert_eq!(out.give.task_id, task);
+        assert_eq!(out.give.agent_id, agent);
+        assert!(s.claims(out));
+        s.answer(out, GiveAnswer::Done);
+        assert_eq!(s.status(task), TaskStatus::Claimed);
+        assert_eq!(s.run().used.tasks_taken, 1);
+        return;
+    }
+    panic!("no dispatch after Return");
+}
+
+#[test]
+fn t19267_return_to_same_agent() {
+    let back = r#"{ to = "give", max = 2 }"#;
+    let say = "[[steps]]\nid = \"say\"\nkind = \"message\"\nto = \"leader\"\ntext = \"done\"\nnext = \"take\"\n";
+    for (tag, step) in [
+        (
+            "ask",
+            format!("kind = \"ask\"\nfor = \"review\"\nnext = \"take\"\nreturned = {back}\n"),
+        ),
+        (
+            "wait",
+            format!("kind = \"wait\"\nfor = \"review_decided\"\nnext = {back}\n"),
+        ),
+        (
+            "say",
+            format!("kind = \"ask\"\nfor = \"review\"\nnext = \"say\"\nreturned = {back}\n\n{say}"),
+        ),
+    ] {
+        let rest = format!("ask\"\n\n[[steps]]\nid = \"ask\"\n{step}");
+        let mut s = Stand::new(&format!("return-same-{tag}"), &rest, D2, true);
+        let task = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        assert_eq!(s.claimed(), task);
+        for revision in 1..=2 {
+            s.now += 1_000;
+            s.drive(0);
+            report(&s, &task);
+            s.now += 1_000;
+            s.drive(0);
+            decide(&s, &task, revision, v::TaskReviewDecision::Return).unwrap();
+            returned_give(&mut s, &task, "d2");
+        }
+        s.end();
+    }
+}
+
+#[test]
+fn t19267_return_around_a_failed_check() {
+    let steps = r#"slots = ["developer", "reviewer"]
+[[steps]]
+id = "take"
+kind = "take"
+next = "give"
+[[steps]]
+id = "give"
+kind = "give"
+slot = "developer"
+next = "hold"
+[[steps]]
+id = "hold"
+kind = "wait"
+for = "reported"
+next = "tests"
+[[steps]]
+id = "tests"
+kind = "check"
+argv = ["true"]
+next = "passed"
+[[steps]]
+id = "passed"
+kind = "branch"
+if_true = "ask"
+if_false = { to = "give", max = 1 }
+[[steps]]
+id = "ask"
+kind = "ask"
+for = "review"
+next = "take"
+returned = "other"
+[[steps]]
+id = "other"
+kind = "give"
+slot = "reviewer"
+next = "reported"
+[[steps]]
+id = "reported"
+kind = "wait"
+for = "reported"
+next = "take"
+"#;
+    for answered in [true, false] {
+        let mut s = many_with(
+            &format!("return-check-{answered}"),
+            1,
+            steps,
+            D2,
+            &[("n1", "r1", 9)],
+            None,
+            true,
+        );
+        let task = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        assert_eq!(s.claimed(), task);
+        s.now += 1_000;
+        s.drive(0);
+        report(&s, &task);
+        s.now += 1_000;
+        s.drive(0);
+        let (_, checks) = s.sent();
+        assert_eq!(checks.len(), 1);
+        let id = checks[0].run_id.clone().try_into().unwrap();
+        let fail = |s: &Stand| {
+            s.hub.check_came_back(&id);
+            s.hub.flow_check_answered(
+                "p",
+                id,
+                agora_mesh::flow_drive::Checked::Ran {
+                    outcome: false,
+                    tail: None,
+                },
+                s.now,
+            );
+        };
+        if answered {
+            fail(&s);
+        }
+        review(&s, &task, v::TaskReviewDecision::Return);
+        if !answered {
+            return_reserved(&s, &task);
+            fail(&s);
+        }
+        returned_give(&mut s, &task, "r1");
+        s.end();
+    }
+}
