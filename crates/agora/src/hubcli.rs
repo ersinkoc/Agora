@@ -638,7 +638,7 @@ fn web_assets(o: &Opts) -> Option<Arc<dyn agora_hub::web::Assets>> {
 }
 
 pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
-    crate::service_log("hub");
+    let _log = crate::service_log("hub");
     if crate::standbyrun::scratch(&hub_dir(o)) {
         say.bad_arguments();
         return ExitCode::from(2);

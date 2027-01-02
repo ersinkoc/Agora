@@ -2758,6 +2758,14 @@ pub(crate) fn wait_stop_request(limit: std::time::Duration) -> bool {
     }
 }
 
+pub(crate) fn log_file() -> std::io::Result<std::fs::File> {
+    use std::os::fd::AsFd;
+    std::io::stderr()
+        .as_fd()
+        .try_clone_to_owned()
+        .map(std::fs::File::from)
+}
+
 /// See [`crate::end_as_stopped`]: the caught signal (or `SIGTERM`) with its default action again, raised at this process.
 pub(crate) fn end_as_stopped() -> ! {
     let sig = match STOP_SIGNAL.load(std::sync::atomic::Ordering::SeqCst) {

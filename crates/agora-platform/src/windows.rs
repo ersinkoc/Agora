@@ -2963,6 +2963,14 @@ pub(crate) fn make_stop_event(pid: u32) -> io::Result<std::os::windows::io::Owne
     Ok(event)
 }
 
+pub(crate) fn log_file() -> std::io::Result<std::fs::File> {
+    use std::os::windows::io::AsHandle;
+    std::io::stderr()
+        .as_handle()
+        .try_clone_to_owned()
+        .map(std::fs::File::from)
+}
+
 /// See [`crate::end_as_stopped`] on Windows: the code `TerminateProcess` gave this process before it heard stop events (1, as
 /// `winproc::terminate` ends a process), or 0 when the session's end was the request.
 pub(crate) fn end_as_stopped() -> ! {

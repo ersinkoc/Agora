@@ -242,6 +242,7 @@ pub(crate) fn out_line(text: &str) -> bool {
 
 /// [`out_line`] for stderr.
 pub(crate) fn err_line(text: &str) -> bool {
+    agora_platform::before_log_error();
     put(&mut std::io::stderr().lock(), text, b"\n")
 }
 
@@ -582,8 +583,9 @@ pub(crate) fn private_home(dir: &std::path::Path) {
 /// A node or hub starts: its log's lines carry their time from here on, and the first says which release starts and when, for what
 /// follows it in the log without a time of its own (the start's sentences for a person, an agent's own error output). Operational log,
 /// not UI text; on a terminal there is neither.
-pub(crate) fn service_log(role: &str) {
+pub(crate) fn service_log(role: &str) -> Option<agora_platform::LogWriter> {
     agora_platform::time_log_lines();
+    let writer = agora_platform::start_log_writer();
     if !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
         agora_node::log_line!(
             "{role} starts: release {}, process {}",
@@ -591,6 +593,7 @@ pub(crate) fn service_log(role: &str) {
             std::process::id()
         );
     }
+    writer
 }
 
 /// Options shared by the subcommands, plus leftover positional arguments.
@@ -1908,12 +1911,14 @@ fn node_stop_watch(up: Arc<AtomicBool>, tx: std::sync::mpsc::Sender<()>) -> Opti
                     agora_platform::end_as_stopped();
                 }
                 let _ = tx.send(());
-                std::thread::sleep(NODE_STOP_DEADLINE);
-                // Operational log, not UI text. Never a panic (a closed or hung-up stderr): the end below must come.
-                agora_platform::log_line(format_args!(
-                    "node: not stopped {} s after the stop request; ending now",
+                let deadline = std::time::Instant::now() + NODE_STOP_DEADLINE;
+                std::thread::sleep(NODE_STOP_DEADLINE - Duration::from_millis(200));
+                // Leave the writer the last 200 ms. A stuck disk can lose this line but must never delay the stop.
+                agora_platform::log_deadline(format_args!(
+                    "node: still stopping near the {} s deadline",
                     NODE_STOP_DEADLINE.as_secs()
                 ));
+                std::thread::sleep(deadline.saturating_duration_since(std::time::Instant::now()));
                 agora_platform::end_as_stopped();
             }
         })
@@ -1933,7 +1938,7 @@ pub(crate) fn raise_open_files(who: &str) {
 }
 
 fn node_run(say: &Say, o: &Opts) -> ExitCode {
-    service_log("node");
+    let log = service_log("node");
     // ADR-0160: the node's terminal starts go through `agora start-step` (this program's own image), never a fork of the node.
     agora_platform::start_terminals_through_step();
     raise_open_files("node");
@@ -2244,6 +2249,7 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
         if let Some(u) = uplink {
             u.end(LINK_END_WAIT);
         }
+        drop(log);
         std::process::exit(agora_node::updates::EXIT_UPDATE);
     }
     let _ = watching;
@@ -2253,6 +2259,7 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     if let Some(u) = uplink {
         u.end(LINK_END_WAIT);
     }
+    drop(log);
     agora_platform::end_as_stopped()
 }
 

@@ -33,6 +33,8 @@ mod hook_acl;
 #[cfg(any(windows, test))]
 mod hook_grant_record;
 mod listeners;
+mod log_writer;
+pub use log_writer::{before_log_error, log_deadline, start_log_writer, LogWriter};
 #[cfg(not(unix))]
 mod nohold;
 #[cfg(not(windows))]
@@ -6607,12 +6609,16 @@ pub fn shutdown_notice_available() -> Option<bool> {
 /// Writes one line to this process's log (stderr); a log that takes none is no error. The line is put together first and goes in one
 /// write: stderr is not buffered, so each part of a formatted line was a write of its own, each waited for a slow disk, and the lock
 /// on stderr was held over all of them, with every other thread that had a line to say behind it (t-13529). A service's line starts
-/// with its time ([`time_log_lines`]).
+/// with its time ([`time_log_lines`]). With [`start_log_writer`] the caller only offers it to a bounded queue.
 pub fn log_line(line: std::fmt::Arguments<'_>) {
+    log_writer::write(formatted_line(line));
+}
+
+fn formatted_line(line: std::fmt::Arguments<'_>) -> String {
     let at = LOG_TIMES
         .load(std::sync::atomic::Ordering::Relaxed)
         .then(std::time::SystemTime::now);
-    write_line(&mut io::stderr(), at, line);
+    format_at(at, line)
 }
 
 static LOG_TIMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -6660,15 +6666,11 @@ fn names_stream(value: &str, dev: u64, ino: u64) -> bool {
         .is_some_and(|(d, i)| d.parse() == Ok(dev) && i.parse() == Ok(ino))
 }
 
-fn write_line(
-    to: &mut impl io::Write,
-    at: Option<std::time::SystemTime>,
-    line: std::fmt::Arguments<'_>,
-) {
+fn format_at(at: Option<std::time::SystemTime>, line: std::fmt::Arguments<'_>) -> String {
     let mut text = at.map_or_else(String::new, |at| log_time(at) + " ");
     let _ = std::fmt::Write::write_fmt(&mut text, line);
     text.push('\n');
-    let _ = to.write_all(text.as_bytes());
+    text
 }
 
 /// A log line's moment, `2026-12-24T06:52:03Z`: UTC, so the logs of two machines can be laid side by side. It is the machine's clock,
@@ -10627,15 +10629,16 @@ mod log_line_tests {
             }
         }
         let mut to = Writes::default();
-        super::write_line(
-            &mut to,
+        let line = super::format_at(
             None,
             format_args!("node refused: {} {} {:?}", "n1", 7, ["x", "y"]),
         );
+        assert!(super::log_writer::write_line(&mut to, &line).is_ok());
         assert_eq!(to.0, [b"node refused: n1 7 [\"x\", \"y\"]\n".to_vec()]);
         // With its time it is still one write.
         let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(951_868_799);
-        super::write_line(&mut to, Some(at), format_args!("node silent: {}", "n1"));
+        let line = super::format_at(Some(at), format_args!("node silent: {}", "n1"));
+        assert!(super::log_writer::write_line(&mut to, &line).is_ok());
         assert_eq!(
             to.0[1..],
             [b"2000-02-29T23:59:59Z node silent: n1\n".to_vec()]
