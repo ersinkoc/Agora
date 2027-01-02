@@ -472,13 +472,30 @@ fn a_killed_nodes_job_leaves_no_session_of_its_own() {
     let runs = agora_platform::process_still_running;
 
     // A second node on this home is refused, and ends nothing of the first one's job.
-    let second = Command::new(AGORA)
-        .args(["node", "run", "--project"])
-        .arg(rig.dir.join("demo"))
-        .env("AGORA_HOME", rig.dir.join("home"))
-        .output()
-        .unwrap();
-    assert!(!second.status.success());
+    // It names `agora down` for this home's own service only: for a folder asked for by name that command stops nothing.
+    let data = rig.dir.join("home/data");
+    let socket = rig.dir.join("home/other.sock");
+    for (named, says_down) in [
+        (None, true),
+        (Some(("--data", &data)), false),
+        (Some(("--socket", &socket)), false),
+    ] {
+        let mut second = Command::new(AGORA);
+        second.args(["node", "run", "--project"]);
+        second.arg(rig.dir.join("demo"));
+        if let Some((word, path)) = named {
+            second.arg(word).arg(path);
+        }
+        let second = second
+            .env("AGORA_HOME", rig.dir.join("home"))
+            .env("AGORA_LANG", "en")
+            .output()
+            .unwrap();
+        assert!(!second.status.success());
+        let said = String::from_utf8_lossy(&second.stderr);
+        assert!(said.contains("already runs on the data folder"), "{said}");
+        assert_eq!(said.contains("`agora down`"), says_down, "{said}");
+    }
     assert!(
         runs(&apart) && supervisors.iter().all(runs),
         "touched beside its node"

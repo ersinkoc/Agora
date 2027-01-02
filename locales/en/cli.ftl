@@ -703,7 +703,10 @@ cli-devices-ready-command = After comparing the fingerprints above with the ones
   { $command }
 cli-devices-unmatched = No device your Agora lists has the fingerprint { $fingerprint }; it was not trusted.
 cli-devices-not-enrolled = This machine is not enrolled with an Agora. Run "agora wing enroll" first.
-cli-node-in-use = Another local service already runs on the data folder { $dir } (or on its control socket). Nothing was read or changed. Stop that local service first, or use another data folder.
+cli-node-in-use = Another local service already runs on the data folder { $dir } (or on its control socket). Nothing was read or changed. { $here ->
+    [yes] Stop it with `agora down`, or use another data folder.
+   *[no] Stop that local service first, or use another data folder.
+}
 cli-link-busy = The link folder { $dir } is held by another Agora command that has not finished in time (stopped, or not answering). Nothing was read from it. End that command, then try again.
 cli-link-unreadable = The link folder { $dir } could not be read ({ $reason }). Nothing was read from it.
 cli-storage-full = The folder { $dir } cannot take new data: its disk has no space left. Free some space on that disk, then start again. Agents that are running go on.

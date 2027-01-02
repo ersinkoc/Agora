@@ -398,7 +398,7 @@ doctor-agent-outside-path = { $detail } ({ $from ->
         [registry] herkese açık ajan listesinden, denenmedi
         [update] yerleşik, güncellenmiş ekran kurallarıyla
        *[folder] tanımlar klasöründen
-    }): `{ $program }` programı Agora'nın PATH dışında kalan `{ $folder }` klasöründe. { $os ->
+    }): `{ $program }` programı `{ $folder }` klasöründe; burası Agora'nın PATH'inde değil. { $os ->
         [windows] Windows oturumunu kapatıp tekrar açın veya Agora'yı `{ $program }` programının çalıştığı bir terminalden yeniden başlatın.
        *[other] Agora'yı `{ $program }` programının çalıştığı bir terminalden yeniden başlatın (`agora down`, sonra `agora`). Agora oturum açtığınızda başlıyorsa orada önce `agora service install` komutunu çalıştırın.
     }
@@ -635,7 +635,10 @@ cli-devices-ready-command = Yukarıdaki parmak izlerini her cihazın gösterdiğ
   { $command }
 cli-devices-unmatched = Agora'nın listelediği hiçbir cihazın parmak izi { $fingerprint } değil; güvenilmedi.
 cli-devices-not-enrolled = Bu makine bir Agora'ya kayıtlı değil. Önce "agora wing enroll" çalıştırın.
-cli-node-in-use = { $dir } veri klasöründe (ya da onun denetim soketinde) zaten başka bir yerel hizmet çalışıyor. Hiçbir şey okunmadı ya da değiştirilmedi. Önce o yerel hizmeti durdurun ya da başka bir veri klasörü kullanın.
+cli-node-in-use = { $dir } veri klasöründe (ya da onun denetim soketinde) zaten başka bir yerel hizmet çalışıyor. Hiçbir şey okunmadı ya da değiştirilmedi. { $here ->
+    [yes] Önce `agora down` ile durdurun ya da başka bir veri klasörü kullanın.
+   *[no] Önce o yerel hizmeti durdurun ya da başka bir veri klasörü kullanın.
+}
 cli-link-busy = { $dir } bağlantı klasörü, zamanında bitmeyen başka bir Agora komutunun elinde (durdurulmuş ya da yanıt vermiyor). Ondan hiçbir şey okunmadı. O komutu sonlandırıp yeniden deneyin.
 cli-link-unreadable = { $dir } bağlantı klasörü okunamadı ({ $reason }). Ondan hiçbir şey okunmadı.
 cli-storage-full = { $dir } klasörüne yeni veri yazılamıyor: diskinde boş yer kalmadı. O diskte yer açın, sonra yeniden başlatın. Çalışan ajanlar çalışmaya devam eder.

@@ -2051,9 +2051,18 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
         Ok(n) => n,
         // Audit F2040: another node holds this data folder (or its control socket); nothing was read or written.
         Err(agora_node::daemon::NodeError::Io(e)) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            // `agora down` stops the service of this home, so it is named only when no other folder or socket was asked for.
+            let here = if o.data.is_none() && o.socket.is_none() {
+                "yes"
+            } else {
+                "no"
+            };
             say.err(
                 key!("cli-node-in-use"),
-                &[("dir", cfg.data_dir.display().to_string().into())],
+                &[
+                    ("dir", cfg.data_dir.display().to_string().into()),
+                    ("here", here.into()),
+                ],
             );
             return ExitCode::from(1);
         }

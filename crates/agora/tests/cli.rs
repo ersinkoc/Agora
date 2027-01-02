@@ -3022,3 +3022,42 @@ fn untrust_names_a_trust_file_that_cannot_be_read_in_the_languages_own_words() {
     );
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// A project folder that is not there stops nothing: the node starts, and names it once.
+#[test]
+fn a_node_starts_without_a_missing_project_folder_and_names_it_once() {
+    for (lang, words) in [("en", "The project folder"), ("tr", "proje klasörü")] {
+        let s = setup(&format!("missing-project-{lang}"));
+        let gone = s.home.join("gone-project");
+        let log = s.home.join("node-stderr");
+        let mut node = NodeProc(
+            Command::new(AGORA)
+                .args(["node", "run", "--project"])
+                .arg(&gone)
+                .env("AGORA_HOME", &s.home)
+                .env("AGORA_LANG", lang)
+                .envs(login_stand_in::env())
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(std::fs::File::create(&log).unwrap())
+                .spawn()
+                .unwrap(),
+        );
+        let said = || String::from_utf8_lossy(&std::fs::read(&log).unwrap()).into_owned();
+        // The sentence for the person; the log has a line of its own about the folder.
+        let named = || {
+            said()
+                .lines()
+                .filter(|l| l.contains("gone-project") && l.contains(words))
+                .count()
+        };
+        let until = Instant::now() + Duration::from_secs(60);
+        while named() == 0 {
+            assert!(Instant::now() < until, "{}", said());
+            assert!(node.0.try_wait().unwrap().is_none(), "{}", said());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(cli(&s, &["agent", "list"]).0 == 0, "{}", said());
+        assert_eq!(named(), 1, "{}", said());
+    }
+}
