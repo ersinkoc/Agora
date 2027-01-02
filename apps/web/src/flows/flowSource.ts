@@ -15,6 +15,10 @@ export type FlowState = 'enabled' | 'stopped' | 'budget_spent' | 'expired' | 're
 export type MachineFlowChoice = 'off' | 'give' | 'give_and_check';
 
 export interface FlowMachine {
+  /** The machine reported its capabilities but does not support flows. */
+  unsupported?: true;
+  /** Online, but still waiting for the list of supported actions after reconnecting. */
+  awaiting?: true;
   id: string;
   name: string;
   choice: MachineFlowChoice;

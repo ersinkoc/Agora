@@ -555,6 +555,29 @@ describe('a flow on the board (t-6005)', () => {
     expect([...host.querySelectorAll('[data-flow-machine]')].map((m) => m.getAttribute('data-flow-machine'))).toEqual(['give_and_check', 'give', 'off']);
   });
 
+  it.each(['en', 'tr'])('gives the next step for the available machines in %s', lang => {
+    setLanguage(lang);
+    const base = fixedFlowSource('p', AT);
+    const m = { id: 'win', name: 'Work', online: true, choice: 'off' as const };
+    const show = (machines: ReturnType<FlowSource['machines']>, extra: Partial<FlowSource> = {}) => {
+      mount({ ...base, flow: () => undefined, machines: () => machines, ...extra }, <FlowPage board={board} />);
+      const words = host.querySelector('[data-flow-page]')?.textContent ?? '';
+      expect(words).not.toContain('flow =');
+      host.remove();
+      return words;
+    };
+    expect(show([])).toContain(t('flow-none-machine'));
+    expect(show([{ ...m, online: false }])).toContain(t('flow-none-offline'));
+    expect(show([{ ...m, unsupported: true }])).toContain(t('flow-none-upgrade'));
+    expect(show([m], { away: true })).toContain(t('link-offline'));
+    expect(show([{ ...m, awaiting: true }])).toContain(t('flow-none-waiting'));
+    expect(show([m])).toContain(t('flow-none-allow'));
+    expect(show([m, { ...m, id: 'other', choice: 'give' }])).toContain(t('flow-none-owner'));
+    expect(show([m], { owner: () => false, enable: undefined })).toContain(t('flow-none-member'));
+    expect(show([m], { enable: undefined })).toContain(t('flow-none-sign'));
+    expect(show([m], { offered: () => false })).toBe('');
+  });
+
   it('says there is no flow yet', () => {
     mount(fixedFlowSource('other', AT), <FlowPage board={board} />);
     expect(host.querySelector('[data-flow-page]')!.getAttribute('data-flow-page')).toBe('none');

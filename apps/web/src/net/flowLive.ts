@@ -281,7 +281,10 @@ export function liveFlowSource<A extends FlowAgent>(o: LiveFlowInputs<A>): FlowS
       const ids = writer ? [writer] : [...new Set(boardOf(key)?.folders.map((f) => f.nodeId) ?? [])];
       return ids.flatMap((id) => {
         const m = o.machines.find((x) => x.id === id);
-        return m ? [{ id, name: m.name, online: m.online, os: m.os, choice: machineFlowChoice(m.capabilities), ...(o.owner && refuses(id, o.device?.id) ? { untrusted: true as const } : {}) }] : [];
+        return m ? [{ id, name: m.name, online: m.online, os: m.os, choice: machineFlowChoice(m.capabilities),
+            ...(m.capabilities ? (!m.capabilities.includes(FLOW_CAPABILITY) ? { unsupported: true as const } : {})
+              : m.online ? { awaiting: true as const } : {}),
+            ...(o.owner && refuses(id, o.device?.id) ? { untrusted: true as const } : {}) }] : [];
       });
     },
     owner: () => o.owner,

@@ -213,8 +213,10 @@ describe('the live flow source (t-6005 S5b)', () => {
     expect(src.offered('p2')).toBe(false);
     expect(liveFlowSource(inputs({ hubCapabilities: ['flow.v1'] })).offered('p2')).toBe(true);
     expect(liveFlowSource(inputs({ machines: [{ id: 'alpha', name: 'Laptop', online: true }] })).offered(alpha)).toBe(false);
+    const reconnecting = liveFlowSource(inputs({ machines: [{ id: 'alpha', name: 'Laptop', online: true }] }));
+    expect(reconnecting.machines('p2')[0]).toMatchObject({ online: true, awaiting: true });
     expect(src.machines(alpha)).toEqual([{ id: 'alpha', name: 'Laptop', online: true, os: 'macos', choice: 'give' }]);
-    expect(src.machines('p2')).toEqual([{ id: 'alpha', name: 'Laptop', online: true, os: 'macos', choice: 'give' }, { id: 'beta', name: 'Server', online: true, choice: 'off' }]);
+    expect(src.machines('p2')).toEqual([{ id: 'alpha', name: 'Laptop', online: true, os: 'macos', choice: 'give' }, { id: 'beta', name: 'Server', online: true, choice: 'off', unsupported: true }]);
   });
 
   it('offers the Review switch for a shared board only, where the hub answers it (t-6479)', async () => {

@@ -80,8 +80,9 @@ agent does that part, because a check runs with the agent the flow gave the work
 
 ## The Flow page (frames 3, 3b)
 
-- **None:** one drawing, **No flow yet**, a sentence on what a flow does, and **Set up a flow…** for the owner with a device key; anyone
-  else reads that only the owner sets one up and that each machine allows it in its own settings.
+- **None:** **No flow yet** explains what a flow does. The owner with a signing device keeps **Set up a flow…**.
+  The next step depends on the project's machines. Add a folder, reconnect a machine, update an older one or open
+  **Manage** beside an online machine to give it permission. When ready, choose a template. Other members are directed to the owner.
 - **In force:** the name and state, "Set up by *you* on *this Mac* at *time* · until *time*", **Change…** (Set up, starting from this
   flow) and **Stop flow**; the limits (tasks taken and checks this hour as meters, from the writer's count when it says one; steps a task as its maximum;
   once the flow stopped or ended, no checks this hour, t-6579);

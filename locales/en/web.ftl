@@ -6039,8 +6039,14 @@ flow-part-agent = { $agent } only
 flow-part-unbound = Nobody yet
 flow-none-title = No flow yet
 flow-none-line = A flow moves tasks through the steps you choose. For example, it can assign a developer, run tests and ask for a review.
-flow-none-owner = Each machine also enables flow work in its policy file (flow = give or flow = give_and_check).
-flow-none-member = Only the project’s owner sets one up. Each machine also enables flow work in its policy file (flow = give or flow = give_and_check).
+flow-none-owner = Choose “{ flow-setup-open }” to pick a template and decide who does each part.
+flow-none-member = Ask the project owner to set up a flow.
+flow-none-machine = Add a project folder on a machine that can run flows.
+flow-none-offline = Reconnect a machine in this project to check its flow permission.
+flow-none-upgrade = Update a machine in this project to a version that supports flows.
+flow-none-sign = Open this project on a device you can use to sign a flow.
+flow-none-allow = Choose “{ shell-machine-manage }” beside an online machine. “{ machine-flow-title }” shows the command to run on that machine to receive tasks or to receive tasks and run checks.
+flow-none-waiting = Waiting for a machine in this project to report its flow permission.
 flow-set-up-by-you = Set up by you on { $device } at { $time }
 flow-set-up-by-owner = Set up by the owner on { $device } at { $time }
 flow-steps-title = The steps

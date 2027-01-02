@@ -139,8 +139,19 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
     ? <SetupFlowButton source={source} flowKey={key} draft="beside" slot={addSlot} fallbackFocus={fallbackFocus} label={t('flow-add-open')} /> : undefined;
   // The draft of a first flow stays where it is when a flow comes into force meanwhile: it says so itself, and its words are kept.
   if (!flow || flow.state === 'replaced' || draft === 'first') {
+    const online = machines.filter(m => m.online !== false);
+    const next = source.away ? 'link-offline'
+      : !owner ? 'flow-none-member'
+      : !machines.length ? 'flow-none-machine'
+      : lastKnown === 'reconnecting' ? 'flow-none-waiting'
+      : !online.length || lastKnown ? 'flow-none-offline'
+      : online.every(m => m.awaiting || m.unsupported) && online.some(m => m.awaiting) ? 'flow-none-waiting'
+      : online.every(m => m.unsupported) ? 'flow-none-upgrade'
+      : !source.enable ? 'flow-none-sign'
+      : online.some(m => !m.unsupported && m.choice !== 'off') ? 'flow-none-owner'
+      : 'flow-none-allow';
     return <><div ref={content} tabIndex={-1} className="grid gap-3" data-flow-page="none">
-      <EmptyState icon="flow" title={t('flow-none-title')} line={<>{t('flow-none-line')}<br /><span className="text-caption">{t(owner ? 'flow-none-owner' : 'flow-none-member')}</span></>}
+      <EmptyState icon="flow" title={t('flow-none-title')} line={<>{t('flow-none-line')}<br /><span className="text-caption">{t(next)}</span></>}
         action={source.enable ? <SetupFlowButton source={source} flowKey={key} draft="first" current={flow?.state === 'replaced' ? undefined : flow} fallbackFocus={fallbackFocus} label={t('flow-setup-open')} variant="primary" size="md" /> : undefined} />
       {machineList}
     </div>{beside}</>;

@@ -5601,8 +5601,14 @@ flow-part-agent = yalnızca { $agent }
 flow-part-unbound = Henüz kimse
 flow-none-title = Henüz akış yok
 flow-none-line = Akış, görevleri seçtiğiniz adımlara göre ilerletir. Örneğin bir geliştiriciye görev verebilir, testleri çalıştırabilir ve inceleme isteyebilir.
-flow-none-owner = Her makine akış çalışmasını kendi politika dosyasında açar (flow = give veya flow = give_and_check).
-flow-none-member = Akışı yalnızca projenin sahibi kurar. Her makine akış çalışmasını kendi politika dosyasında açar (flow = give veya flow = give_and_check).
+flow-none-owner = “{ flow-setup-open }” ile bir şablon seçin ve her adımı kimin üstleneceğini belirleyin.
+flow-none-member = Proje sahibinden bir akış kurmasını isteyin.
+flow-none-machine = Akış çalıştırabilen bir makinede proje klasörü ekleyin.
+flow-none-offline = Akış iznini görmek için bu projedeki bir makineyi yeniden bağlayın.
+flow-none-upgrade = Bu projedeki bir makineyi akışları destekleyen bir sürüme güncelleyin.
+flow-none-sign = Projeyi akış imzalayabileceğiniz bir cihazda açın.
+flow-none-allow = Çevrimiçi bir makinenin yanındaki “{ shell-machine-manage }” düğmesine basın. “{ machine-flow-title }” bölümünde görev almak veya görev alıp denetim çalıştırmak için o makinede çalıştırılacak komutu görebilirsiniz.
+flow-none-waiting = Bu projedeki bir makinenin akış iznini bildirmesi bekleniyor.
 flow-set-up-by-you = { $device } üzerinde { $time } saatinde sizin tarafınızdan kuruldu
 flow-set-up-by-owner = { $device } üzerinde { $time } saatinde sahibi tarafından kuruldu
 flow-steps-title = Adımlar
