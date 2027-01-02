@@ -136,7 +136,8 @@ colour: it can take a prompt, and nothing that goes by the state changes. Read f
 figure that stands 25 s counts as two, since a machine says at once what crossed the line. A program that waits (a download, a sleep, a
 server at rest) uses nothing and reads as plain Idle; so does an agent without a figure, one on a machine that says nothing for two
 minutes, and every agent in a window just opened, until its next figure. It is not told of as finished and idle while it lasts, for
-ten minutes at most, and in the Office it is not stalled.
+ten minutes at most. In the Office it is not stalled and not on a break: it stays at its desk, and the counts keep it under idle. A board
+card too narrow for the longer word and the machine's name says "In background".
 
 **Quiet.** A working ring turns only while the agent gives signs of it: an answer, a change of its activity line or its state, or its
 programs use the processor. After two minutes without one the ring stands still in six pieces; the state stays Working. Where its machine

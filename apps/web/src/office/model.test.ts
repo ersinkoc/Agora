@@ -3,8 +3,9 @@ import { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { boards, fromSnapshot } from '../net/view';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel, MessageModel } from '../net/view';
-import { agentDoing, stateDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, campusTagged, mapLabelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stalled, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
+import { agentDoing, onBreak, stateDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, campusTagged, mapLabelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stalled, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
 import { campusOverview } from './overview';
+import { findPlaces, officePlaces } from './directory';
 
 const machine = (id: string, name = id, online = true): MachineModel =>
   ({ id, name, online, os: 'linux', agentsRunning: 0, lastSeenMs: 1 });
@@ -156,7 +157,7 @@ describe('what a place and a desk say', () => {
     expect(buildingCounts(building)).toEqual({ needsYou: 1, working: 1, idle: 1, finished: 0, total: 3 });
   });
 
-  // Round 6 close audit gap 4: "idle" on a building's or floor's tag is the Campus's idle (`onBreak`: idle with no task in progress).
+  // Round 6 close audit gap 4: "idle" on a building's or floor's tag is the Campus's idle (`countsIdle`).
   // A finished agent is counted as finished, never as idle, and an idle agent that holds a task is stalled, not idle.
   it('counts idle as the Campus does: finished agents and agents idle with a task are not idle', () => {
     const laptop = { id: 'laptop', name: 'Laptop', online: true, floors: [{ id: 'f', name: 'f', tasks: [], agents: [
@@ -166,6 +167,17 @@ describe('what a place and a desk say', () => {
     const counts = buildingCounts(laptop);
     expect(counts).toEqual({ needsYou: 0, working: 1, idle: 1, finished: 2, total: 5 });
     expect(counts.idle).toBe(campusOverview([laptop], [], [], new Map()).idle);
+  });
+
+  // t-19511: its figure stays at its desk, and every count still has it, with a task in hand too.
+  it('keeps an idle agent whose programs still work at its desk, and counts it as idle', () => {
+    const busy = { ...someone('idle'), id: 'busy', background: true as const }, held = { ...busy, id: 'held', assigned: true, held: 1 };
+    const laptop = { id: 'laptop', name: 'Laptop', online: true, floors: [{ id: 'f', name: 'f', tasks: [], agents: [busy, held, { ...someone('idle'), id: 'free' }] }] };
+    expect([busy, held].map((agent) => onBreak(agent, true))).toEqual([false, false]);
+    expect(buildingCounts(laptop)).toEqual({ needsYou: 0, working: 0, idle: 3, finished: 0, total: 3 });
+    const campus = campusOverview([laptop], [], [], new Map());
+    expect([campus.idle, campus.stalled.length]).toEqual([3, 0]);
+    expect(findPlaces(officePlaces([laptop]), '', 'garden').map((place) => place.name)).toHaveLength(1);
   });
 
   it('names the projects a machine holds, with the agents on each, and leaves workspaces out', () => {

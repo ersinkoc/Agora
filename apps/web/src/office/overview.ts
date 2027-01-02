@@ -1,6 +1,6 @@
 import type { BoardModel, MessageModel } from '../net/view';
 import { foldProjectId } from '../terminal/typingGrant';
-import { agentDoing, officeMessageKey, onBreak, stalled, type OfficeActivity, type OfficeBuilding, type OfficeSelection } from './model';
+import { agentDoing, countsIdle, officeMessageKey, stalled, type OfficeActivity, type OfficeBuilding, type OfficeSelection } from './model';
 
 export function campusProjects(buildings: readonly OfficeBuilding[], boards: readonly BoardModel[]) {
   const projects = new Map(boards.map((board) => [foldProjectId(board.projectId), {
@@ -62,7 +62,7 @@ export function campusOverview(
             name: agent.name, machine: building.name, floor: floor.name, task: agentDoing(agent, floor.tasks) });
         }
         if (agent.state === 'working') working++;
-        if (onBreak(agent, true)) idle++;
+        if (countsIdle(agent)) idle++;
       }
     }
   }

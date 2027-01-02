@@ -11,10 +11,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A download started while a late part loads stops that part in WebKit** (t-19508, agent-69, Linux, 2027-01-02). The same with a link the
   server answers with 204. The Office's place then says "This part could not be loaded" and its button brings it; it could ask once more itself.
 
-- **In the Office an agent whose programs still work rests in the garden** (t-19505, by reading, 2027-01-02). Its label says "Idle · background"
-  and it is not stalled, but its figure walks to the garden and the search counts it as on a break (`onBreak`, `PlaceSearch`). With a line
-  in `onBreak` as in `stalled()` it would stand at its desk, and the building's count of idle agents would lose it: look at the picture first.
-
 - **A device the machine limits to one project cannot be walked in a browser** (t-19506, agent-169, 2027-01-02). The two-guest walks
   (t-19136) covered a member and a viewer only. A limited device needs a second device of the owner that the machine trusts for some
   projects alone (a grant with directory or project limits, `Grants::directory_action`). No command and no step of the browser harness

@@ -72,6 +72,10 @@ button.project-faces { cursor: pointer; border-radius: var(--pill-in); }
 .board-card__title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; width: 100%; padding: 0; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text); font-size: var(--text-14); font-weight: 600; line-height: 1.36; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
 .board-who { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-width: 0; padding-top: var(--space-2); border-top: 1px solid var(--edge); font-size: var(--text-12); line-height: 1.3; }
 .board-who b { font-weight: 600; }
+/* "Idle · background" beside the machine's name needs a wide card; a narrow one says "In background" (t-19511). Measured on that line. */
+.board-who [data-holder-background] { container: holder / inline-size; }
+.board-who [data-word='tight'] { display: none; }
+@container holder (max-width: 18em) { .board-who [data-word='long'] { display: none; } .board-who [data-word='tight'] { display: inline; } }
 .kit-card.board-card--needs { border-color: var(--state-needs-you); }
 /* A finger's 44 px targets reach into the card's own padding, so the head stays one line tall. */
 @media (pointer: coarse) { .board-card__title { min-height: 2.75rem; } }

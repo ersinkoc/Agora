@@ -55,6 +55,7 @@ function TaskChips({ task, colours, onOpen }: { task: BoardCard; colours: Readon
   const needs = task.status === 'claimed' && task.ownerState === 'needs-you';
   // t-19180: as the agent's own row says it, so a holder whose machine is offline is not "Working".
   const held = task.status === 'claimed' && task.ownerState ? shownState({ ...task.ownerTile, state: task.ownerState }) : undefined;
+  const word = held && (held.short ?? held.word ?? t(`state-${held.state}`));
   return <div className="board-chips flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
     {task.owner && <div className="board-who" data-board-holder="">
       {task.ownerTile && task.status === 'claimed' ? <StateAvatar agent={task.ownerTile} /> : task.ownerAvatar ? <AgentAvatar agentId={task.ownerId} {...task.ownerAvatar} size="s" /> : <Icon name="terminal" className="size-3.5 shrink-0" />}
@@ -62,8 +63,11 @@ function TaskChips({ task, colours, onOpen }: { task: BoardCard; colours: Readon
         <span className="flex min-w-0 items-center gap-1"><b className="min-w-0 truncate" dir="auto" title={visible(task.owner)}>{plain(task.owner, OWNER_MAX)}</b>
           {/* ADR-0155 point 10: the holder's role in the project's team. */}
           <RoleBadge role={task.ownerRole} away={awayAs(roles, task.ownerId, task.ownerRole)} /></span>
-        <span className="flex min-w-0 items-center gap-1 text-muted">
-          {held && <span className={`kit-word flex-none kit-tone-${stateTone(held.state)}`} data-holder-state="">{held.short ?? held.word ?? t(`state-${held.state}`)}</span>}
+        <span className="flex min-w-0 items-center gap-1 text-muted" data-holder-background={held?.background ? '' : undefined}>
+          {held && <span className={`kit-word flex-none kit-tone-${stateTone(held.state)}`} data-holder-state="" title={held.background ? held.word : undefined}>{held.background
+            // t-19511: on a narrow card the word gives way to the machine's name; the sentence is its tooltip and what is read aloud.
+            ? <><span className="sr-only">{held.word}</span><span aria-hidden="true" data-word="long">{word}</span><span aria-hidden="true" data-word="tight">{t('state-idle-background-tight')}</span></>
+            : word}</span>}
           {task.machine && <span className="inline-flex min-w-0 items-center gap-1" title={visible(task.machine.name)}><MachineDot id={task.machine.id} colours={colours} /><span className="min-w-0 truncate" dir="auto">{plain(task.machine.name, OWNER_MAX)}</span></span>}
         </span>
       </span>

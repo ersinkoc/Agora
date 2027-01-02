@@ -428,7 +428,7 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
     const what = floor ? agentDoing(entry, floor.tasks, tiles.get(entry.id), max) : undefined;
     if (what) return what;
     // An agent with nothing to do is not at its desk: it takes a break in the garden (the desk the label stands on is empty).
-    if (onBreak(entry, true) && !entry.background) return t('office-on-break');
+    if (onBreak(entry, true)) return t('office-on-break');
     return undefined;
   };
   // Office round 5: a "Just now" row about an agent's state says what it does in it, its desk tag's line, while that state is still its own.

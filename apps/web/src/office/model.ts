@@ -143,8 +143,15 @@ export function officePlan(
   return buildings.sort(byName);
 }
 
+/** Rests in the garden: idle, no task in progress, and nothing it started still works (t-19511: that one stays at its desk). */
 export function onBreak(agent: OfficeAgent, online: boolean): boolean {
-  return online && agent.state === 'idle' && !agent.assigned;
+  return online && agent.state === 'idle' && !agent.assigned && !agent.background;
+}
+
+/** What the counts call idle, on an online machine: who is on a break, and who stays at its desk because its programs still work, with a
+ *  task in hand or without (t-19511). Only a stalled one is not. */
+export function countsIdle(agent: OfficeAgent): boolean {
+  return agent.state === 'idle' && !stalled(agent, true);
 }
 
 /** Audit round 4 Gap 17: work that stopped. An agent that is idle while it holds a task in progress (`assigned`: a claimed task on its
@@ -184,8 +191,8 @@ export function officeActivity(buildings: readonly OfficeBuilding[], messages: r
 export const taskColumns = ['open', 'claimed', 'review', 'done'] as const;
 
 /** How many agents need you, work, are idle and finished, for a label that says it at a glance. Round 6 close audit gap 4: idle
- *  means what the Campus counts, an agent on a break (`onBreak`: idle with no task in progress), so an agent idle with a task
- *  (stalled) and an unknown one are only in `total`. A tag is drawn for an online machine only, hence `onBreak(…, true)`. */
+ *  means what the Campus counts (`countsIdle`), so an agent idle with a task (stalled) and an unknown one are only in `total`. A tag is
+ *  drawn for an online machine only. */
 export interface StateCounts { needsYou: number; working: number; idle: number; finished: number; total: number }
 
 export function stateCounts(agents: readonly OfficeAgent[]): StateCounts {
@@ -194,7 +201,7 @@ export function stateCounts(agents: readonly OfficeAgent[]): StateCounts {
     if (agent.state === 'needs-you') counts.needsYou++;
     else if (agent.state === 'working') counts.working++;
     else if (agent.state === 'finished') counts.finished++;
-    else if (onBreak(agent, true)) counts.idle++;
+    else if (countsIdle(agent)) counts.idle++;
   }
   return counts;
 }

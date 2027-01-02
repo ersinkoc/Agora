@@ -49,6 +49,13 @@ describe("a board card's holder", () => {
     draw(held({ ownerTile: tile }));
     expect(said()).toBe('Working');
   });
+  it('says a narrow card the shortest word for an idle agent whose programs still work, and the sentence to a reader (t-19511)', () => {
+    const tile = { id: 'n/a', name: 'Ada', kind: 'claude', accent: '', machine: 'n', workspace: '/w', state: 'idle' as const, background: true as const, preview: '' };
+    draw(held({ ownerState: 'idle', ownerTile: tile }));
+    const word = host.querySelector('[data-holder-state]')!;
+    expect(word.getAttribute('title')).toBe('Idle · busy in the background');
+    expect([...word.children].map((e) => [e.getAttribute('aria-hidden'), e.textContent])).toEqual([[null, 'Idle · busy in the background'], ['true', 'Idle · background'], ['true', 'In background']]);
+  });
   it('opens from the card in one click, and the board makes way', () => {
     const { open, onNavigate } = draw(held());
     expect(cardOpen()?.getAttribute('title')).toBe(cardOpen()?.getAttribute('aria-label'));
