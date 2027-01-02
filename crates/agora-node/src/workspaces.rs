@@ -422,6 +422,21 @@ pub enum Use {
     Free { last_end_ms: Option<u64> },
 }
 
+/// A failed command can still leave the separate checks of build output available. A timeout or incomplete read cannot.
+struct CheckFailed {
+    reason: Reason,
+    answered: bool,
+}
+
+impl From<git::GitError> for CheckFailed {
+    fn from(e: git::GitError) -> Self {
+        Self {
+            reason: Reason::of_error(&e),
+            answered: matches!(e, git::GitError::Command { .. }),
+        }
+    }
+}
+
 /// Why a workspace stays ("workspace left behind"). [`Self::code`] is the stable word `agora workspaces` prints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
@@ -943,19 +958,24 @@ impl Workspaces {
 
     /// What removing it would lose, asked of git only once it is in place: work git tracks ([`git::keeps_work`]), then ignored files
     /// that are not build output or caches ([`Reason::Ignored`]).
-    fn work_of(&self, r: &Record) -> Result<Option<Keeps>, Reason> {
-        self.in_place(r)?;
-        let keeps =
-            git::keeps_work(&r.checkout, &r.links.work).map_err(|e| Reason::of_error(&e))?;
+    fn work_of(&self, r: &Record) -> Result<Option<Keeps>, CheckFailed> {
+        self.in_place(r).map_err(|reason| CheckFailed {
+            reason,
+            answered: false,
+        })?;
+        let keeps = git::keeps_work(&r.checkout, &r.links.work)?;
         if keeps.is_none() && !self.needed_of(r)?.is_empty() {
-            return Err(Reason::Ignored);
+            return Err(CheckFailed {
+                reason: Reason::Ignored,
+                answered: true,
+            });
         }
         Ok(keeps)
     }
 
     /// The ignored paths in `r` that would be lost ([`needed_ignored`]).
-    fn needed_of(&self, r: &Record) -> Result<Vec<String>, Reason> {
-        let entries = git::ignored_paths(&r.links.work).map_err(|e| Reason::of_error(&e))?;
+    fn needed_of(&self, r: &Record) -> Result<Vec<String>, git::GitError> {
+        let entries = git::ignored_paths(&r.links.work)?;
         Ok(needed_ignored(&r.links.work, &entries))
     }
 
@@ -1016,7 +1036,14 @@ impl Workspaces {
                     } else if Self::missing(&r) {
                         State::LeftBehind(Reason::Moved)
                     } else {
-                        decide(used, self.work_of(&r), from, now_ms, grace, by_node)
+                        decide(
+                            used,
+                            self.work_of(&r).map_err(|e| e.reason),
+                            from,
+                            now_ms,
+                            grace,
+                            by_node,
+                        )
                     };
                     (state, Some(from))
                 }
@@ -1155,14 +1182,21 @@ impl Workspaces {
                 })));
                 continue;
             }
+            let check = self.work_of(&r);
+            let answered = check.as_ref().is_err_and(|e| e.answered);
             let state = decide(
                 used,
-                self.work_of(&r),
+                check.map_err(|e| e.reason),
                 from,
                 now_ms,
                 settings.grace_ms,
                 how.by_node,
             );
+            // A failed Git check does not authorize even a build-output pass. Do not ask the same drive for its size.
+            if state == State::LeftBehind(Reason::GitFailed) && !(build_output_only && answered) {
+                out.push(outcome(Action::Kept(state)));
+                continue;
+            }
             if build_output_only {
                 let action = if how.dry_run {
                     match Self::build_output_names(&r.links.work, &settings.build_output) {
@@ -1209,7 +1243,13 @@ impl Workspaces {
                 }
                 other => Action::Kept(other),
             };
-            if how.by_node && !matches!(action, Action::Removed) && !how.dry_run {
+            if how.by_node
+                && !matches!(
+                    action,
+                    Action::Removed | Action::Kept(State::LeftBehind(Reason::GitFailed))
+                )
+                && !how.dry_run
+            {
                 self.measure(&r);
             }
             let needed = match action {
@@ -1258,7 +1298,7 @@ impl Workspaces {
         match self.work_of(r) {
             Ok(None) => {}
             Ok(Some(k)) => return Action::Kept(State::LeftBehind(Reason::of(&k))),
-            Err(reason) => return Action::Kept(State::LeftBehind(reason)),
+            Err(e) => return Action::Kept(State::LeftBehind(e.reason)),
         }
         // Held only to check it is at its place right before it goes (on Windows a held folder cannot be removed).
         match agora_platform::HeldFolder::open(&r.links.work) {
@@ -1291,6 +1331,7 @@ impl Workspaces {
             .map(|e| e.file_name())
             .collect();
         let mut names: Vec<String> = Vec::new();
+        let until = git::workspace_deadline();
         for (marker, name) in named {
             if names.iter().any(|x| x == name) || !spelled.iter().any(|s| s.as_os_str() == name) {
                 continue;
@@ -1300,7 +1341,9 @@ impl Workspaces {
             }) {
                 continue;
             }
-            if !real_dir(&work.join(name)) || !git::ignored_untracked(work, name).unwrap_or(false) {
+            if !real_dir(&work.join(name))
+                || !git::ignored_untracked_until(work, name, until).ok()?
+            {
                 continue;
             }
             names.push(name.to_string());

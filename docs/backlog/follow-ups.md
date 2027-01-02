@@ -208,9 +208,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the configured projects for the run. A separate idea to measure, not implemented, is a grace period after the last folder that answers
   while retaining the outer 40 s and waiting it all when none answered. Ten seconds is only a proposed grace; check cold Windows starts
   before choosing one. This idea changes no late-registration rule and is not part of t-18818's patch.
-- **A clean-up of workspaces can still be held by a drive that goes away inside it** (t-15568, by reading). `workspaces.rs` asks whether
-  the workspace's repository answers, then asks Git about it on the same thread; a drive that goes away between the two holds that one
-  clean-up (the node's own pass until the drive is back). Nothing is removed by it.
+- **A drive can still hold a workspace clean-up inside a system call** (t-15568, t-19077). After the folder probe, each Git check
+  has 120 s. A timeout or a read warning even on a successful status keeps the workspace. On macOS a stalled status with a shorter
+  test limit left the first workspace in place and the pass removed the second. The limit cannot interrupt a direct file read such
+  as checking a worktree's links, or a removal already in progress. Neither was seen to hang.
+  Even a harmless warning that persists, such as an unreadable global excludes file, can keep every workspace on every pass.
 - **What the check of a folder made again does not see** (t-13863, `folder_place.rs`). A folder made again within the first moments of a run,
   before its numbers are kept; a file system that keeps no time of making and gives the old file number again; an ended agent whose row
   stands on the same path as a running one of the new project (both rows name the folder by its path, so its files are shown for both);

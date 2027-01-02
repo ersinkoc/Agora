@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 
 use agora_core::{ProjectId, Worktree, WorktreeError};
 
@@ -215,18 +216,22 @@ enum Filters {
 }
 
 impl Filters {
-    fn of(dir: &Path, pinned: &Pin, until: Option<std::time::Instant>) -> Self {
+    fn query(dir: &Path, pinned: &Pin) -> GitCommand {
         let mut command = plain_hardened(dir, pinned.clone());
-        let out = command
-            .args([
-                "config",
-                "--show-scope",
-                "--name-only",
-                "-z",
-                "--get-regexp",
-                r"^filter\..*\.(clean|smudge|process)$",
-            ])
-            .output_until(until);
+        command.args([
+            "config",
+            "--show-scope",
+            "--name-only",
+            "-z",
+            "--get-regexp",
+            r"^filter\..*\.(clean|smudge|process)$",
+        ]);
+        command
+    }
+
+    fn of(dir: &Path, pinned: &Pin, until: Option<std::time::Instant>) -> Self {
+        let out = Self::query(dir, pinned).output_until(until);
+
         match out {
             Ok(o) => Self::from_answer(o.status.code(), &o.stdout),
             Err(_) => Self::Refuse,
@@ -898,12 +903,26 @@ fn with_work_tree_links<T>(
     until: Option<std::time::Instant>,
     f: impl FnOnce() -> Result<T, GitError>,
 ) -> Result<T, GitError> {
+    checked_links(dir, LinkRead::Ordinary(until), f)
+}
+
+#[derive(Clone, Copy)]
+enum LinkRead {
+    Ordinary(Option<Instant>),
+    Cleanup(Instant),
+}
+
+fn checked_links<T>(
+    dir: &Path,
+    read: LinkRead,
+    f: impl FnOnce() -> Result<T, GitError>,
+) -> Result<T, GitError> {
     let pinned = pin(dir);
     verify_pin(&pinned, dir)?;
-    submodules_contained(dir, &pinned, until)?;
+    submodules_contained(dir, &pinned, read)?;
     let out = f();
     verify_pin(&pinned, dir)?;
-    submodules_contained(dir, &pinned, until)?;
+    submodules_contained(dir, &pinned, read)?;
     out
 }
 
@@ -925,7 +944,7 @@ fn gitlinks(
     dir: &Path,
     pinned: &Pin,
     admin: &Path,
-    until: Option<std::time::Instant>,
+    read: LinkRead,
 ) -> Result<Vec<String>, GitError> {
     use std::hash::BuildHasher;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -942,7 +961,7 @@ fn gitlinks(
         Err(_) => None,
     };
     let Some((bytes, data)) = index.zip(trusted_alternates::data_dir()) else {
-        return list_gitlinks(dir, pinned, None, until);
+        return list_gitlinks(dir, pinned, None, read);
     };
     let digest = KEY.get_or_init(Default::default).hash_one(&bytes);
     let cached = GITLINKS
@@ -965,7 +984,7 @@ fn gitlinks(
     agora_platform::write_private(&copy.0, &bytes).map_err(|e| GitError::Io(e.to_string()))?;
     #[cfg(test)]
     around_listing(false);
-    let listed = list_gitlinks(dir, pinned, Some(&copy.0), until);
+    let listed = list_gitlinks(dir, pinned, Some(&copy.0), read);
     drop(copy);
     #[cfg(test)]
     around_listing(true);
@@ -1083,15 +1102,17 @@ fn list_gitlinks(
     dir: &Path,
     pinned: &Pin,
     copy: Option<&Path>,
-    until: Option<std::time::Instant>,
+    read: LinkRead,
 ) -> Result<Vec<String>, GitError> {
     let mut command = plain_hardened(dir, pinned.clone());
     if let Some(copy) = copy {
         command.command.env("GIT_INDEX_FILE", copy);
     }
-    let out = command
-        .args(["ls-files", "--stage", "-z", "--full-name", "--", ":/"])
-        .output_until(until)?;
+    command.args(["ls-files", "--stage", "-z", "--full-name", "--", ":/"]);
+    let out = match read {
+        LinkRead::Ordinary(until) => command.output_until(until)?,
+        LinkRead::Cleanup(until) => workspace_output(&mut command, until)?,
+    };
     if !out.status.success() {
         return Err(GitError::Command {
             args: "ls-files --stage".into(),
@@ -1123,18 +1144,14 @@ fn list_gitlinks(
 /// [`self_contained`] (no `commondir`, alternates or link at its refs, `HEAD`, `config` and the rest). A `.git` that is a link or
 /// anything else, or a name git would follow elsewhere, is a refusal. A submodule that is not checked out (no `.git`) is not looked at:
 /// git does not look either.
-fn submodules_contained(
-    dir: &Path,
-    pinned: &Pin,
-    until: Option<std::time::Instant>,
-) -> Result<(), GitError> {
+fn submodules_contained(dir: &Path, pinned: &Pin, read: LinkRead) -> Result<(), GitError> {
     let (admin, work) = match pinned {
         Pin::Dirs(admin, _, work, _) => (admin, work),
         Pin::Plain(git_dir, work, _, _) => (git_dir, work),
         Pin::Refused => return Err(GitError::NotARepository(dir.to_path_buf())),
         Pin::Moved => return Err(GitError::LinksMoved(dir.to_path_buf())),
     };
-    let links = gitlinks(dir, pinned, admin, until)?;
+    let links = gitlinks(dir, pinned, admin, read)?;
     if links.is_empty() {
         return Ok(());
     }
@@ -1778,36 +1795,61 @@ fn branch_exists(dir: &Path, branch: &str) -> Result<bool, GitError> {
 /// submodule unless forced ([`has_submodules`], what git itself refuses without `--force`), so it loses nothing.
 const SUBMODULE_COMMITS_ONLY: &str = "--ignore-submodules=dirty";
 
-fn is_dirty(worktree: &Path) -> Result<bool, GitError> {
-    Ok(
-        !git(worktree, &["status", "--porcelain", SUBMODULE_COMMITS_ONLY])?
-            .trim()
-            .is_empty(),
-    )
+fn is_dirty(worktree: &Path, until: Instant) -> Result<bool, GitError> {
+    Ok(!workspace_read(
+        until,
+        worktree,
+        &["status", "--porcelain", SUBMODULE_COMMITS_ONLY],
+    )?
+    .trim_ascii()
+    .is_empty())
 }
 
 /// Whether the index tells git not to look at a tracked file that may hold an edit: `assume-unchanged` (`git ls-files -v` shows its
 /// letter in lower case), or `skip-worktree` on a file that is on the disk (a sparse checkout leaves its files out, and a flag on a file
 /// that is not there hides nothing). `git status` and `git worktree remove` see neither, so what they call clean could lose an edit
 /// (evidence audit F3, T72). Any such file keeps the worktree.
-fn hides_changes(worktree: &Path) -> Result<bool, GitError> {
-    let listing = git(worktree, &["ls-files", "-v", "-z"])?;
-    Ok(listing.split('\0').any(|entry| {
-        let mut parts = entry.splitn(2, ' ');
-        match (parts.next(), parts.next()) {
-            (Some(tag), Some(path)) if tag.len() == 1 => {
-                tag.chars().all(|c| c.is_ascii_lowercase())
-                    || (tag == "S" && std::fs::symlink_metadata(worktree.join(path)).is_ok())
-            }
-            _ => false,
+fn hides_changes(worktree: &Path, until: Instant) -> Result<bool, GitError> {
+    let listing = workspace_read(until, worktree, &["ls-files", "-v", "-z"])?;
+    for entry in listing.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+        // Ordinary tracked names need no decoding. Never look up a skipped file under a lossy spelling.
+        let [tag, b' ', name @ ..] = entry else {
+            return Ok(true);
+        };
+        if tag.is_ascii_lowercase() {
+            return Ok(true);
         }
-    }))
+        if *tag == b'S' {
+            let Ok(path) = std::str::from_utf8(name) else {
+                return Ok(true);
+            };
+            if present(std::fs::symlink_metadata(worktree.join(path)))? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// The branch checked out in a worktree (`None` when HEAD is detached).
-fn current_branch(worktree: &Path) -> Result<Option<String>, GitError> {
-    let b = git_refs(worktree, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok();
-    Ok(b.map(|s| s.trim().to_string()))
+fn current_branch(worktree: &Path, until: Instant) -> Result<Option<String>, GitError> {
+    let out = workspace_output(
+        refs_only(worktree).args(["symbolic-ref", "--quiet", "--short", "HEAD"]),
+        until,
+    )?;
+    match out.status.code() {
+        Some(0) => Ok(Some(
+            std::str::from_utf8(&out.stdout)
+                .map_err(|_| GitError::Io(String::new()))?
+                .trim()
+                .to_owned(),
+        )),
+        Some(1) => Ok(None),
+        _ => Err(GitError::Command {
+            args: "symbolic-ref".into(),
+            stderr: String::new(),
+        }),
+    }
 }
 
 /// t-15605: where a task's agent stands: its branch (empty when HEAD is detached) and the commit, or which look ran out of time. A
@@ -2163,12 +2205,12 @@ fn bounded_io(
 }
 
 /// Commits on `branch` that no other branch or remote has.
-fn unmerged_commits(dir: &Path, branch: &str) -> Result<u32, GitError> {
+fn unmerged_commits(dir: &Path, branch: &str, until: Instant) -> Result<u32, GitError> {
     let tip = format!("refs/heads/{branch}");
     // For `--branches` the pattern is relative to refs/heads/.
     let exclude = format!("--exclude={branch}");
-    let n = git_refs(
-        dir,
+    let n = workspace_text(
+        refs_only(dir),
         &[
             "rev-list",
             "--count",
@@ -2178,15 +2220,16 @@ fn unmerged_commits(dir: &Path, branch: &str) -> Result<u32, GitError> {
             "--branches",
             "--remotes",
         ],
+        until,
     )?;
     // An answer that is not a number counts as some (keep the work), as for a detached HEAD.
     Ok(n.trim().parse().unwrap_or(u32::MAX))
 }
 
 /// Commits of the worktree's HEAD that no branch or remote has. An answer that is not a number counts as some (keep the work).
-fn detached_commits(worktree: &Path) -> Result<u32, GitError> {
-    let n = git(
-        worktree,
+fn detached_commits(worktree: &Path, until: Instant) -> Result<u32, GitError> {
+    let n = workspace_text(
+        workspace_command(worktree, until)?,
         &[
             "rev-list",
             "--count",
@@ -2195,25 +2238,161 @@ fn detached_commits(worktree: &Path) -> Result<u32, GitError> {
             "--branches",
             "--remotes",
         ],
+        until,
     )?;
     Ok(n.trim().parse().unwrap_or(u32::MAX))
 }
 
 /// Whether removing `worktree` without `--force` would be refused by git for its submodules (`validate_no_submodules`): its admin
 /// folder holds a `modules` folder, or a submodule in its index is checked out (has a `.git`).
-fn has_submodules(worktree: &Path) -> Result<bool, GitError> {
-    let modules = git_refs(worktree, &["rev-parse", "--git-path", "modules"])?;
+fn has_submodules(worktree: &Path, until: Instant) -> Result<bool, GitError> {
+    let modules = workspace_text(
+        refs_only(worktree),
+        &["rev-parse", "--git-path", "modules"],
+        until,
+    )?;
     let modules = Path::new(modules.trim());
-    if worktree.join(modules).is_dir() {
+    if present(std::fs::metadata(worktree.join(modules)))? {
         return Ok(true);
     }
     // `-z` entries are `mode oid stage<TAB>name`; a submodule's mode is 160000.
-    let listed = git(worktree, &["ls-files", "--stage", "-z"])?;
-    Ok(listed
-        .split('\0')
-        .filter_map(|entry| entry.strip_prefix("160000 "))
-        .filter_map(|rest| rest.split_once('\t').map(|(_, name)| name))
-        .any(|name| std::fs::symlink_metadata(worktree.join(name).join(".git")).is_ok()))
+    let listed = workspace_read(until, worktree, &["ls-files", "--stage", "-z"])?;
+    for entry in listed
+        .split(|b| *b == 0)
+        .filter(|e| e.starts_with(b"160000 "))
+    {
+        let Some(name) = entry
+            .splitn(2, |b| *b == b'\t')
+            .nth(1)
+            .and_then(|n| std::str::from_utf8(n).ok())
+        else {
+            return Ok(true);
+        };
+        if present(std::fs::symlink_metadata(worktree.join(name).join(".git")))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A clean-up may start on a cold disk and has no window reply deadline. All Git processes of one check share this time.
+pub(crate) fn workspace_deadline() -> Instant {
+    #[cfg(test)]
+    if let Some(duration) = tests::CHECK_TIME.with(|s| s.take()) {
+        return Instant::now() + duration;
+    }
+    Instant::now() + std::time::Duration::from_secs(120)
+}
+
+/// An unreadable folder can be omitted from a successful status. Drain both pipes, retaining only whether Git wrote a
+/// diagnostic. A diagnostic disqualifies even an otherwise valid empty answer. Never put its contents in an error or log.
+fn workspace_output(
+    command: &mut GitCommand,
+    until: Instant,
+) -> Result<std::process::Output, GitError> {
+    use agora_platform::{QuietPipe, Taken};
+    use std::process::Stdio;
+    let io = |e: std::io::Error| GitError::Io(e.to_string());
+    command.verify()?;
+    check_time(Some(until))?;
+    let (mut child, tree) = agora_platform::spawn_bounded_child(
+        command
+            .command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .map_err(|e| not_run(&e))?;
+    #[cfg(test)]
+    GIT_STARTS.with(|n| n.set(n.get() + 1));
+    let mut warned = false;
+    let result = (|| {
+        let missing = || GitError::Io(String::new());
+        let mut out = QuietPipe::new(child.stdout.take().ok_or_else(missing)?).map_err(io)?;
+        let mut err = QuietPipe::new(child.stderr.take().ok_or_else(missing)?).map_err(io)?;
+        let mut stdout = Vec::new();
+        let mut buf = [0; 16384];
+        loop {
+            check_time(Some(until))?;
+            let a = out.take(&mut buf).map_err(io)?;
+            if let Taken::Bytes(n) = a {
+                stdout.extend_from_slice(&buf[..n]);
+            }
+            let b = err.take(&mut buf).map_err(io)?;
+            warned |= matches!(b, Taken::Bytes(_));
+            if a == Taken::Closed && b == Taken::Closed {
+                if let Some(status) = agora_platform::try_wait_group(&mut child).map_err(io)? {
+                    return Ok(std::process::Output {
+                        status,
+                        stdout,
+                        stderr: Vec::new(),
+                    });
+                }
+            }
+            if !matches!(a, Taken::Bytes(_)) && !matches!(b, Taken::Bytes(_)) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    })();
+    tree.end();
+    if result.is_err() {
+        agora_platform::kill_process_tree(&mut child);
+    }
+    command.verify()?;
+    check_time(Some(until))?;
+    let output = result?;
+    // Exit 1 also carries an answer for symbolic-ref and check-ignore.
+    if warned && matches!(output.status.code(), Some(0 | 1)) {
+        return Err(GitError::Io(String::new()));
+    }
+    Ok(output)
+}
+
+fn workspace_command(dir: &Path, until: Instant) -> Result<GitCommand, GitError> {
+    let pinned = pin(dir);
+    let out = workspace_output(&mut Filters::query(dir, &pinned), until)?;
+    let filters = Filters::from_answer(out.status.code(), &out.stdout);
+    Ok(hardened_with(dir, &filters, pinned, Some(until)))
+}
+
+fn workspace_text(command: GitCommand, args: &[&str], until: Instant) -> Result<String, GitError> {
+    String::from_utf8(workspace_bytes(command, args, until)?)
+        .map_err(|_| GitError::Io(String::new()))
+}
+
+fn workspace_bytes(
+    mut command: GitCommand,
+    args: &[&str],
+    until: Instant,
+) -> Result<Vec<u8>, GitError> {
+    let out = workspace_output(command.args(args), until)?;
+    if !out.status.success() {
+        return Err(GitError::Command {
+            args: args.join(" "),
+            stderr: String::new(),
+        });
+    }
+    Ok(out.stdout)
+}
+
+fn workspace_read(until: Instant, dir: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+    workspace_bytes(workspace_command(dir, until)?, args, until)
+}
+
+/// Only a missing path means there is no file to protect.
+fn present(meta: std::io::Result<std::fs::Metadata>) -> Result<bool, GitError> {
+    match meta {
+        Ok(_) => Ok(true),
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(GitError::Io(e.to_string())),
+    }
 }
 
 /// Why removing a worktree would lose work ([`keeps_work`]).
@@ -2230,22 +2409,23 @@ pub enum Keeps {
 /// What removing `worktree` without force would lose (`None`: nothing), with the checks [`remove_worktree`] makes: pinned and
 /// link-checked like every read ([`with_links`]). Any answer git could not give is an error, never "nothing".
 pub fn keeps_work(checkout: &Path, worktree: &Path) -> Result<Option<Keeps>, GitError> {
-    with_work_tree_links(worktree, None, || {
-        if is_dirty(worktree)? || hides_changes(worktree)? {
+    let until = workspace_deadline();
+    checked_links(worktree, LinkRead::Cleanup(until), || {
+        if is_dirty(worktree, until)? || hides_changes(worktree, until)? {
             return Ok(Some(Keeps::Changes));
         }
-        if has_submodules(worktree)? {
+        if has_submodules(worktree, until)? {
             return Ok(Some(Keeps::Submodules));
         }
-        match current_branch(worktree)? {
+        match current_branch(worktree, until)? {
             Some(branch) => {
-                if unmerged_commits(checkout, &branch)? > 0 {
+                if unmerged_commits(checkout, &branch, until)? > 0 {
                     return Ok(Some(Keeps::Unmerged(branch)));
                 }
             }
             // A detached HEAD: commits made there are on no branch, and removing the worktree drops the only HEAD that has them.
             None => {
-                if detached_commits(worktree)? > 0 {
+                if detached_commits(worktree, until)? > 0 {
                     return Ok(Some(Keeps::Unmerged("HEAD".into())));
                 }
             }
@@ -2259,8 +2439,10 @@ pub fn keeps_work(checkout: &Path, worktree: &Path) -> Result<Option<Keeps>, Git
 /// entry ending in `/`; a file matched by its own rule is listed by itself, wherever it is). Pinned and link-checked like every read; an
 /// answer git could not give is an error.
 pub fn ignored_paths(worktree: &Path) -> Result<Vec<String>, GitError> {
-    with_work_tree_links(worktree, None, || {
-        let out = git(
+    let until = workspace_deadline();
+    checked_links(worktree, LinkRead::Cleanup(until), || {
+        let out = workspace_read(
+            until,
             worktree,
             &[
                 "status",
@@ -2273,27 +2455,36 @@ pub fn ignored_paths(worktree: &Path) -> Result<Vec<String>, GitError> {
             ],
         )?;
         Ok(out
-            .split('\0')
-            .filter_map(|e| e.strip_prefix("!! "))
+            .split(|b| *b == 0)
+            .filter_map(|e| e.strip_prefix(b"!! "))
             .filter(|p| !p.is_empty())
-            .map(str::to_owned)
+            // A quoted byte spelling never matches a disposable directory or file suffix.
+            .map(|p| {
+                std::str::from_utf8(p)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|_| format!("\"{}\"", p.escape_ascii()))
+            })
             .collect())
     })
 }
 
 /// ADR-0064 decision 4: whether `name`, a folder at the top of `worktree`, is build output git ignores and holds nothing tracked in
 /// (`git ls-files` lists nothing below it, and `git check-ignore` says it is ignored). Pinned and link-checked like every read.
-pub fn ignored_untracked(worktree: &Path, name: &str) -> Result<bool, GitError> {
+pub(crate) fn ignored_untracked_until(
+    worktree: &Path,
+    name: &str,
+    until: Instant,
+) -> Result<bool, GitError> {
     if name.is_empty() || name.starts_with('-') || name.contains(['/', '\\']) {
         return Ok(false);
     }
     with_links(worktree, || {
-        if !git(worktree, &["ls-files", "-z", "--", name])?.is_empty() {
+        if !workspace_read(until, worktree, &["ls-files", "-z", "--", name])?.is_empty() {
             return Ok(false);
         }
         // Exit 0: ignored; 1: not ignored; anything else is git failing.
-        let mut command = hardened(worktree);
-        let out = command.args(["check-ignore", "-q", "--", name]).output()?;
+        let mut command = workspace_command(worktree, until)?;
+        let out = workspace_output(command.args(["check-ignore", "-q", "--", name]), until)?;
         match out.status.code() {
             Some(0) => Ok(true),
             Some(1) => Ok(false),
@@ -2336,8 +2527,15 @@ pub fn remove_worktree(checkout: &Path, worktree: &Path, force: bool) -> Result<
         }
     }
     let path = worktree.to_string_lossy();
-    git(
-        checkout,
+    // Bound the last filter lookup too. Once removal starts, keep the claim until it finishes.
+    let until = (!force).then(workspace_deadline);
+    let command = match until {
+        Some(end) => workspace_command(checkout, end)?,
+        None => hardened(checkout),
+    };
+    check_time(until)?;
+    run(
+        command,
         &["worktree", "remove", "--force", "--", path.as_ref()],
     )?;
     if let Ok(work) = removing {
@@ -4016,12 +4214,22 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
     use super::*;
 
     thread_local! {
+        pub(super) static CHECK_TIME: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
+        static REPLY: std::cell::Cell<Option<(&'static str, &'static str)>> = const { std::cell::Cell::new(None) };
         static STALL: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
     }
 
     // Replace just the selected command, on this test thread only. The sleep has a backstop
     // so a regression fails the test instead of wedging the suite.
     pub(super) fn stall_git(c: &mut Command) {
+        if let Some((arg, reply)) = REPLY.with(|s| s.get()) {
+            if c.get_args().any(|a| a == arg) {
+                REPLY.with(|s| s.set(None));
+                *c = raw_git();
+                c.args(["-c", &format!("alias.test-reply={reply}"), "test-reply"]);
+                return;
+            }
+        }
         if STALL
             .with(|s| s.get())
             .is_some_and(|needle| c.get_args().any(|a| a == needle))
@@ -4058,6 +4266,211 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             expired && took < Duration::from_secs(30),
             "{needle}: {took:?}"
         );
+    }
+
+    // Exercise raw Git names even on a disk that cannot create one. Only the name of a skipped entry is
+    // needed to decide whether it might conceal an edit.
+    #[test]
+    fn t19077_v3_an_ordinary_non_utf8_name_does_not_keep_a_clean_workspace() {
+        let (_repo, work, ws) = cleanup_fixture();
+        REPLY.with(|s| s.set(Some(("-v", r"!printf 'H caf\351.txt\000'"))));
+        let action = clean_one(&ws, &work, false);
+        assert!(REPLY.with(|s| s.take()).is_none());
+        assert_eq!(action, crate::workspaces::Action::Removed);
+    }
+
+    #[test]
+    fn t19077_v3_a_skipped_non_utf8_name_may_hide_an_edit() {
+        use crate::workspaces::{Action, Reason, State};
+        let (_repo, work, ws) = cleanup_fixture();
+        REPLY.with(|s| s.set(Some(("-v", r"!printf 'S caf\351.txt\000'"))));
+        let action = clean_one(&ws, &work, false);
+        assert!(REPLY.with(|s| s.take()).is_none());
+        assert_eq!(action, Action::Kept(State::LeftBehind(Reason::Changes)));
+        assert!(work.join("a.txt").is_file());
+    }
+
+    #[test]
+    fn t19077_v2_cleanup_has_time_for_a_cold_repository() {
+        let start = Instant::now();
+        assert!(workspace_deadline() >= start + std::time::Duration::from_secs(120));
+    }
+
+    fn cleanup_fixture() -> (Repo, PathBuf, crate::workspaces::Workspaces) {
+        let repo = Repo::new(None);
+        let work = repo.wt("clean");
+        let ws = crate::workspaces::Workspaces::open(
+            &repo.dir.join("data"),
+            work.parent().expect("worktree root"),
+        )
+        .expect("registry");
+        create_worktree(&repo.dir, &work, "clean", None).expect("worktree");
+        assert!(ws.record_made(&work, &repo.dir, "clean", 1));
+        (repo, work, ws)
+    }
+
+    fn clean_one(
+        ws: &crate::workspaces::Workspaces,
+        work: &Path,
+        build: bool,
+    ) -> crate::workspaces::Action {
+        use crate::workspaces::{Clean, Users};
+        let how = Clean {
+            by_node: false,
+            older_than_ms: None,
+            dry_run: false,
+            from_window: true,
+        };
+        ws.clean_chosen(
+            &Users::default,
+            2,
+            &[work.to_owned()],
+            how,
+            build,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .expect("recorded")
+        .remove(0)
+        .action
+    }
+
+    #[test]
+    fn t19077_v2_a_warning_even_on_success_keeps_the_workspace() {
+        use crate::workspaces::{Action, Reason, State};
+        let (_repo, work, ws) = cleanup_fixture();
+        REPLY.with(|s| s.set(Some(("--porcelain", "!echo unreadable >&2; exit 0"))));
+        let action = clean_one(&ws, &work, false);
+        assert!(REPLY.with(|s| s.take()).is_none());
+        assert_eq!(action, Action::Kept(State::LeftBehind(Reason::GitFailed)));
+        assert!(work.join("a.txt").is_file());
+    }
+
+    #[test]
+    fn t19077_v2_a_failed_status_still_allows_a_person_to_remove_verified_build_output() {
+        use crate::workspaces::Action;
+        let (_repo, work, ws) = cleanup_fixture();
+        fs::write(work.join("Cargo.toml"), "").expect("marker");
+        fs::write(work.join(".gitignore"), "target/\n").expect("ignore");
+        fs::create_dir(work.join("target")).expect("build");
+        REPLY.with(|s| s.set(Some(("--porcelain", "!exit 128"))));
+        let action = clean_one(&ws, &work, true);
+        assert!(REPLY.with(|s| s.take()).is_none());
+        assert_eq!(
+            action,
+            Action::BuildOutputRemoved(vec!["target".to_owned()])
+        );
+        assert!(work.join("a.txt").is_file() && !work.join("target").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn t19077_v2_an_unreadable_untracked_directory_keeps_the_workspace() {
+        use crate::workspaces::{Action, Reason, State};
+        use std::os::unix::fs::PermissionsExt;
+        let (_repo, work, ws) = cleanup_fixture();
+        let shut = work.join("private");
+        fs::create_dir(&shut).expect("folder");
+        fs::write(shut.join("notes"), "keep").expect("notes");
+        fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).expect("close");
+        if fs::read_dir(&shut).is_ok() {
+            fs::set_permissions(&shut, fs::Permissions::from_mode(0o700)).expect("restore");
+            return; // root
+        }
+        let action = clean_one(&ws, &work, false);
+        let _ = fs::set_permissions(&shut, fs::Permissions::from_mode(0o700));
+        assert_eq!(action, Action::Kept(State::LeftBehind(Reason::GitFailed)));
+        assert!(shut.join("notes").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn t19077_v2_an_inaccessible_skipped_file_is_not_absent() {
+        let repo = Repo::new(None);
+        let dir = repo.dir.join("docs");
+        fs::create_dir(&dir).expect("folder");
+        fs::write(dir.join("notes"), "keep").expect("write");
+        repo.commit("notes");
+        repo.git(&["update-index", "--skip-worktree", "docs/notes"]);
+        fs::rename(&dir, repo.dir.join("saved")).expect("save");
+        std::os::unix::fs::symlink("docs", &dir).expect("loop");
+        assert!(hides_changes(&repo.dir, workspace_deadline()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn t19077_v2_an_inaccessible_modules_folder_is_not_absent() {
+        let repo = Repo::new(None);
+        std::os::unix::fs::symlink("modules", repo.dir.join(".git/modules")).expect("loop");
+        assert!(has_submodules(&repo.dir, workspace_deadline()).is_err());
+    }
+
+    #[test]
+    fn t19077_a_drive_lost_after_the_folder_probe_spares_the_workspace_and_the_pass_continues() {
+        use crate::workspaces::{Action, Clean, Reason, State, Users, Workspaces};
+        let repo = Repo::new(None);
+        let slow = repo.wt("slow");
+        let next = repo.wt("next");
+        let ws = Workspaces::open(
+            &repo.dir.join("data"),
+            slow.parent().expect("worktree root"),
+        )
+        .expect("registry");
+        for (path, branch) in [(&slow, "slow"), (&next, "next")] {
+            create_worktree(&repo.dir, path, branch, None).expect("worktree");
+            assert!(ws.record_made(path, &repo.dir, branch, 1));
+        }
+        let how = Clean {
+            by_node: false,
+            older_than_ms: None,
+            dry_run: false,
+            from_window: true,
+        };
+        // Both folders answer. Only the first status after the folder check hangs.
+        CHECK_TIME.with(|s| {
+            s.set(Some(std::time::Duration::from_secs(if cfg!(windows) {
+                15
+            } else {
+                3
+            })))
+        });
+        STALL.with(|s| s.set(Some("--porcelain")));
+        let start = std::time::Instant::now();
+        let done = ws
+            .clean_chosen(
+                &Users::default,
+                2,
+                &[slow.clone(), next.clone()],
+                how,
+                false,
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+            .expect("both workspaces recorded");
+        let took = start.elapsed();
+        assert_eq!(STALL.with(|s| s.replace(None)), None);
+        // The stand-in returns success after 30 s. Waiting for it would remove both; do not time the healthy
+        // workspace against that limit (a busy Windows machine may take seconds per Git process).
+        assert_eq!(
+            done[0].action,
+            Action::Kept(State::LeftBehind(Reason::GitFailed)),
+            "{took:?}: {done:?}"
+        );
+        assert_eq!(done[1].action, Action::Removed);
+        assert!(slow.join("a.txt").is_file() && !next.exists());
+        assert_eq!(ws.records().len(), 1);
+    }
+
+    #[test]
+    fn t19077_expired_checks_neither_assume_a_detached_head_nor_allow_build_output_removal() {
+        let repo = Repo::new(None);
+        let past = Instant::now();
+        assert!(matches!(
+            current_branch(&repo.dir, past),
+            Err(GitError::TimedOut)
+        ));
+        assert!(matches!(
+            ignored_untracked_until(&repo.dir, "target", past),
+            Err(GitError::TimedOut)
+        ));
     }
 
     #[test]
@@ -5455,7 +5868,9 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         let r = Repo::new(None);
         create_worktree(&r.dir, &r.wt("w1"), "agent/one", None).expect("create");
         assert_eq!(
-            current_branch(&r.wt("w1")).expect("branch").as_deref(),
+            current_branch(&r.wt("w1"), workspace_deadline())
+                .expect("branch")
+                .as_deref(),
             Some("agent/one")
         );
         let again = create_worktree(&r.dir, &r.wt("w2"), "agent/one", None);
@@ -6928,7 +7343,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         // The node's git.
         status(&r.dir).expect("status");
         diff(&r.dir, None).expect("diff");
-        assert!(is_dirty(&r.dir).is_ok());
+        assert!(is_dirty(&r.dir, workspace_deadline()).is_ok());
         assert!(!mark.exists(), "the node's git ran a submodule's filter");
         // Control: plain git runs it, so the plant works on this system.
         let _ = raw_git()
