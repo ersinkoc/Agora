@@ -892,3 +892,16 @@ it('a project dialog opens on the tab asked for', () => {
   expect(document.querySelector('[data-project-tab="flow"]')?.getAttribute('aria-selected')).toBe('true');
   expect(document.querySelector('[data-flow-page]')).not.toBeNull();
 });
+
+it('opens flow permission on the Flow page and keeps a separate way to the machine', async () => {
+  setLanguage('en');
+  mount(fixedFlowSource('p', AT), <FlowPage board={board} />);
+  const row = host.querySelector('[data-flow-machine="give"]')!;
+  const manage = row.querySelector<HTMLButtonElement>('button[aria-label="Manage Windows PC"]')!;
+  expect(manage).toBeTruthy();
+  await act(async () => manage.click());
+  expect(row.textContent).toContain('agora node flow give_and_check');
+  expect(row.querySelector('a')?.getAttribute('href')).toContain('winpc');
+  await act(async () => manage.click());
+  expect(row.textContent).not.toContain('agora node flow give_and_check');
+});

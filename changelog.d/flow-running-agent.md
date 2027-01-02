@@ -1,0 +1,1 @@
+- In flow setup, owners can give an available agent a team role and choose that agent for a part. Manage opens the machine's flow permission without leaving the Flow page.

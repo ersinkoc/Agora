@@ -158,3 +158,45 @@ describe('Start for a role from Set up a flow', () => {
     expect(freshSend).toHaveBeenCalledTimes(1);
   });
 });
+
+it('gives a running agent the role only after a choice and confirms that agent in the signed flow', async () => {
+  const base = fixedFlowSource('p', AT);
+  const enable = vi.fn(async () => {});
+  const source: FlowSource = { ...base, enable };
+  const agents = [agent('agent-7'), agent('agent-8'), agent('away', { machineId: 'offline' }), agent('other', { projectId: 'other' })];
+  show(agents, { source, start: null });
+  const choice = () => part('reviewer')!.querySelector<HTMLSelectElement>('[data-flow-running]')!;
+  const give = () => part('reviewer')!.querySelector<HTMLButtonElement>('[data-flow-running-give]')!;
+  expect(choice()).toBeTruthy();
+  expect(choice().options).toHaveLength(3);
+  expect(choice().value).toBe('');
+  const pick = () => act(() => { choice().selectedIndex = 2; choice().dispatchEvent(new Event('change', { bubbles: true })); });
+  pick();
+  expect(sent).toHaveLength(0);
+  expect(part('reviewer')!.textContent).toContain('keeps the role');
+  agents[1] = agent('agent-8', { runId: run(18) });
+  show(agents, { source });
+  expect(choice().value).toBe('');
+  pick();
+  await click(give());
+  const set = agora.v1.CommandRequest.decode(agora.v1.CommandRequest.encode(sent[0]!.body).finish()).teamRoleSet!;
+  expect([set.agent?.agentId, set.role, runHex(set.expectedRunId), String(set.expectedTeamVersion)]).toEqual(['agent-8', agora.v1.TeamRole.TEAM_ROLE_REVIEWER, hex(18), '4']);
+  const before = base.team!('p')!;
+  const who = { node: 'm1', agent: 'agent-8', firstRun: hex(7), name: 'agent-8 name', machine: 'm1', running: true };
+  show(agents, { source: { ...source, team: () => ({ ...before, version: '5', agents: [...before.agents, who] }) } });
+  await click(document.querySelector('[data-flow-start]'));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+  expect(document.querySelector('[data-flow-sign-confirm]')?.textContent).toContain(who.name);
+  expect(enable).not.toHaveBeenCalled();
+  await click(document.querySelector('[data-flow-sign-go]'));
+  expect(enable).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ bindings: expect.arrayContaining([
+    { slot: 'reviewer', agent: { node: who.node, agent: who.agent, firstRun: who.firstRun, name: who.name } },
+  ]) }));
+});
+
+it('does not offer running agents to a viewer or with stale team data', () => {
+  show([agent('agent-7')], { owner: false });
+  expect(document.querySelector('[data-flow-running]')).toBeNull();
+  show([agent('agent-7')], { team: { ...team, stale: true } });
+  expect(document.querySelector('[data-flow-running]')).toBeNull();
+});

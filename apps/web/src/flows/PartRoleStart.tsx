@@ -12,7 +12,7 @@ import { RoleStart, roleStartChoices } from '../components/roleStart';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { runsAgain, teamKey, teamRows, type TeamRoleName } from '../net/team';
-import { candidateOf, teamRefused, teamRequest, type TeamError } from '../net/teamActions';
+import { candidateOf, teamCandidates, teamRefused, teamRequest, type TeamError } from '../net/teamActions';
 import { TeamRefusalNote } from '../components/TeamRefusalNote';
 import { forgetRoleStart, roleStartRows, useRoleStarts } from '../net/teamStart';
 import type { FlowBinding } from './flow';
@@ -87,6 +87,53 @@ export function PartRoleStart({ flowKey, role, demo }: { flowKey: string; role: 
     <Button size="sm" data-flow-part-start="" onClick={() => setOpen(true)}>{t('flow-part-start')}</Button>
     {open && <RoleStart brief={brief} starter={starter} choices={choices} target={target} projectId={projectId} role={role} overSetup onClose={() => setOpen(false)} />}
   </>;
+}
+
+/** A new team member, explicitly chosen for this part. Never pick a replacement after a restart. */
+export function RunningRole({ flowKey, role, disabled, assign, fallback }: {
+  flowKey: string; role: TeamRoleName; disabled: boolean; fallback: React.ReactNode;
+  assign: (agent: Extract<FlowBinding, { agent: unknown }>['agent'], give: () => Promise<unknown>) => Promise<void>;
+}) {
+  const teams = useContext(TeamContext);
+  const [picked, setPicked] = useState('');
+  const [error, setError] = useState<TeamError>();
+  const sending = useRef(false);
+  const { projectId, writer } = flowKeyParts(flowKey);
+  const team = teams?.teams?.get(teamKey(projectId, writer));
+  const send = teams?.send;
+  if (!teams || !send || teams.away || team?.stale || (role === 'leader' && team?.members.some(m => m.role === role))) return fallback;
+  const target = writer ? { projectId, writer: { id: writer } } : { projectId };
+  const held = new Set(teamRows(team, teams.agents, teams.online).map(r => JSON.stringify(r.member.identity)));
+  const candidates = teamCandidates(teams.agents, target, teams.online)
+    .filter(c => !held.has(JSON.stringify(c.identity)))
+    .map(c => ({ ...c, value: JSON.stringify([c.identity, c.run, team?.version]),
+      label: t('flow-part-who', { agent: visible(c.agent.name), machine: visible(c.agent.machine) }) }));
+  if (!candidates.length) return fallback;
+  const selected = candidates.find(c => c.value === picked);
+  const give = async () => {
+    if (!selected || disabled || sending.current) return;
+    sending.current = true;
+    setError(undefined);
+    try {
+      const { identity, run, agent } = selected;
+      await assign({ ...identity, name: agent.name }, () => send(teamRequest(target, team, { kind: 'role', role, identity, run })));
+    } catch (e) {
+      setError(teamRefused(e));
+    } finally { sending.current = false; }
+  };
+  return <span className="flow-part__start">
+    <select className="min-h-9 min-w-0 max-w-full flex-1 px-2 text-sm pointer-coarse:min-h-11" data-flow-running=""
+      aria-label={t('flow-running-label', { role: t(`team-role-${role}`) })} value={selected?.value ?? ''} disabled={disabled}
+      onChange={event => { setPicked(event.target.value); setError(undefined); }}>
+      <option value="">{t('flow-running-pick')}</option>
+      {candidates.map(c => <option key={c.value} value={c.value}>{c.label} · {visible(c.agent.id)}</option>)}
+    </select>
+    {selected && <>
+      <span className="basis-full text-caption text-muted wrap-anywhere">{t('flow-running-keeps', { agent: selected.label, role: t(`team-role-${role}`) })}</span>
+      <Button size="sm" data-flow-running-give="" disabled={disabled} onClick={() => void give()}>{t('team-give-role-confirm')}</Button>
+    </>}
+    {error && <TeamRefusalNote error={error} className="m-0 basis-full text-caption text-danger" box="basis-full" />}
+  </span>;
 }
 
 /** t-17060: the part's agent runs, but under a new run its role is not given to (after its machine restarted, say). The Team tab's own way

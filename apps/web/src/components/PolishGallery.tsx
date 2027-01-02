@@ -32,7 +32,7 @@ import { TeamChat } from './TeamChat';
 import type { NoticeRowModel } from '../net/notices';
 import type { MessageModel } from '../net/view';
 import { GuideSection, ProjectTeam } from './ProjectTeam';
-import { PartRunAgain } from '../flows/PartRoleStart';
+import { PartRunAgain, RunningRole } from '../flows/PartRoleStart';
 import { reviewQueue } from '../net/homeQueue';
 import { ReviewsWait } from './ReviewsWait';
 import { MachineKeptTeams } from './KeptTeam';
@@ -457,7 +457,10 @@ export function PolishGallery() {
       </div>
       {/* t-17060: Set up a flow, a part whose agent runs again under a run its role is not given to (codex · teal above). */}
       <div data-polish-part-again className="flex max-w-3xl flex-wrap gap-2">
-        <TeamContext.Provider value={teamSource}><PartRunAgain flowKey="auth" binding={{ slot: 'reviewer', role: 'reviewer' }} /></TeamContext.Provider>
+        <TeamContext.Provider value={teamSource}>
+          <PartRunAgain flowKey="auth" binding={{ slot: 'reviewer', role: 'reviewer' }} />
+          <RunningRole flowKey="auth" role="reviewer" disabled={false} fallback={null} assign={async (_, give) => { await give(); }} />
+        </TeamContext.Provider>
       </div>
       {/* ADR-0174: a machine keeps a newer team of the shared project than your Agora: on its row, and on the project's Team tab. */}
       <div data-polish-kept-team className="grid max-w-3xl gap-4">

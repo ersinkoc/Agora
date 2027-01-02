@@ -7,7 +7,7 @@ import { BoardEditContext } from '../components/boardContexts';
 import { waitsForReview } from '../net/boardEdit';
 import { FlowEnds } from '../components/FlowEndCard';
 import { Icon } from '../components/Icon';
-import { machineFlowPermissionLabel } from '../components/MachineFlow';
+import { MachineFlowPermission, machineFlowPermissionLabel } from '../components/MachineFlow';
 import { Button, Callout, EmptyState } from '../components/kit';
 import { t } from '../i18n';
 import { resetAtText, resetShortText } from '../net/quota';
@@ -97,6 +97,7 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
   const { source, flow: last, flows } = useProjectFlow(key);
   const lastKnown = key === undefined ? undefined : source?.lastKnown?.(key);
   const draft = useOpenDraft(key);
+  const [permission, setPermission] = useState<string>();
   const [addSlot, setAddSlot] = useState<HTMLElement | null>(null);
   const [chosen, setChosen] = useState<string>();
   // t-15686: opened from Needs you's word that a flow ends: that flow, with the focus on the button that gives it more time.
@@ -124,8 +125,11 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
   const machineList = machines.length > 0 && <Panel title={t('flow-machines-title')}>
     <ul className="m-0 grid list-none p-0">{machines.map((m) => <li key={m.id} className="flow-row" data-flow-machine={m.choice}>
       <Icon name={m.online !== false && m.choice === 'off' ? 'shieldOff' : 'machine'} className="size-4 text-muted" />
-      <span className="grid min-w-0"><span className="truncate">{visible(m.name)}</span><span className="text-caption text-muted">{machineFlowPermissionLabel(m)}</span></span>
-      <a className="kit-btn kit-btn--sm ms-auto" href={machinesHash(m.id)} aria-label={t('machine-manage-name', { name: visible(m.name) })}>{t('shell-machine-manage')}</a>
+      <span className="grid min-w-0"><a className="truncate text-accent" href={machinesHash(m.id)}>{visible(m.name)}</a><span className="text-caption text-muted">{machineFlowPermissionLabel(m)}</span></span>
+      <Button size="sm" className="ms-auto" data-flow-permission="" aria-expanded={permission === m.id}
+        aria-label={t('machine-manage-name', { name: visible(m.name) })}
+        onClick={() => setPermission(permission === m.id ? undefined : m.id)}>{t('shell-machine-manage')}</Button>
+      {permission === m.id && <div className="col-span-full min-w-0"><MachineFlowPermission machine={m} owner={owner} /></div>}
     </li>)}</ul>
   </Panel>;
   // ADR-0169 Amendment D (t-11088 c3): another flow beside the ones in force, where the board takes several. It stands outside both pages

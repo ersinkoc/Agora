@@ -29,7 +29,7 @@ import { FlowSteps } from './FlowSteps';
 import { needsTextEdit } from './flowEdit';
 import { confirmedSpecialist } from './SpecialistFlow';
 import { MAX_FLOWS, type SpecialistPin } from '../net/flowEnable';
-import { PartRoleStart, PartRunAgain, useAssignmentLabels } from './PartRoleStart';
+import { RunningRole, PartRoleStart, PartRunAgain, useAssignmentLabels } from './PartRoleStart';
 import { templateDrafts, templateOf, type FlowTemplate } from './flowTemplate';
 import { FlowTemplates } from './FlowTemplates';
 import { agentChoice, SETUP_DEFAULT_LIMITS, flowKeyParts, type FlowLimits, type FlowMachine, type FlowSource, type FlowState, type FlowTeam, type ProjectFlow } from './flowSource';
@@ -339,7 +339,8 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const [busy, setBusy] = useState(false);
   // Why the flow was not started: a words key, and for a refusal with no words of its own here what the machine answered (t-11979).
   const [error, setError] = useState<{ key: string; refusal?: unknown }>();
-  const locked = busy || !!pendingSign;
+  const [assigning, setAssigning] = useState(false);
+  const locked = busy || assigning || !!pendingSign;
   const clearPending = () => { signSeq.current++; setPendingSign(undefined); };
   useEffect(() => {
     enableGen.current += 1;
@@ -690,6 +691,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
                 <legend className="mb-1 p-0 text-xs font-medium text-muted">{t('flow-parts-title')}</legend>
                 {parts.map((p) => {
                   const word = slotWord(p.slot, p.binding && 'role' in p.binding ? [p.binding] : []);
+                  const other = <Button size="sm" disabled={locked} data-flow-part-other="" onClick={() => selects.current.get(p.slot)?.focus()}>{t('flow-part-other')}</Button>;
                   const pin = pinned.get(p.slot);
                   const specialty = pin && confirmedSpecialist(pin, bindings, team, specialties?.names);
                   const selected = p.binding && 'agent' in p.binding ? p.binding.agent : undefined;
@@ -714,7 +716,19 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
                         <span className="font-medium text-needs-you">{t(p.again ? 'flow-part-again' : p.binding ? (p.who ? 'flow-part-not-running' : 'flow-part-nobody') : 'flow-part-choose-one', { part: word })}</span>
                         {!lastKnown && p.again && p.binding && <PartRunAgain flowKey={flowKey} binding={p.binding} />}
                         {!lastKnown && p.role && <PartRoleStart flowKey={flowKey} role={p.role} demo={source.startRole ? () => source.startRole?.(flowKey, p.role as TeamRoleName) : undefined} />}
-                        <Button size="sm" data-flow-part-other="" onClick={() => selects.current.get(p.slot)?.focus()}>{t('flow-part-other')}</Button>
+                        {!lastKnown && p.role && !source.startRole && source.owner(flowKey) ?
+                          <RunningRole key={JSON.stringify([flowKey, p.role])} flowKey={flowKey} role={p.role} disabled={locked || !flow} fallback={other}
+                            assign={async (agent, give) => {
+                              const gen = enableGen.current;
+                              setAssigning(true);
+                              try {
+                                await give();
+                                if (gen !== enableGen.current) return;
+                                clearPending();
+                                setChosen(prev => new Map(prev).set(p.slot, { slot: p.slot, agent }));
+                                setPinned(prev => { const next = new Map(prev); next.delete(p.slot); return next; });
+                              } finally { setAssigning(false); }
+                            }} /> : other}
                       </span>}
                     </span>
                   </div>;

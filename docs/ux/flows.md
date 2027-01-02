@@ -87,7 +87,7 @@ agent does that part, because a check runs with the agent the flow gave the work
   once the flow stopped or ended, no checks this hour, t-6579);
   **The steps** (the same list as Set up, read-only, with "n here" on the steps tasks are at); **Tasks in the flow** (title, step, holder,
   run line); **Who does each part** (each slot and whom it is bound to); **Machines** (each machine's own choice). **Manage** opens that
-  machine's **Flow permission** section with its current status and local commands. For the machine this desktop app runs on,
+  machine's **Flow permission** section inline. The machine name opens its page. Owners see the local commands. For the machine this desktop app runs on,
   **Change** opens a separate local confirmation. The policy file path is also shown.
 - **Paused, ended, stopped:** the line of the board over the same page, with **Set up again…**.
   A flow paused at its budget also keeps **Stop flow**, on narrow screens and in a list of flows too.
@@ -146,6 +146,8 @@ Owner only, with this device's key; a wide dialog.
   running" in the needs-you colour with **Start** (the role start of the Team page) and **Choose another**. Start opens the Team page's
   start of that role's agent over Set up, which keeps its choices, and is offered where the Team page offers it. The part then follows the
   start (New Reviewer · Starting, then the agent's name with **Give it the role**); giving the role stays the person's click.
+  With eligible running agents, the owner can instead select one from the project and confirm **Give the role**.
+  The team keeps that change even if the owner leaves setup. This part is then bound to the chosen agent alone.
   An agent that runs again after its machine restarted has a new run, and its role stays with the earlier one until the owner gives it
   (ADR-0155 point 1): the part then says "running again, but its role is still with its earlier run", with **Give the role to its current
   run** beside the other two (t-17060).
