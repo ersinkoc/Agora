@@ -1,0 +1,1 @@
+- A first start whose port is held only for a moment tries again and then goes on to the next free port, instead of saying that Agora did not start. `agora hub` ends with code 74 when its address stays in use.

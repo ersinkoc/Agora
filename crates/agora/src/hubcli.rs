@@ -20,6 +20,36 @@ use agora_protocol::handshake::Support;
 use crate::{home, Opts, Say};
 
 pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
+/// Exit code when the hub could not bind its listen address after retrying (`t-19412`).
+pub(crate) const EXIT_ADDR_IN_USE: u8 = 74;
+/// Base waits (ms) between retries on `AddrInUse`; each process adds `pid % 50` ms so two
+/// refused hubs do not wake together. Worst-case sum is 447 ms (far under `refusal_ms = 10_000`).
+const BIND_RETRY_WAITS_MS: [u64; 3] = [50, 100, 150];
+
+/// Uneven retry waits (ms) for this process id.
+fn bind_retry_waits(pid: u32) -> [u64; 3] {
+    let jitter = u64::from(pid % 50);
+    BIND_RETRY_WAITS_MS.map(|base| base + jitter)
+}
+
+/// Binds the hub listener, retrying briefly on `AddrInUse` for a port held only for a moment (`t-19412`).
+async fn bind_listener(address: &str) -> std::io::Result<tokio::net::TcpListener> {
+    let waits = bind_retry_waits(std::process::id());
+    let mut attempt = 0;
+    loop {
+        match tokio::net::TcpListener::bind(address).await {
+            Ok(listener) => return Ok(listener),
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                let Some(&wait_ms) = waits.get(attempt) else {
+                    return Err(e);
+                };
+                attempt += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
 
 /// What a node offers that this hub does not agree on yet, so it refuses every command that needs it. Each one names the step that
 /// takes it out of here and adds it to `HUB_CAPABILITIES`. ADR-0170's `agent.start_grant.v1` left with t-5861 step 3 (the
@@ -652,6 +682,7 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
         return code;
     }
     let leave = std::cell::RefCell::new(None);
+    let addr_in_use = std::sync::atomic::AtomicBool::new(false);
     let run = || -> Result<bool, String> {
         // t-5219 F2560: a hub in its default place makes (or closes) Agora's folder around it as the person's only.
         if o.hub_dir.is_none() {
@@ -812,8 +843,9 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
         let ran = rt.block_on(async {
             state.hub.start_audit_status_writer();
             let address = o.listen.as_deref().unwrap_or(DEFAULT_LISTEN);
-            let listener = tokio::net::TcpListener::bind(address).await.map_err(|e| {
+            let listener = bind_listener(address).await.map_err(|e| {
                 if e.kind() == std::io::ErrorKind::AddrInUse {
+                    addr_in_use.store(true, std::sync::atomic::Ordering::Relaxed);
                     say.text(key!("cli-listen-address-busy"), &[("addr", address.into())])
                 } else {
                     e.to_string()
@@ -1049,7 +1081,13 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
             if code.is_none() {
                 say.err(key!("cli-hub-failed"), &[("reason", e.into())]);
             }
-            ExitCode::from(code.unwrap_or(1))
+            ExitCode::from(code.unwrap_or(
+                if addr_in_use.load(std::sync::atomic::Ordering::Relaxed) {
+                    EXIT_ADDR_IN_USE
+                } else {
+                    1
+                },
+            ))
         }
     }
 }
@@ -7685,5 +7723,51 @@ mod hub_ca_tests {
         .unwrap();
         assert_eq!(read(&kept), Ok(Some(b"last".to_vec())));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bind_retry_waits_differ_between_processes() {
+        assert_ne!(bind_retry_waits(101), bind_retry_waits(102));
+        assert_eq!(bind_retry_waits(100), [50, 100, 150]);
+        assert_eq!(bind_retry_waits(149), [99, 149, 199]);
+    }
+
+    #[test]
+    fn bind_listener_succeeds_when_holder_releases_after_60ms() {
+        let holder = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = holder.local_addr().unwrap().to_string();
+        let dropper = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            drop(holder);
+        });
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let listener = rt.block_on(bind_listener(&addr));
+        dropper.join().unwrap();
+        assert!(
+            listener.is_ok(),
+            "expected bind to succeed after release: {listener:?}"
+        );
+    }
+
+    #[test]
+    fn bind_listener_fails_with_addr_in_use_after_retries() {
+        let _holder = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = _holder.local_addr().unwrap().to_string();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let began = std::time::Instant::now();
+        let err = rt.block_on(bind_listener(&addr)).unwrap_err();
+        let elapsed = began.elapsed();
+        assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse);
+        let min_ms: u64 = bind_retry_waits(std::process::id()).iter().sum::<u64>() - 20;
+        assert!(
+            elapsed >= std::time::Duration::from_millis(min_ms),
+            "expected >= {min_ms} ms of retries, got {elapsed:?}"
+        );
     }
 }

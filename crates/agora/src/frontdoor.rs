@@ -1705,6 +1705,17 @@ fn end_own_start(lock: &Path) {
     }
 }
 
+/// Whether `records` shows this hub start (at or after `started_at_ms`) refused because its
+/// listen address was in use (`EXIT_ADDR_IN_USE`, `t-19412`).
+fn lost_its_address(records: &[crate::supervise::Record], started_at_ms: u64) -> bool {
+    records.last().is_some_and(|r| {
+        r.at >= started_at_ms
+            && r.kind == "refused"
+            && r.end.signal == 0
+            && r.end.code == i32::from(crate::hubcli::EXIT_ADDR_IN_USE)
+    })
+}
+
 /// [`ensure`], leaving it to the caller to say that the hub's address is taken. `told`: this start has already told the person that the
 /// role ends with its terminal.
 fn bring_up(
@@ -1725,11 +1736,19 @@ fn bring_up(
         return Err(NotUp::AddressTaken);
     }
     let mut started_here = false;
+    let mut started_at_ms: u64 = 0;
     let mut in_job = InJob::default();
     if unheld && !answers {
         let mine = claim(&lock).map_err(|e| lock_failed(say, &lock, &e))?;
         if let Claim::Mine = mine {
             started_here = true;
+            started_at_ms = u64::try_from(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis(),
+            )
+            .unwrap_or(u64::MAX);
             say.out(
                 key!("frontdoor-starting"),
                 &[("role", role.label(say).into())],
@@ -1799,6 +1818,16 @@ fn bring_up(
         // after it: this start's hub ends when another one took the port, and that one answers from then on. (On Windows a look at a port
         // nobody listens on takes half a second, long enough for both to happen in it.)
         let ended = read_lock(&lock).is_some_and(|l| !l.alive());
+        // t-19412: when this start's hub ended with EXIT_ADDR_IN_USE, advance to the next port
+        // instead of probing who answers afterwards.
+        if ended
+            && started_here
+            && role == Role::Hub
+            && lost_its_address(&crate::supervise::read_record(home, role), started_at_ms)
+        {
+            end_own_start(&lock);
+            return Err(NotUp::AddressTaken);
+        }
         if ready() {
             // Something answers at the hub's address; whose it is, its certificate says. Two homes started in the same second can have
             // chosen one port: only one of their hubs gets it, and the other home must not take that one for its own.
@@ -4818,5 +4847,21 @@ mod tests {
     fn f394_parse_string_rejects_plus_in_unicode_escape() {
         assert_eq!(parse_string(r#""\u+123""#), None);
         assert_eq!(parse_string(r#""\u0123""#), Some(("\u{0123}".into(), "")));
+    }
+
+    #[test]
+    fn lost_its_address_checks_this_starts_refusal_code() {
+        let rec = |at, kind: &str, code| crate::supervise::Record {
+            at,
+            kind: kind.to_string(),
+            end: crate::supervise::End { code, signal: 0 },
+            up_ms: 300,
+            count: 0,
+        };
+        let busy = i32::from(crate::hubcli::EXIT_ADDR_IN_USE);
+        assert!(lost_its_address(&[rec(1000, "refused", busy)], 1000));
+        assert!(!lost_its_address(&[rec(999, "refused", busy)], 1000));
+        assert!(!lost_its_address(&[rec(1000, "refused", 1)], 1000));
+        assert!(!lost_its_address(&[], 1000));
     }
 }
