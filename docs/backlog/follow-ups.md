@@ -8,6 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Just after the hub's restart an open window reads "0 of 2 machines online" for about 0.1 s** (t-19514, agent-69, Linux, 2027-01-02).
+  The window is connected again before the machines are; nothing stays wrong. Seen once in an update from 0.3.115, read every 0.1 s.
+
 - **A download started while a late part loads stops that part in WebKit** (t-19508, agent-69, Linux, 2027-01-02). The same with a link the
   server answers with 204. The Office's place then says "This part could not be loaded" and its button brings it; it could ask once more itself.
 
