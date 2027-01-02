@@ -1,0 +1,1 @@
+- Starting Agora right after it was ended by force could fail while the old one was still closing; it now waits for it.

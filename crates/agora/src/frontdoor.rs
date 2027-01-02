@@ -1611,12 +1611,14 @@ fn ends_after_its_supervisor(home: &Path, m: &Machine, role: Role) -> bool {
     let Some(dead) = read_lock(&lock).filter(|l| !l.alive()) else {
         return false;
     };
+    let data = home.join("data");
     let end = Instant::now() + ORPHAN_WAIT;
     // Two looks in a row: a busy machine's one missed answer must not start a second role beside one that runs.
     let mut missed = false;
     while Instant::now() < end {
         std::thread::sleep(Duration::from_millis(100));
-        let gone = !role_answers(home, m, role);
+        let gone =
+            !role_answers(home, m, role) && (role != Role::Node || !crate::node_holds_data(&data));
         if holder(home, role).is_some() || (gone && missed) {
             return true;
         }
@@ -1729,8 +1731,11 @@ fn bring_up(
     let lock = role.lock(home);
     let log = role.log(home);
     let unheld = holder(home, role).is_none();
-    let answers =
-        unheld && role_answers(home, m, role) && !ends_after_its_supervisor(home, m, role);
+    let dead_lock = read_lock(&lock).is_some_and(|l| !l.alive());
+    let node_holds = role == Role::Node && dead_lock && crate::node_holds_data(&home.join("data"));
+    let answers = unheld
+        && (role_answers(home, m, role) || node_holds)
+        && !ends_after_its_supervisor(home, m, role);
     if answers && role == Role::Hub && manual_hub(m) == Some(false) && holder(home, role).is_none()
     {
         return Err(NotUp::AddressTaken);

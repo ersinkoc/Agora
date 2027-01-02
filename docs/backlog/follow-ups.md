@@ -1193,3 +1193,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **If a flow's give ever starts an agent, it must wait on `node.resource_limit` with `open_files`** (by reading, round 95). Today a give
   goes only to an agent that runs, so this is not reached. `GiveAnswer::of` ends the run on that code, though a machine whose file table
   is full has room again soon.
+- **A node data folder still held after `ORPHAN_WAIT` (10 s) beside a dead supervisor's lock reports "not ready" only after the whole 20 s
+  wait** (`frontdoor.rs`, `ends_after_its_supervisor`). After removing the dead lock nothing is started, so the person waits 30 s in total
+  without a message saying the folder is still in use.

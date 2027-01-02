@@ -3214,6 +3214,69 @@ fn a_node_that_ends_after_its_killed_supervisor_is_started_again() {
     assert!(!lock.exists(), "no second node, and the old lock is gone");
 }
 
+/// When a dying node after a killed supervisor already closed `node.sock` but still
+/// holds `data.lock` longer than `HOME_LOCK_WAIT` (1 s), `agora` must wait in
+/// `ends_after_its_supervisor` until the lock is released instead of starting a second node that
+/// fails with `AddrInUse`.
+#[test]
+fn a_node_holding_data_lock_after_its_killed_supervisor_is_waited_for() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let (home, _) = node_home_with_an_adapter_kind("orphan-datalock");
+    let _down = Down(home.to_path_buf());
+    let data = home.join("data");
+    let run_dir = home.join("run");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&run_dir).unwrap();
+
+    // Dead supervisor lock (a process that already exited).
+    let mut dead = agora(&home, &["--version"]).spawn().unwrap();
+    let _ = dead.wait().unwrap();
+    std::fs::write(run_dir.join("node.lock"), format!("{} 1\n", dead.id())).unwrap();
+
+    // Hold `data.lock` exclusively with no `node.sock` for 2.5 s (> HOME_LOCK_WAIT = 1 s).
+    let lock_file =
+        agora_platform::open_lock_private(&data.join(agora_node::daemon::HOME_LOCK_FILE)).unwrap();
+    lock_file.try_lock().unwrap();
+    let (code, out, err) = std::thread::scope(|s| {
+        let up = s.spawn(|| run(&home, &[]));
+        std::thread::sleep(Duration::from_millis(2500));
+        drop(lock_file);
+        up.join().unwrap()
+    });
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    assert_eq!(run(&home, &["agent", "list"]).0, 0, "{}", logs(&home));
+    assert_eq!(run(&home, &["down"]).0, 0);
+}
+
+/// With no `run/node.lock` at all and `data.lock` held briefly (0.5 s <
+/// `HOME_LOCK_WAIT`), `agora` must still start the node and wait its normal lock wait instead of
+/// mistaking the brief holder for a running node and waiting 20 s for "not ready".
+#[test]
+fn a_node_without_a_supervisor_lock_and_briefly_held_data_lock_starts() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let (home, _) = node_home_with_an_adapter_kind("brief-datalock");
+    let _down = Down(home.to_path_buf());
+    let data = home.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+
+    let lock_file =
+        agora_platform::open_lock_private(&data.join(agora_node::daemon::HOME_LOCK_FILE)).unwrap();
+    lock_file.try_lock().unwrap();
+    let (code, out, err) = std::thread::scope(|s| {
+        let up = s.spawn(|| run(&home, &[]));
+        std::thread::sleep(Duration::from_millis(500));
+        drop(lock_file);
+        up.join().unwrap()
+    });
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    assert_eq!(run(&home, &["agent", "list"]).0, 0, "{}", logs(&home));
+    assert_eq!(run(&home, &["down"]).0, 0);
+}
+
 /// t-13371: the Windows half of the test above. The end of a session reaches each process in the order of its shutdown level, the
 /// node's hidden window as WM_ENDSESSION and an agent's console as its end. Here the order is chosen: `agents_first` ends two agents
 /// 20 ms before the node's and its supervisor's windows hear the end, otherwise 20 ms after; a third agent is slow and is ended only
