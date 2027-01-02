@@ -199,6 +199,9 @@ would be tens of messages in an hour for each agent. **The hub passes the answer
 they do today when a person looks at a folder's changes. Who may look at the folder's files may see this, nobody else. It comes after step one
 has been in use, and the schema lines are written and shown to the maintainer first.
 
+The names `is_secret_path` knows, and the files a confined run may not read, are left out here too, before the answer leaves the node. The hub
+writes none of the names anywhere: not in its store, its log or its audit.
+
 ## What the list cannot know
 
 - A file met only by searching (`grep -r`, a build, a test), or by a path put together with a variable or a pattern.

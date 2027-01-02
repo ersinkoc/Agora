@@ -28,7 +28,10 @@ gives it nearly the weight of an instruction. So as little free text as possible
 > aero/agent-14 says a red around "src/server.rs" is its own for now.
 
 This is nearly all of the wish, the maintainer's own example included, and leaves hardly any room for an instruction. A path is still a name
-chosen by others: only plain names are written, by ADR-0217's rule; any other is refused.
+chosen by others: only plain names are written, by ADR-0217's rule, and **the path must exist** as a file or folder inside the receiver's checkout
+when the note is sent, or be one the sender's session has met, if it was just deleted. Anything else is refused. Without this, "please delete
+the old tests now" would pass as a path, and facts would be free words by a side door. Somebody can still create a file of such a name; that
+small rest is the same as in ADR-0217, and it leaves a trace.
 
 **Words, the second step.** One free line, for what no fact says. Behind its own switch, and **never for an agent that runs without asking for
 approvals**, because nothing then stands between the words and the act. The frame is the node's, before and after:
@@ -79,8 +82,9 @@ under `schema/` for one machine. If the window needs a field to mark a note as o
 
 ## Tests it must have
 
-A forged frame, a line break, an invisible character and a link inside the words: refused. A note to a run with an approval waiting: nothing is
-decided. `Stop` with a note waiting: the turn ends. The receiver's switch off: nothing arrives and the sender hears it. A late answer: not given.
+A forged frame, a line break, an invisible character and a link inside the words: refused. A fact whose path is a sentence and
+no file: refused. A note to a run with an approval waiting: nothing is decided. `Stop` with a note waiting: the turn ends. The receiver's
+switch off: nothing arrives and the sender hears it. A late answer: not given.
 
 ## Alternatives
 
