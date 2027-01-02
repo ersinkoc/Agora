@@ -890,6 +890,7 @@ impl<'a> Audit<'a> {
     }
 
     /// An immediate answer may retry a failed row without repeating one already committed. Busy/locked never retries.
+    /// A writer that waits for nobody (`Audit::at_once`) does not retry here.
     pub(crate) fn record_target_immediate(
         &self,
         session: &str,
@@ -901,31 +902,34 @@ impl<'a> Audit<'a> {
     ) -> ImmediateAuditWrite {
         let mut delayed = false;
         let began = std::time::Instant::now();
-        let (id, report) = match self
-            .record_target_phased(session, at_ms, who, action, outcome, target)
-        {
-            Ok(saved) => saved,
-            Err(error) if !error.busy && began.elapsed() < std::time::Duration::from_secs(1) => {
-                delayed = true;
-                match self.record_target_phased(session, at_ms, who, action, outcome, target) {
-                    Ok(saved) => saved,
-                    Err(_) => {
-                        return ImmediateAuditWrite {
-                            id: None,
-                            delayed,
-                            missing: Some("row_missing"),
+        let (id, report) =
+            match self.record_target_phased(session, at_ms, who, action, outcome, target) {
+                Ok(saved) => saved,
+                Err(error)
+                    if !error.busy
+                        && self.missed.is_none()
+                        && began.elapsed() < std::time::Duration::from_secs(1) =>
+                {
+                    delayed = true;
+                    match self.record_target_phased(session, at_ms, who, action, outcome, target) {
+                        Ok(saved) => saved,
+                        Err(_) => {
+                            return ImmediateAuditWrite {
+                                id: None,
+                                delayed,
+                                missing: Some("row_missing"),
+                            }
                         }
                     }
                 }
-            }
-            Err(_) => {
-                return ImmediateAuditWrite {
-                    id: None,
-                    delayed,
-                    missing: Some("row_missing"),
+                Err(_) => {
+                    return ImmediateAuditWrite {
+                        id: None,
+                        delayed,
+                        missing: Some("row_missing"),
+                    }
                 }
-            }
-        };
+            };
         if let Some((mark, report)) = report {
             let began = std::time::Instant::now();
             match self.write_reported_typed(mark, &report) {

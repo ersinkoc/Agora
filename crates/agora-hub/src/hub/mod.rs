@@ -531,6 +531,32 @@ mod audit_status_tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// F519191: an immediate write through `Audit::at_once` does not retry on the worker; `whole()` hands it over and counts it delayed.
+    #[test]
+    fn a_failed_at_once_whole_audit_is_handed_over_and_counted_delayed() {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let target = crate::audit::Target::of_node("n1");
+        hub.store().fail_next_audit_insert_for_test();
+        let got = hub.ended_rows().whole(
+            "test_whole",
+            false,
+            |audit| audit.record_target_immediate("", 1, "-", "test_whole", "ok", &target),
+            || crate::audit::MissingRow::new(1, "-", "", "test_whole", "test_whole", &target),
+            "ok",
+        );
+        assert_eq!(got, None);
+        hub.ended_rows().write_queued();
+        assert_eq!(hub.audit_rows_lost(), 0);
+        assert_eq!(hub.audit_rows_delayed(), 1);
+        assert_eq!(
+            crate::audit::Audit::new(hub.store())
+                .list(0, None, 10)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
     #[test]
     fn a_refused_sign_in_does_not_retry_a_failed_audit_insert() {
         let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();

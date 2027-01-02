@@ -231,11 +231,15 @@ impl EndedRows {
                     None => Err(StoreError("not written yet".into())),
                 }
             });
-            if let Some(Ok((id, delayed))) = wrote {
-                if delayed {
-                    self.loss.note_delayed(action);
+            match wrote {
+                Some(Ok((id, delayed))) => {
+                    if delayed {
+                        self.loss.note_delayed(action);
+                    }
+                    return Some(id);
                 }
-                return Some(id);
+                Some(Err(_)) => self.loss.note_delayed(action),
+                None => {}
             }
         }
         self.push(Row::Whole {

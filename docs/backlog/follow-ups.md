@@ -1026,6 +1026,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The takeover looks at the kept record a last time under the record's lock, right before it makes its own. A lock cannot close what is
   left: the takeover writes nothing the node looks at before the new hub runs, so a newer record a moment after its commit is as bad as
   one a moment before, and two hubs would claim to follow the same one.
+- **`hub_record::offer` writes no log line when the pin is refused or a write fails** (F519189). The older refusal notes are removed
+  before the write on purpose; only a log line for a refused pin or failed write is left.
 - **A takeover stops on `ENOLCK` where a file system lacks a lock service** (t-15663). Linux `flock` errors that map to
   `ErrorKind::Unsupported` (`EOPNOTSUPP`, `ENOSYS`) now let takeover proceed, matching the node (`hub_record.rs`: `offer`,
   `leave_strange`, `reconcile` all take no record without the lock). `ENOLCK` (NFS without a lock service) has no stable `ErrorKind`
