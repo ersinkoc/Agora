@@ -49,9 +49,9 @@ Never edit these. They hold keys, certificates and the node's own state.
 | `link/` | this machine's certificate for the hub, from `agora join` or `agora wing enroll` |
 | `hub/` | default folder for the hub's database and keys on the machine running the hub |
 | `hub/hub.db.before-raise` | your Agora's database as it was before an update that changed its form. It is kept for 7 days, then removed, and `agora status` names it. It may still hold what was removed since. Agora puts it back by itself when the updated program ends with an error before it is up |
-| `hub/ca.pem` | the public certificate of your Agora's certificate authority. `agora hub ca path` locates it. Keep the private key `hub/ca.key` on this machine |
+| `hub/ca.pem` | the public certificate of your Agora's certificate authority. `agora hub ca path` locates it. Keep the private key `hub/ca.key` secret: its only copy should be the one you keep with your backup, where only you can read it |
 | `hub/releases/` | copies of programs for other machines, kept only on the machine running your Agora. You may remove old copies here only on a machine that joined another Agora |
-| `hub/backups/` | Agora saves a database copy here only when you run `agora hub backup`. By default, it keeps the newest seven copies it named itself. The copy excludes separate key files. Use `agora hub backup FILE` with a distinct name, not Agora's `hub-<timestamp>.db` form, for a copy the automatic clean-up leaves alone |
+| `hub/backups/` | Agora saves a database copy here only when you run `agora hub backup`. By default, it keeps the newest seven copies it named itself. The copy excludes separate key files. Keep a copy outside this folder, together with `hub/ca.pem` and the secret `hub/ca.key`: without both, every machine has to join again after a restore. Tasks made, taken or reported after the backup do not come back. Use `agora hub backup FILE` with a distinct name, not Agora's `hub-<timestamp>.db` form, for a copy the automatic clean-up leaves alone |
 | `logs/hub.log`, `logs/node.log` | logs; a line of Agora's own starts with its time in UTC (`2026-12-24T06:52:03Z`); one over 5 MiB at a start is renamed to `.1` |
 | `worktrees/` | git worktrees made for agents (`agora agent start KIND --worktree`) |
 | `agents/` | programs installed by `agora agent install NAME --list FILE --root-key KEY` |

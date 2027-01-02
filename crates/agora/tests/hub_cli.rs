@@ -422,6 +422,76 @@ fn the_hub_database_can_be_backed_up_pruned_and_restored_from_the_command_line()
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// t-19144: what a backup cannot bring back is said when it is made and when it is restored, not found out after the loss.
+#[test]
+fn backup_and_restore_say_what_a_backup_does_not_hold() {
+    use agora_hub::store::EventStore;
+    let home = tmp("backup-words");
+    let run = |lang: &str, args: &[&str]| {
+        let out = agora(&home, args).env("AGORA_LANG", lang).output().unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.status.success(), "{args:?}: {text}");
+        text
+    };
+    run("en", &["hub", "code"]);
+    let hub = home.join("hub");
+    let key = std::fs::read_to_string(hub.join("ca.key")).unwrap();
+    let secret = key.lines().nth(1).unwrap();
+
+    // In the hub's own folder, by Agora's name or by the person's: lost with it. Elsewhere: not said.
+    let elsewhere = home.join("elsewhere.db");
+    let inside = hub.join("mine.db");
+    for (args, lost) in [
+        (vec!["hub", "backup"], true),
+        (vec!["hub", "backup", inside.to_str().unwrap()], true),
+        (vec!["hub", "backup", elsewhere.to_str().unwrap()], false),
+    ] {
+        let text = run("en", &args);
+        assert_eq!(text.contains("you lose the backup too"), lost, "{text}");
+        for name in ["ca.pem", "ca.key"] {
+            let path = hub.join(name).display().to_string();
+            assert!(text.contains(&path), "{path}: {text}");
+        }
+        assert!(text.contains("every machine has to join again"), "{text}");
+        assert!(!text.contains(secret), "the key itself is never printed");
+    }
+
+    // No event in it: the file's own time, and it says so.
+    let file = elsewhere.to_str().unwrap();
+    let text = run("en", &["hub", "restore", file]);
+    assert!(
+        text.contains("Nothing is recorded in this backup"),
+        "{text}"
+    );
+    assert!(
+        text.contains("reported after the backup are gone"),
+        "{text}"
+    );
+    assert!(text.contains("joined after it has to join again"), "{text}");
+
+    // With events: the last one's time, whatever the file's is.
+    let store = SqliteStore::open(&elsewhere).unwrap();
+    for (seq, at_ms) in [(1, 1_763_042_520_000), (2, 1_794_578_520_000)] {
+        store.append("hub", seq, at_ms, &[]).unwrap();
+    }
+    drop(store);
+    let text = run("en", &["hub", "restore", file]);
+    assert!(text.contains("is from 2026-11-13 14:02 UTC"), "{text}");
+    let text = run("tr", &["hub", "restore", file]);
+    assert!(text.contains("2026-11-13 14:02 UTC tarihli"), "{text}");
+    assert!(text.contains("görevler kayboldu"), "{text}");
+
+    // An import promises the machines' own things only.
+    let fresh = home.join("fresh").display().to_string();
+    let text = run("en", &["hub", "import", file, "--hub-dir", &fresh]);
+    assert!(text.contains("do not come back"), "{text}");
+    let _ = std::fs::remove_dir_all(home);
+}
+
 /// F518611 (Windows): another program has the hub's database open, which keeps it from being moved: `restore` and `import` say so,
 /// change nothing and leave no file of theirs behind; once it is closed both go on.
 #[cfg(windows)]

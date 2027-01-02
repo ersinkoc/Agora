@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **No machine and no agent is told of a restore** (t-19144, same run, two machines). Of 14 cards the 4 made after the backup were gone, and
+  of the 10 in it one claim and one report. The reported card stood as being worked on again, by an agent whose report had been taken.
+  Nothing said so: `resyncs` stayed empty and no log had a line. A machine that joined after the backup saw only transport errors, and its
+  agent `board.unavailable`. `agora hub restore` says it to the person who runs it; the window and the agents need a field of their own.
+
 - **CLI exit status after a lost reply** (t-18864, **decision**). A mutation may have succeeded even when the command exits 1.
   Decide whether to document a state check before retrying or reserve a distinct exit status for scripts.
   Some terminal commands (stop, prompt, config, start) keep only the code. Preserve the hub’s relayed flag to distinguish unsent requests.

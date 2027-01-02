@@ -3824,12 +3824,44 @@ pub fn hub_backup(say: &Say, o: &Opts) -> ExitCode {
                 key!("cli-hub-backup"),
                 &[("path", path.display().to_string().into())],
             );
+            if lies_inside(&path, &dir) {
+                say.out(key!("cli-hub-backup-inside"), &[]);
+            }
+            // Only the two files' names: what is in them is never read here.
+            let file = |name: &str| dir.join(name).display().to_string();
+            say.out(
+                key!("cli-hub-backup-keys"),
+                &[
+                    ("cert", file("ca.pem").into()),
+                    ("key", file("ca.key").into()),
+                ],
+            );
             ExitCode::SUCCESS
         }
         Err(e) => {
             say.err(key!("cli-hub-failed"), &[("reason", e.into())]);
             ExitCode::from(1)
         }
+    }
+}
+
+/// Whether `file` lies in the folder `dir` or below it: whoever loses that folder loses the file.
+fn lies_inside(file: &Path, dir: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    matches!((real(file), real(dir)), (Some(file), Some(dir)) if file.starts_with(&dir))
+}
+
+/// The line that says how far the backup `file` reaches: its last event's time, or the file's own when it holds no event.
+fn say_backup_reach(say: &Say, file: &Path) {
+    let saved = || {
+        let at = std::fs::metadata(file).ok()?.modified().ok()?;
+        let ms = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+        u64::try_from(ms).ok()
+    };
+    if let Some(at) = agora_hub::store::last_event_ms(file) {
+        say.out(key!("cli-hub-restored-until"), &[("when", utc(at).into())]);
+    } else if let Some(at) = saved() {
+        say.out(key!("cli-hub-restored-file"), &[("when", utc(at).into())]);
     }
 }
 
@@ -3891,6 +3923,8 @@ pub fn hub_restore(say: &Say, o: &Opts) -> ExitCode {
                 key!("cli-hub-restored"),
                 &[("path", dest.display().to_string().into())],
             );
+            say_backup_reach(say, Path::new(file));
+            say.out(key!("cli-hub-restored-lost"), &[]);
             if let Some(name) = kept {
                 say.out(key!("cli-hub-import-kept"), &[("name", name.into())]);
             }

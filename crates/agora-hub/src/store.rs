@@ -2006,6 +2006,20 @@ fn to_u64(v: i64) -> u64 {
     u64::try_from(v).unwrap_or(0)
 }
 
+/// When the last event of the hub database at `path` was recorded (Unix ms); `None` when it holds none or cannot be read.
+pub fn last_event_ms(path: &Path) -> Option<u64> {
+    open_reader(path)
+        .ok()?
+        .query_row(
+            "SELECT at_ms FROM events ORDER BY pos DESC LIMIT 1",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+        .map(to_u64)
+        .filter(|ms| *ms > 0)
+}
+
 /// Checks that `path` is a healthy hub database this build can read: SQLite integrity check passes and the
 /// schema is not newer than ours.
 pub fn verify(path: &Path) -> Result<(), StoreError> {
