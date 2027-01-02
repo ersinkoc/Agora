@@ -2633,19 +2633,27 @@ Agents call the project's board all day, and each call runs under the hub's lock
 counts the live Rust memory a call needs beside what the hub already holds, at its peak, and the call's time. Release build; the same
 numbers in both runs, the times of the later calls:
 
-| Call | Before | Record written card by card | Cards shared with the undo copy | Rows compared one at a time |
-|---|---|---|---|---|
-| A claim | 322 MB, 138 to 141 ms | 264 MB, 119 ms | 193 MB, 110 to 114 ms | 59 MB, 106 to 111 ms |
-| A card read | 140 MB, 24 ms | unchanged | 70 MB, 10 ms | unchanged |
+| Call | Before | Record written card by card | Cards shared with the undo copy | Rows compared one at a time | Only a page copied |
+|---|---|---|---|---|---|
+| A claim | 322 MB, 138 to 141 ms | 264 MB, 119 ms | 193 MB, 110 to 114 ms | 59 MB, 106 to 111 ms | unchanged |
+| A card read | 140 MB, 24 ms | unchanged | 70 MB, 10 ms | unchanged | 2.4 MB, 1.5 ms |
+| The first read after a start | 269 MB, 130 to 146 ms | 269 MB | 258 MB | unchanged | unchanged, 124 to 129 ms |
+| The first claim after a start | 322 MB, 339 to 352 ms | 263 MB, 315 to 324 ms | 192 MB, 299 to 319 ms | 60 MB, 280 to 314 ms | unchanged |
 
 The stored record is now written card by card into its one buffer, instead of from a list of all cards and a JSON tree of them. Its
 bytes are the same: the store compares each card's with the row it holds.
 
 A copy of the board is taken before every call, to go back to when the change cannot be stored. It now shares its cards with the
-board, and a change makes only its own card new. What is left of a read is the list of all cards the answer is picked from.
+board, and a change makes only its own card new.
 
 The store read all the board's rows, copied every card and put the record together a second time to see which card had changed. It now
 reads one row at a time beside its card, and sees from the cards' places in the record that it would go together again.
+
+A read copied every card and wrote each out as JSON, also those the answer had no room for. It now picks from the board's own cards and
+copies those that go into the answer.
+
+These are the needs of one call beside what the hub holds, not the hub's memory. The board itself stays, 63 MB here, and the first call
+after a start reads all of it from the store. On Linux glibc also keeps what such calls freed, in an arena for each thread that made one.
 
 Every window that opens, and every other reader of the hub's whole view, gets a copy of it under the same lock. The view's cards are shared
 with its copies in the same way. Five windows opened at once on 19,000 cards that are not archived held 191 MB and now hold 6.7 MB until

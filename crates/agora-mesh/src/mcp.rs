@@ -14,7 +14,7 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
 use crate::broker::{
-    inbox_message_number, AskStatus, Limits, Mesh, MeshError, TaskEntry, TaskStatus,
+    inbox_message_number, AskStatus, Limits, Listed, Mesh, MeshError, TaskEntry, TaskStatus,
 };
 
 /// Versions of the MCP specification this server can speak, newest first.
@@ -869,11 +869,8 @@ fn ranked_position(rank: u64, priority: i32, id: &str) -> OpenPosition<'_> {
     )
 }
 
-fn open_position(task: &TaskEntry) -> OpenPosition<'_> {
-    let (rank, priority) = task
-        .fields
-        .as_ref()
-        .map_or((0, 0), |f| (f.rank, f.priority));
+fn open_position<'a>(task: &'a Listed<'_>) -> OpenPosition<'a> {
+    let (rank, priority) = task.rank();
     ranked_position(rank, priority, task.id.as_str())
 }
 
@@ -905,7 +902,7 @@ fn task_list_answer(
     me: &AgentId,
     status: Option<TaskStatus>,
     before: Option<Before<'_>>,
-    tasks: &[TaskEntry],
+    tasks: &[Listed<'_>],
 ) -> Value {
     let key = |id: &str| (task_id_number(id), id.to_string());
     let (id_before, ranked_before) = match before {
@@ -917,16 +914,13 @@ fn task_list_answer(
     let rank_open = ranked_before.is_some()
         || (id_before.is_none()
             && matches!(status, None | Some(TaskStatus::Open))
-            && tasks.iter().any(|t| {
-                t.status == TaskStatus::Open
-                    && t.fields
-                        .as_ref()
-                        .is_some_and(|f| f.rank != 0 || f.priority != 0)
-            }));
-    let own = |t: &TaskEntry| {
-        matches!(t.status, TaskStatus::Claimed | TaskStatus::Review) && t.owner.as_ref() == Some(me)
+            && tasks
+                .iter()
+                .any(|t| t.status == TaskStatus::Open && t.rank() != (0, 0)));
+    let own = |t: &Listed<'_>| {
+        matches!(t.status, TaskStatus::Claimed | TaskStatus::Review) && t.owner() == Some(me)
     };
-    let rank = |t: &TaskEntry| match (own(t), status, t.status) {
+    let rank = |t: &Listed<'_>| match (own(t), status, t.status) {
         (true, _, _) => 0,
         (false, Some(_), _) => 1,
         (false, None, TaskStatus::Claimed | TaskStatus::Review) => 1,
@@ -963,10 +957,16 @@ fn task_list_answer(
     let mut ranked_last = None;
     for &i in &order {
         let t = &tasks[i];
-        let row = task_row(t, status.is_some() || t.status != TaskStatus::Done);
-        let len = row.to_string().len() + 1;
         let always = own(t) && before.is_none();
-        if always || (!full && used + len <= TASK_LIST_BUDGET) {
+        // A card that goes into no answer is not copied or written out (t-19270): a board holds tens of thousands.
+        let fits = if full && !always {
+            None
+        } else {
+            let row = task_row(&t.entry(), status.is_some() || t.status != TaskStatus::Done);
+            let len = row.to_string().len() + 1;
+            (always || used + len <= TASK_LIST_BUDGET).then_some((row, len))
+        };
+        if let Some((row, len)) = fits {
             used += len;
             if !always {
                 let k = key(t.id.as_str());
@@ -1900,7 +1900,7 @@ impl McpConnection {
                     },
                     None => None,
                 };
-                let tasks = match mesh.task_list(me, status) {
+                let tasks = match mesh.listed(me, status) {
                     Ok(tasks) => tasks,
                     Err(e) => return done(Err(e)),
                 };
@@ -1908,7 +1908,7 @@ impl McpConnection {
                     let rows: Vec<Value> = tasks
                         .iter()
                         .filter(|t| t.id.as_str() == only)
-                        .map(|t| task_row(t, true))
+                        .map(|t| task_row(&t.entry(), true))
                         .collect();
                     return done(Ok(json!(rows)));
                 }
@@ -3891,6 +3891,198 @@ mod tests {
         (m, a, mine.as_str().to_string())
     }
 
+    fn position_of(task: &TaskEntry) -> OpenPosition<'_> {
+        let (rank, priority) = task
+            .fields
+            .as_ref()
+            .map_or((0, 0), |f| (f.rank, f.priority));
+        ranked_position(rank, priority, task.id.as_str())
+    }
+
+    /// [`task_list_answer`] as it was before t-19270, from a copy of every card.
+    fn answer_from_copies(
+        me: &AgentId,
+        status: Option<TaskStatus>,
+        before: Option<Before<'_>>,
+        tasks: &[TaskEntry],
+    ) -> Value {
+        let key = |id: &str| (task_id_number(id), id.to_string());
+        let (id_before, ranked_before) = match before {
+            Some(Before::Id(id)) => (Some(key(id)), None),
+            Some(Before::Ranked(position)) => (None, Some(position)),
+            None => (None, None),
+        };
+        // A task-id cursor from an older client continues in the original newest-first order.
+        let rank_open = ranked_before.is_some()
+            || (id_before.is_none()
+                && matches!(status, None | Some(TaskStatus::Open))
+                && tasks.iter().any(|t| {
+                    t.status == TaskStatus::Open
+                        && t.fields
+                            .as_ref()
+                            .is_some_and(|f| f.rank != 0 || f.priority != 0)
+                }));
+        let own = |t: &TaskEntry| {
+            matches!(t.status, TaskStatus::Claimed | TaskStatus::Review)
+                && t.owner.as_ref() == Some(me)
+        };
+        let rank = |t: &TaskEntry| match (own(t), status, t.status) {
+            (true, _, _) => 0,
+            (false, Some(_), _) => 1,
+            (false, None, TaskStatus::Claimed | TaskStatus::Review) => 1,
+            (false, None, TaskStatus::Open) => 2,
+            (false, None, TaskStatus::Done) => 3,
+        };
+        let mut order: Vec<usize> = (0..tasks.len())
+            .filter(|&i| {
+                if let Some(position) = ranked_before {
+                    position_of(&tasks[i]) > position
+                } else {
+                    id_before
+                        .as_ref()
+                        .is_none_or(|b| key(tasks[i].id.as_str()) < *b)
+                }
+            })
+            .collect();
+        order.sort_by(|&x, &y| {
+            let a = &tasks[x];
+            let b = &tasks[y];
+            rank(a).cmp(&rank(b)).then_with(|| {
+                if rank_open && a.status == TaskStatus::Open && b.status == TaskStatus::Open {
+                    position_of(a).cmp(&position_of(b))
+                } else {
+                    key(b.id.as_str()).cmp(&key(a.id.as_str()))
+                }
+            })
+        });
+        let mut taken: Vec<Option<Value>> = vec![None; tasks.len()];
+        let mut used = 2; // `[` and `]`
+        let mut full = false;
+        let mut omitted: BTreeMap<&'static str, u64> = BTreeMap::new();
+        let mut oldest_taken: Option<(u64, String)> = None;
+        let mut ranked_last = None;
+        for &i in &order {
+            let t = &tasks[i];
+            let row = task_row(t, status.is_some() || t.status != TaskStatus::Done);
+            let len = row.to_string().len() + 1;
+            let always = own(t) && before.is_none();
+            if always || (!full && used + len <= TASK_LIST_BUDGET) {
+                used += len;
+                if !always {
+                    let k = key(t.id.as_str());
+                    if oldest_taken.as_ref().is_none_or(|o| k < *o) {
+                        oldest_taken = Some(k);
+                    }
+                }
+                if t.status == TaskStatus::Open {
+                    ranked_last = Some(t);
+                }
+                taken[i] = Some(row);
+            } else {
+                full = true;
+                *omitted.entry(status_word(t.status)).or_default() += 1;
+            }
+        }
+        let rows: Vec<Value> = if rank_open {
+            order.into_iter().filter_map(|i| taken[i].take()).collect()
+        } else {
+            taken.into_iter().flatten().collect()
+        };
+        let mut content = vec![json!({"type": "text", "text": Value::Array(rows).to_string()})];
+        let over_budget = used > TASK_LIST_BUDGET;
+        if !omitted.is_empty() || over_budget {
+            let mut note = json!({
+                "omitted": omitted,
+                "hint": "Filter by status for details. Pass next_before as before with that status for the next page, or ask by task_id.",
+            });
+            if status.is_some() && !omitted.is_empty() {
+                if rank_open && status == Some(TaskStatus::Open) {
+                    if let Some(task) = ranked_last {
+                        let (_, rank, priority, _) = position_of(task);
+                        note["next_before"] =
+                            json!(format!("rank:{rank}:{}:{}", priority.0, task.id.as_str()));
+                    }
+                } else if let Some((_, id)) = oldest_taken {
+                    note["next_before"] = json!(id);
+                }
+            }
+            if over_budget {
+                note["over_budget"] = json!(true);
+            }
+            content.push(json!({"type": "text", "text": note.to_string()}));
+        }
+        json!({"content": content, "isError": false})
+    }
+
+    /// On a board far too big for one answer, with and without ranks: every filter, and every page of it by both kinds of cursor, is word
+    /// for word the answer that was made from a copy of every card.
+    #[test]
+    fn a_page_chosen_from_the_board_is_the_one_chosen_from_copies_of_every_card() {
+        use crate::broker::Holders;
+        use agora_core::TaskId;
+        use TaskStatus::{Claimed, Done, Open, Review};
+        for ranked in [false, true] {
+            let (mut mesh, ..) = setup();
+            let (a, b) = (AgentId::new("a"), AgentId::new("b"));
+            let cards: Vec<TaskEntry> = (1..=400)
+                .map(|n: usize| {
+                    let status = [Open, Claimed, Review, Done, Done][n % 5];
+                    let owner = [&a, &b][usize::from(!n.is_multiple_of(9))].clone();
+                    TaskEntry {
+                        id: TaskId::new(format!("t-{n}")),
+                        project: if n % 50 == 1 { "other" } else { "p" }.into(),
+                        title: format!("card {n}"),
+                        detail: "x".repeat(n * 97 % 20_000),
+                        depends_on: n
+                            .is_multiple_of(7)
+                            .then(|| TaskId::new("t-5"))
+                            .into_iter()
+                            .collect(),
+                        parent_task_id: None,
+                        status,
+                        owner: (status != Open).then_some(owner),
+                        creator: None,
+                        summary: (status == Done).then(|| "done \"so\"".repeat(n % 300)),
+                        review: None,
+                        fields: (ranked || n.is_multiple_of(4)).then(|| {
+                            agora_protocol::v1::TaskFields {
+                                rank: if ranked { (n % 3) as u64 } else { 0 },
+                                priority: if ranked { (n / 5 % 5) as i32 } else { 0 },
+                                archived: n.is_multiple_of(20),
+                                ..Default::default()
+                            }
+                        }),
+                        reviews: None,
+                        holders: Holders::default(),
+                        authors: Holders::default(),
+                    }
+                })
+                .collect();
+            mesh.import_tasks(1000, &cards);
+            let mut pages = 0;
+            for status in [None, Some(Open), Some(Claimed), Some(Review), Some(Done)] {
+                let ids = [None, Some("t-9999"), Some("t-200"), Some("t-1")];
+                let mut cursors: Vec<Option<String>> = ids.map(|c| c.map(String::from)).into();
+                while let Some(cursor) = cursors.pop() {
+                    let before = || cursor.as_deref().and_then(|c| parse_before(c, status));
+                    assert_eq!(before().is_some(), cursor.is_some(), "{cursor:?}");
+                    let now =
+                        task_list_answer(&a, status, before(), &mesh.listed(&a, status).unwrap());
+                    let copies = mesh.task_list(&a, status).unwrap();
+                    let was = answer_from_copies(&a, status, before(), &copies);
+                    assert!(now == was, "{ranked} {status:?} {cursor:?}");
+                    pages += 1;
+                    let note = now["content"][1]["text"].as_str();
+                    let note = note.and_then(|n| serde_json::from_str::<Value>(n).ok());
+                    cursors.extend(
+                        note.and_then(|n| n["next_before"].as_str().map(|c| Some(c.to_owned()))),
+                    );
+                }
+            }
+            assert!(pages > 24, "only {pages} pages");
+        }
+    }
+
     /// t-568 (1): a board too big for one answer lists within `TASK_LIST_BUDGET`: the caller's own claimed row always, then the
     /// others in priority order, done rows without detail and summary; content[0] keeps its shape (an array of rows) and content[1]
     /// says how many of each status were left out. Before, the whole board was one answer (and the hub refused it past 960 KiB).
@@ -4038,7 +4230,7 @@ mod tests {
         );
         let ranked = collect(&mut mesh, &mut client, None, true);
         let mut wanted = mesh.task_list(&agent, Some(TaskStatus::Open)).unwrap();
-        wanted.sort_by(|left, right| open_position(left).cmp(&open_position(right)));
+        wanted.sort_by(|left, right| position_of(left).cmp(&position_of(right)));
         assert_eq!(
             ranked,
             wanted.iter().map(|row| row.id.as_str()).collect::<Vec<_>>()

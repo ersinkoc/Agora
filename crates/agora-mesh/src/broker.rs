@@ -852,6 +852,17 @@ pub enum TaskStatus {
     Done,
 }
 
+impl TaskStatus {
+    fn of(state: &TaskState) -> Self {
+        match state {
+            TaskState::Open => Self::Open,
+            TaskState::Claimed(_) => Self::Claimed,
+            TaskState::Review(_) => Self::Review,
+            TaskState::Done(_) => Self::Done,
+        }
+    }
+}
+
 /// What a new task is tied to besides its dependencies.
 #[derive(Default)]
 pub(crate) struct TaskLinks<'a> {
@@ -880,7 +891,42 @@ struct TaskRec {
     handed: Option<(u64, AgentId)>,
 }
 
+/// A card of [`Mesh::listed`].
+pub(crate) struct Listed<'a> {
+    pub(crate) id: &'a TaskId,
+    pub(crate) status: TaskStatus,
+    mesh: &'a Mesh,
+    rec: &'a TaskRec,
+}
+
+impl Listed<'_> {
+    pub(crate) fn owner(&self) -> Option<&AgentId> {
+        self.rec.held_by()
+    }
+
+    /// Its rank and priority, 0 for none.
+    pub(crate) fn rank(&self) -> (u64, i32) {
+        let fields = self.rec.fields.as_ref();
+        fields.map_or((0, 0), |f| (f.rank, f.priority))
+    }
+
+    /// The whole card, with what it waits on.
+    pub(crate) fn entry(&self) -> TaskEntry {
+        let mut entry = self.mesh.entry(self.id, self.rec);
+        let shown = self.mesh.shown_fields(self.rec);
+        if shown.waits_on_archived || shown.waits || entry.fields.is_some() {
+            entry.fields = Some(shown);
+        }
+        entry
+    }
+}
+
 impl TaskRec {
+    /// Who holds it, gave its report or did it. ADR-0163 Amendment A: a person's own move names no agent.
+    fn held_by(&self) -> Option<&AgentId> {
+        self.task.state().agent()
+    }
+
     fn is_archived(&self) -> bool {
         self.fields.as_ref().is_some_and(|fields| fields.archived)
     }
@@ -3918,13 +3964,6 @@ impl Mesh {
     }
 
     fn entry(&self, id: &TaskId, t: &TaskRec) -> TaskEntry {
-        let (status, owner) = match t.task.state() {
-            TaskState::Open => (TaskStatus::Open, None),
-            TaskState::Claimed(_) => (TaskStatus::Claimed, t.task.state().agent().cloned()),
-            // ADR-0163 Amendment A: a person's own move names no agent.
-            TaskState::Review(_) => (TaskStatus::Review, t.task.state().agent().cloned()),
-            TaskState::Done(_) => (TaskStatus::Done, t.task.state().agent().cloned()),
-        };
         TaskEntry {
             id: id.clone(),
             project: t.project.clone(),
@@ -3932,8 +3971,8 @@ impl Mesh {
             detail: t.detail.clone(),
             depends_on: t.depends_on.clone(),
             parent_task_id: t.parent_task_id.clone(),
-            status,
-            owner,
+            status: TaskStatus::of(t.task.state()),
+            owner: t.held_by().cloned(),
             creator: t.creator.clone(),
             summary: t.summary.clone(),
             review: t.review.clone(),
@@ -4538,20 +4577,28 @@ impl Mesh {
         by: &AgentId,
         status: Option<TaskStatus>,
     ) -> Result<Vec<TaskEntry>, MeshError> {
+        Ok(self.listed(by, status)?.iter().map(Listed::entry).collect())
+    }
+
+    /// The cards [`task_list`](Self::task_list) gives, as the board holds them: a page is chosen from these, and only what goes into the
+    /// answer is copied (t-19270).
+    pub(crate) fn listed(
+        &self,
+        by: &AgentId,
+        status: Option<TaskStatus>,
+    ) -> Result<Vec<Listed<'_>>, MeshError> {
         let project = &self.caller(by)?.project;
         Ok(self
             .tasks
             .iter()
             .filter(|(_, t)| &t.project == project && !t.is_archived())
-            .map(|(id, t)| {
-                let mut entry = self.entry(id, t);
-                let shown = self.shown_fields(t);
-                if shown.waits_on_archived || shown.waits || entry.fields.is_some() {
-                    entry.fields = Some(shown);
-                }
-                entry
+            .map(|(id, rec)| Listed {
+                id,
+                status: TaskStatus::of(rec.task.state()),
+                mesh: self,
+                rec,
             })
-            .filter(|e| status.is_none_or(|s| e.status == s))
+            .filter(|t| status.is_none_or(|s| t.status == s))
             .collect())
     }
 
