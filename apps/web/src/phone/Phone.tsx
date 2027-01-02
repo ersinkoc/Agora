@@ -2,4 +2,5 @@
 export { PhoneHome } from './PhoneHome';
 export { PhoneAgent } from './PhoneAgent';
 export { PhoneDetails } from './PhoneDetails';
+export { PhoneReview } from './PhoneReview';
 export { PhoneOffice, PhonePreview } from './PhoneOffice';

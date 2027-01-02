@@ -7,8 +7,7 @@ import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardReviewContext } from '../components/BoardReview';
-import { phoneBoardKey, takeOpenTask, useOpenTaskAsk } from '../components/boardQuery';
-import { PhoneHome } from './Phone';
+import { PhoneHome, PhoneReview } from './Phone';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -23,9 +22,7 @@ const agent = (id: string, over: Partial<AgentTileModel> = {}): AgentTileModel =
 const review = (id: string): BoardTaskModel => ({ id: `shop:${id}`, taskId: id, title: id, status: 'review', owner: 'codex · rose', review: { revision: 3, state: 'pending' } });
 const board = (tasks: BoardTaskModel[]): BoardModel => ({ projectId: 'shop', project: 'shop', folders: [], leases: [], tasks });
 const decides = { decide: vi.fn(async () => undefined), read: vi.fn(async () => undefined) } as unknown as NonNullable<Parameters<typeof BoardReviewContext.Provider>[0]['value']>;
-let asked: string | undefined;
-function Asked() { asked = useOpenTaskAsk(phoneBoardKey({ projectId: 'shop' }))?.task; return null; }
-const draw = (agents: AgentTileModel[], boards: BoardModel[] = [], link: 'live' | 'offline' = 'live') => act(() => root.render(<BoardReviewContext.Provider value={decides}><Asked />
+const draw = (agents: AgentTileModel[], boards: BoardModel[] = [], link: 'live' | 'offline' = 'live') => act(() => root.render(<BoardReviewContext.Provider value={decides}>
   <PhoneHome agents={agents} machines={machines} approvals={[]} boards={boards} link={link} onOpen={() => {}} /></BoardReviewContext.Provider>));
 const waits = () => host.querySelector<HTMLAnchorElement>('[data-phone-home-reviews]');
 const line = () => host.querySelector('[data-phone-fleet]')?.textContent;
@@ -53,15 +50,12 @@ it('brings the first failed agent into view from its number', () => {
   expect(document.activeElement?.textContent).toContain('claude · b');
 });
 
-it('names the reports that wait and asks for the first one, and has no such row at none', () => {
+it('names the reports that wait and leads to the first one, and has no such row at none', () => {
   draw([agent('a')], [board([{ ...review('t-1'), status: 'open', review: undefined }])]);
   expect(waits()).toBeNull();
   draw([agent('a')], [board([review('t-7'), review('t-8')])]);
   expect(waits()?.textContent).toBe('2 reviews wait for you');
-  expect(waits()?.getAttribute('href')).toBe('#/projects/shop/tasks');
-  act(() => waits()!.click());
-  expect(asked).toBe('shop:t-7');
-  act(() => takeOpenTask());
+  expect(waits()?.getAttribute('href')).toBe('#/home/review/shop%3At-7');
 });
 
 it('leaves both rows out while the link is down, where the line says that it is old', () => {
@@ -70,4 +64,30 @@ it('leaves both rows out while the link is down, where the line says that it is 
   expect(host.querySelector('[data-phone-show-failed]')).toBeNull();
   expect(unread()).toBeNull();
   expect(waits()).toBeNull();
+});
+
+const page = (boards: BoardModel[], link: 'live' | 'offline' = 'live') => act(() => root.render(<BoardReviewContext.Provider value={decides}>
+  <PhoneReview id="shop:t-7" boards={boards} link={link} /></BoardReviewContext.Provider>));
+const button = (name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === name);
+
+it('opens the report on a page of its own, with both answers', async () => {
+  vi.mocked(decides.read).mockResolvedValueOnce({ summary: 'Renamed in 4 files.', refs: [] });
+  page([board([review('t-7')])]);
+  expect(host.querySelector('h1')?.textContent).toBe('Review');
+  expect(host.querySelector('[data-phone-review] h2')?.textContent).toBe('t-7');
+  expect(host.querySelectorAll('.kit-tag')).toHaveLength(0); // the bar says Review once
+  await act(async () => { button('Read report')!.click(); });
+  expect(host.textContent).toContain('Renamed in 4 files.');
+  expect(button('Return to Backlog')).toBeDefined();
+  expect(button('Accept')).toBeDefined();
+});
+
+it('goes back to Home once the report is decided, and not while the link is down', () => {
+  window.location.hash = '#/home/review/shop%3At-7';
+  page([], 'offline');
+  expect(window.location.hash).toBe('#/home/review/shop%3At-7');
+  page([board([review('t-7')])]);
+  expect(window.location.hash).toBe('#/home/review/shop%3At-7');
+  page([board([{ ...review('t-7'), status: 'done', review: undefined }])]);
+  expect(window.location.hash).toBe('#/');
 });

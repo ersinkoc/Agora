@@ -9,7 +9,7 @@ export { PHONE_QUERY } from './width';
 
 // The phone's screens: the list (what needs you, then the machines and their agents) and one agent. Anything else in the address is
 // a page the window already has (machines, this device, audit, the gallery).
-export type PhoneScreen = { kind: 'home' } | { kind: 'needs' } | { kind: 'agents' } | { kind: 'agent'; id: string } | { kind: 'approval'; id: string } | { kind: 'preview' } | { kind: 'office'; flat?: true } | { kind: 'more' } | { kind: 'details'; tab: PhoneDetailsTab; item?: string; message?: string; project?: string; page?: BoardPage } | { kind: 'page' };
+export type PhoneScreen = { kind: 'home' } | { kind: 'review'; id: string } | { kind: 'needs' } | { kind: 'agents' } | { kind: 'agent'; id: string } | { kind: 'approval'; id: string } | { kind: 'preview' } | { kind: 'office'; flat?: true } | { kind: 'more' } | { kind: 'details'; tab: PhoneDetailsTab; item?: string; message?: string; project?: string; page?: BoardPage } | { kind: 'page' };
 
 // The side panel's deep subjects (the board, Team chat, Changes, Clipboard, Usage) as screens of their own: a phone has no side panel (visual pass
 // 2026-11; Changes from t-4421, More's second row).
@@ -62,6 +62,8 @@ export function phoneScreen(hash: string): PhoneScreen {
   if (hash.startsWith('#/agent/')) { const id = decode(hash.slice('#/agent/'.length)); return id ? { kind: 'agent', id } : { kind: 'home' }; }
   // ADR-0046: a notice about an approval links to `#/approvals/<node>%2F<id>`.
   if (hash.startsWith('#/approvals/')) { const id = decode(hash.slice('#/approvals/'.length)); return id ? { kind: 'approval', id } : { kind: 'home' }; }
+  // t-19180: the window's address of one report in Review; Home's other items are on the phone's Home itself.
+  if (hash.startsWith('#/home/review/')) { const id = decode(hash.slice('#/home/review/'.length)); return id ? { kind: 'review', id } : { kind: 'home' }; }
   if (/^#\/(settings|device|catalog)(?:\/|$)/.test(hash) || hash === '#/theme') return { kind: 'page' };
   if (hash === '#/board/flow') return { kind: 'details', tab: 'board', item: 'flow' };
   // S7b (t-11055): the window's project address (`#/projects/<id>[/<tab>]`, t-11500) opens that project and tab on the phone too; a bare

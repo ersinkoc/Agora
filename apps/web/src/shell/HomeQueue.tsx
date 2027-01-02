@@ -9,9 +9,7 @@ import { t } from '../i18n';
 import { AskTimes } from '../components/AskTimes';
 import { askKind, askTitle } from '../components/ApprovalRequest';
 import { MiddleEllipsis } from '../components/MiddleEllipsis';
-import { BoardEditContext } from '../components/boardContexts';
-import { waitsForReview } from '../net/boardEdit';
-import { BoardReview } from '../components/BoardReview';
+import { ReviewDetail } from '../components/ReviewDetail';
 import { useReviews } from '../components/ReviewsWait';
 import { Details } from '../components/Inspector';
 import { ApprovalCard } from '../components/ApprovalCard';
@@ -38,7 +36,6 @@ import { NeedsRequest } from './NeedsRequest';
 import type { PanelState } from '../layout/panels';
 import type { PlaceProps } from './place';
 import { SideHead } from './sideHead';
-import { flowKey } from '../flows/flowSource';
 import { EndedInSideContext, SideShownContext } from './sideShown';
 
 /** How many working agents Home shows under a request or a report (the rest are in the Overview). */
@@ -143,25 +140,6 @@ function WorkingNow({ p }: { p: PlaceProps }) {
         context={{ group: 'project', now: p.state.now, stale, working: true }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
     </div>
   </section>;
-}
-
-/** A report in Review, whole: who reported what, then the report with Accept and Return to Backlog (the Board's own, BoardReview). */
-function ReviewDetail({ entry: { board, task } }: { entry: ReviewEntry }) {
-  const editing = useContext(BoardEditContext);
-  const writer = board.writer?.id;
-  const cardApi = writer ? editing?.machine?.(writer) : editing;
-  // ADR-0195: a report on a task that builds on one not accepted yet waits; which one is read from the task's details, as the Board does.
-  const waits = waitsForReview(task.fields, cardApi);
-  const read = cardApi?.read;
-  // A dependency this board does not show (archived, or on another board) is not named: it may be done there.
-  const statusOf = (id: string) => board.tasks.find((x) => x.taskId === id)?.status;
-  const blockedBy = waits && read ? async () => (await read(board.projectId, task.taskId)).dependsOn?.find((id) => { const s = statusOf(id); return !!s && s !== 'done'; }) : undefined;
-  return <>
-    <MainHead lead={<Icon name="check" className="size-5 text-muted" />} title={visibleText(task.title)} facts={[board.project, task.owner].filter(Boolean).map((s) => visible(s)).join(' · ')}
-      state={<span className="kit-tag">{t('board-review-label')}</span>} />
-    <BoardReview key={(task.review.reportRevision ?? task.review.revision).toString()} projectId={board.projectId} taskId={task.taskId} review={task.review}
-      writer={writer} frozen={board.frozen} waits={waits} blockedBy={blockedBy} flowKey={flowKey(board)} flowRun={task.flowRun} />
-  </>;
 }
 
 /** t-16411 (the new look, slice 6; docs/ux/mockups/2026-12-new-look `home`): Home with something waiting is one page. Its head says the

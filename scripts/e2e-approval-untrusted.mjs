@@ -49,7 +49,8 @@ try {
   await trustBox.waitFor();
   const text = await trustBox.innerText();
   assert.match(text, /doesn't trust this browser yet/);
-  assert.match(text, /agora node trust --from-hub/);
+  // Off the PATH the command names the file in its own folder (components/startChoice.ts), as Windows has it.
+  assert.match(text, /(?:agora|\.\/agora|\.\\agora\.exe) node trust --from-hub/);
   const fp = (await trustBox.locator('[data-trust-fingerprint]').innerText()).trim();
   assert.ok(fp.length > 0, 'fingerprint is shown on the approval');
 

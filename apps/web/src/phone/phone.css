@@ -154,6 +154,8 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 .phone__bottom > span { display: flex; }
 .phone__bottom > span > .phone__nav { flex: 1; min-width: 0; }
 .phone-details { padding: var(--space-3); }
+/* A report's task is named whole: the bar above says only Review. */
+.phone-details .shell-main-head .shell-main__title { white-space: normal; overflow-wrap: anywhere; }
 /* t-4361: Agents is the window's agent list. The phone shows its rows and group heads without their hover actions (rename, close, +, ⋯):
    an agent's own screen has them, and they took a third of every row on a touch screen. Board is a project's tasks with its pick. */
 .phone-agents { display: flex; flex-direction: column; min-height: 0; padding: var(--space-2) var(--space-2) var(--space-3); }

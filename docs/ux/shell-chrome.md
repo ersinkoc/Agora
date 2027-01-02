@@ -157,7 +157,8 @@ the All page (Allow only beside a request read whole there, else **Review**, whi
 Review and the unread messages. A request answered or gone from its own page goes back to this page. With nothing waiting Home is the
 Overview, written as plain `#/home`, and the reports in Review stay one press away in the list; the Overview the person chose
 (`#/home/overview`) stays while requests arrive. No row answers anything. The Needs you place is gone; its count is on Home's icon, and
-`#/needs`, `#/approvals/<id>` and `#/home/needs/<id>` land on Home (`#/home/review/<task>` and `#/home/overview` are its other items).
+`#/needs`, `#/approvals/<id>` and `#/home/needs/<id>` land on Home (`#/home/review/<task>` and `#/home/overview` are its other items;
+on a phone the first is a page of its own, which Home's "One review waits for you" opens, t-19180).
 The head of the Needs you group ends with **All** (the maintainer's Q1, 2026-12-20, t-11691): it opens `#/home/needs`, every request,
 machine asking to join and waiting agent at once as full cards (the side panel's Needs you list, one answer guard for all, T44); a
 card's Review opens that request alone. The page stays when the last one is answered, and then says all is calm.

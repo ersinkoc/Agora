@@ -144,17 +144,20 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${stack.origin}/#/`);
   await page.locator('.phone').waitFor();
-  // t-19180: the phone's Home names the report that still waits and opens its task over the project's tasks.
+  // t-19180: the phone's Home names the report that still waits; it is read and accepted on a page of its own.
   const waits = page.locator('[data-phone-home-reviews]');
   await waits.getByText('One review waits for you').waitFor();
   await shoot('phone-home');
   await waits.click();
-  const waiting = page.locator('[data-board-task-dialog]');
-  await waiting.getByText('Read the checkout flow and list the edge cases').first().waitFor();
+  const waiting = page.locator('[data-phone-review]');
+  await waiting.getByText('Read the checkout flow and list the edge cases').waitFor();
+  await waiting.getByRole('button', { name: 'Read report', exact: true }).click();
+  await waiting.getByText('Renamed in 4 files; the tests pass.').waitFor();
   await shoot('phone-review');
-  await page.waitForTimeout(300);
-  await page.keyboard.press('Escape');
-  await waiting.waitFor({ state: 'detached' });
+  await pressAnswer(waiting.getByRole('button', { name: 'Accept', exact: true }));
+  await page.waitForFunction(() => window.location.hash === '#/');
+  await waits.waitFor({ state: 'detached' });
+  assert.equal((await mb.tool('task_list', { task_id: second }))?.[0]?.status, 'done', 'accepted on the phone');
   await page.goto(`${stack.origin}/#/agent/${encodeURIComponent(key)}`);
   const tasks = page.locator('[data-phone-tasks]');
   await tasks.waitFor();

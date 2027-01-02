@@ -6,7 +6,7 @@ import type { AgentTileModel } from '../model';
 import type { hubConnection } from '../net/session';
 import type { Live, LinkState } from '../net/live';
 import { HELD_MESSAGES, machines, recentMessages, type BoardModel, type MachineModel, type View } from '../net/view';
-import { PhoneAgent, PhoneDetails, PhoneHome, PhoneOffice, PhonePreview } from './DeferredPhone';
+import { PhoneAgent, PhoneDetails, PhoneHome, PhoneOffice, PhonePreview, PhoneReview } from './DeferredPhone';
 import { PHONE_DETAILS, backOf, chatHash, type PhoneDetailsTab, type PhoneScreen, type Trail } from './nav';
 
 type Home = ComponentProps<typeof PhoneHome>;
@@ -83,6 +83,7 @@ export function phonePages({ screenNow, phonePlace, phoneDetails, phoneOffice, p
     onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)}
     {...(previews ? { previews, onPreview: openPhonePreview } : {})}
     onClipboard={() => { clipboardFrom.current = hash; go(PHONE_DETAILS.clipboard); }} />;
+  if (screenNow.kind === 'review') return <PhoneReview id={screenNow.id} boards={boardList} link={hub ? initialConnection ?? link : 'live'} />;
   return <PhoneHome view={screenNow.kind === 'needs' || screenNow.kind === 'agents' || screenNow.kind === 'more' ? screenNow.kind : 'home'} agents={agents} machines={live ? machines(live) : shownDemoMachines} approvals={approvalsNow} boards={boardList} onResolve={answerRequest} untrusted={untrustedOn} notice={noticeShown}
     link={hub ? initialConnection ?? link : 'live'} onOpen={open} onCommand={openPalette} onLock={hub ? lockNow : undefined} onPreview={previews ? openPhonePreview : undefined} previewUnseen={!!previews?.state.unseen} start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes}
     onStart={hub && api && live && changes ? () => openStart() : (!hub && import.meta.env.DEV ? () => openStart() : undefined)}

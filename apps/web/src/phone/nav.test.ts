@@ -38,6 +38,10 @@ describe('phone navigation (ADR-0067 rung 2)', () => {
     expect(phoneScreen('#/device')).toEqual({ kind: 'page' });
     // Anything unknown, or an address that does not decode, is the list.
     expect(phoneScreen('#/nope')).toEqual({ kind: 'home' });
+    // t-19180: one report in Review, at the window's own address.
+    expect(phoneScreen('#/home/review/shop%3At-7')).toEqual({ kind: 'review', id: 'shop:t-7' });
+    expect(phoneScreen('#/home/review/%E0%A4%A')).toEqual({ kind: 'home' });
+    expect(phoneScreen('#/home/overview')).toEqual({ kind: 'home' });
     expect(phoneScreen('#/agent/%E0%A4%A')).toEqual({ kind: 'home' });
     expect(phoneScreen('#/agent/')).toEqual({ kind: 'home' });
   });

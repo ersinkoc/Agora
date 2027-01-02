@@ -21,11 +21,10 @@ import { ThemePicker } from '../components/ThemePicker';
 import { BrandMark, Callout, RoleBadge, StatusPill, Tag } from '../components/kit';
 import { useAgentRoles } from '../components/useAgentRole';
 import { PhoneBar, PhoneMoreLink } from './PhoneFrame';
-import { byMachine, moreBack, needsYou, PHONE_DETAILS, phoneProjectHash } from './nav';
-import { keepPhoneBoard } from './boardChoice';
-import { askOpenTask, phoneBoardKey } from '../components/boardQuery';
+import { byMachine, moreBack, needsYou, PHONE_DETAILS } from './nav';
 import { useReviews } from '../components/ReviewsWait';
-import { needsCount } from '../net/homeQueue';
+import { homeReviewItem, needsCount } from '../net/homeQueue';
+import { addressOfPlace } from '../net/placeAddress';
 import { decidableInline, emptyKind } from '../net/fleet';
 import { FleetEmpty } from '../components/FleetConsole';
 import { PairCards, PairRecentList, PairWindowControl, type PairingUi } from '../components/Pairing';
@@ -249,10 +248,9 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
       {/* t-17929: how many work and stand idle, in one line. Under the requests, so a changed count never moves an answer. */}
       {view === 'home' && counts && <p className="phone-fleetline" data-phone-fleet="">{stale ? t('machine-health-stale', { reason: counts })
         : failedWord ? <><button type="button" className="phone-fleetline__failed" data-phone-show-failed="" onClick={(e) => showFailed(e.currentTarget)}>{failedWord}</button>{others && `, ${others}`}</> : counts}</p>}
-      {/* t-19180: a report that waits for the person's decision, in the side panel's words: its project's tasks, with the first one open. Like
+      {/* t-19180: a report that waits for the person's decision, in the side panel's words: it opens the first one, to read and decide there. Like
           the unread row, it is left out while the link is down: neither could say that it is old. */}
-      {view === 'home' && !stale && reviews[0] && <a className="phone-more phone-more--quiet" href={phoneProjectHash(reviews[0].board.projectId, 'columns')} data-phone-home-reviews=""
-        onClick={() => { const { board, task } = reviews[0]!; keepPhoneBoard(board, boards ?? NO_BOARDS); askOpenTask(phoneBoardKey(board), task.id); }}>
+      {view === 'home' && !stale && reviews[0] && <a className="phone-more phone-more--quiet" href={addressOfPlace('home', homeReviewItem(reviews[0].task.id))} data-phone-home-reviews="">
         {t('attention-reviews', { count: reviews.length })}<Icon name="chevron" className="size-4 flex-none rtl:-scale-x-100" /></a>}
       {/* The bar counts what waits for the person alone, so unread mail is one quiet row here, as the window's Home has it. */}
       {view === 'home' && !stale && unread > 0 && <a className="phone-more phone-more--quiet" href={PHONE_DETAILS.messages} data-phone-home-unread="">{t('phone-home-unread', { count: unread })}<Icon name="chevron" className="size-4 flex-none rtl:-scale-x-100" /></a>}
