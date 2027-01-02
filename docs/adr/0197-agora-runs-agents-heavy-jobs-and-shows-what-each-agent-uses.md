@@ -301,8 +301,8 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   **`children` stays empty for now**: a child's age needs a start time in seconds, which only Linux's reading gives; it comes with the
   window's step, per system.
 - **Step 2, what ended and what stands outside the scope** (t-19502, 2027-01-02): two things the reading above left out, so an agent that
-  built or ran tests read as nearly idle. (1) Where the process table is walked (an agent that outlived an update, macOS, Linux without a
-  user manager), a member's CPU time now includes that of the processes below it that ended and were collected
+  built or ran tests read as nearly idle. (1) Where the process table is walked (macOS, Linux without a user manager), a member's CPU time now
+  includes that of the processes below it that ended and were collected
   (`agora_platform::process_cpu_usec`): one core filled by programs of 1.5 s read as 3 to 17 permille instead of 83. A part whose
   own parent ended leaves the tree with all it used; that is no fall of the others' use (`daemon::workers::Used`). (2) What an agent starts in a scope of its own is in its
   tree and not in its scope. It is counted beside the scope (CPU, memory, processes), each such job compared with itself, so the end of one
@@ -318,6 +318,10 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   scope cannot be seen without it.
   Windows needed nothing: an agent's job counts what ended in it (0.3.115, 32 CPUs, 29 programs of 1.5 s one after another: 30 permille of
   the machine used, 26 to 32 read above the quiet value).
+- **Step 2, a kept agent is read from its scope again** (t-19502, 2027-01-02): the scope bears the process id of the node that named it, so
+  after a restart or an update the agents the keeper held were walked as trees and nothing that had left their tree was counted or said
+  (`outliving`). Now such a scope counts as the agent's when its name is this agent's and neither the node nor what started the agent
+  stands in it. That is what tells it from a node an agent runs, whose agent of the same id stands in the outer agent's scope.
 - **Section 1, a figure is also said when the agent begins or ceases to be busy** (t-19505, 2027-01-02): 5 points of the whole machine are
   more than one core from 21 cores up (one full core of 32 is 31 permille), so a window heard of a build there only with the minute's word.
   The CPU share is now said too when it reaches 0.15 of one core, the window's own line between waiting and working, and when it falls below

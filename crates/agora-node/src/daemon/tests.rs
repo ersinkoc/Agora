@@ -5,7 +5,7 @@ use super::*;
 mod memory_tests {
     use super::{
         agent_readings, agents_memory, beside_scope, memory_moved, outliving_step, own_part,
-        own_scope_of, AgentId, ScopeMemo, Used,
+        own_scope, scope_namer, AgentId, ScopeMemo, Used,
     };
     use std::collections::{BTreeSet, HashMap};
 
@@ -382,42 +382,89 @@ mod memory_tests {
         assert!(without.cpu_ms >= with.cpu_ms, "{without:?} after {with:?}");
     }
 
-    /// ADR-0197: a scope is an agent's own only when this node named it for that agent; the scope of an agent the node itself runs in
-    /// (or another node's agent of the same name) is not.
+    /// ADR-0197: the name says which node started the scope for which agent, and nothing else is such a name.
     #[test]
-    fn only_the_scope_this_node_named_for_the_agent_is_its_own() {
-        assert!(own_scope_of(
-            "agora-agent-7-1797000000000000000-4242-3.scope",
-            "agent-7",
-            4242
-        ));
-        assert!(
-            !own_scope_of(
-                "agora-agent-7-1797000000000000000-4242-3.scope",
-                "agent-7",
-                4243
-            ),
-            "another node's"
+    fn a_scopes_name_says_its_agent_and_the_node_that_named_it() {
+        let of = |unit| scope_namer(unit, "agent-7");
+        assert_eq!(
+            of("agora-agent-7-1797000000000000000-4242-3.scope"),
+            Some(4242)
         );
-        assert!(
-            !own_scope_of(
-                "agora-agent-71-1797000000000000000-4242-3.scope",
-                "agent-7",
-                4242
-            ),
-            "agent-71's"
-        );
-        assert!(!own_scope_of(
-            "agora-agent-7-x-4242-3.scope",
-            "agent-7",
-            4242
-        ));
-        assert!(!own_scope_of(
-            "agora-agent-7-1797-4242.scope",
-            "agent-7",
-            4242
-        ));
-        assert!(!own_scope_of("agora-agent-7-1797-4242-3", "agent-7", 4242));
+        assert_eq!(of("agora-agent-71-1797000000000000000-4242-3.scope"), None);
+        assert_eq!(of("agora-agent-7-x-4242-3.scope"), None);
+        assert_eq!(of("agora-agent-7-1797-4242.scope"), None);
+        assert_eq!(of("agora-agent-7-1797-4242-3"), None);
+    }
+
+    /// t-19502, on a real user manager: an agent the keeper held through the end of its node is still read from its own scope, named by
+    /// that node, with what left its tree; an agent of the same id that a node inside that scope runs is not.
+    #[test]
+    fn a_kept_agents_scope_is_its_own_and_not_that_of_an_agent_within() {
+        let manager = std::env::consts::OS == "linux"
+            && std::process::Command::new("systemctl")
+                .args(["--user", "is-system-running"])
+                .output()
+                .is_ok_and(|o| !o.stdout.is_empty());
+        if !manager {
+            return;
+        }
+        let me = std::process::id();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        // No process has this id: the node that named the scope is gone.
+        let unit = format!("agora-agent-1-{nanos}-4194999-1.scope");
+        // Beside itself: one that left its tree, and one below it that stands for a node within, with an agent of its own.
+        let script = "(sleep 60 >/dev/null 2>&1 &) ; sh -c 'sleep 60 >/dev/null 2>&1 & echo $!; wait' & wait";
+        let mut agent = std::process::Command::new("systemd-run")
+            .args(["--user", "--scope", "--quiet", "--collect"])
+            .arg(format!("--unit={unit}"))
+            .args(["sh", "-c", script])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        let root = agent.id();
+        let mut line = String::new();
+        std::io::BufRead::read_line(
+            &mut std::io::BufReader::new(agent.stdout.take().expect("stdout")),
+            &mut line,
+        )
+        .expect("read");
+        // The agent within, then the shell that started it.
+        let within: Vec<u32> = agora_platform::process_tree(root)
+            .expect("tree")
+            .iter()
+            .filter(|p| line.trim().parse() == Ok(p.pid))
+            .flat_map(|p| [p.pid, p.ppid])
+            .collect();
+        let read = |root: u32| {
+            let roots = [(AgentId::new("agent-1"), root)];
+            let (mut memos, mut sampler) =
+                (HashMap::new(), crate::agent_resources::Sampler::default());
+            agent_readings(&roots, &mut memos, &mut sampler, 0);
+            agent_readings(&roots, &mut memos, &mut sampler, 10_000)[0].1
+        };
+        let (kept, inner) = (read(root), within.first().map(|p| read(*p)));
+        let asked = [
+            own_scope(&unit, "agent-1", root, me),
+            own_scope(&unit, "agent-2", root, me),
+            // The node stands in the scope itself.
+            within
+                .get(1)
+                .is_some_and(|node| own_scope(&unit, "agent-1", root, *node)),
+            // What started the agent does, and the node was started again elsewhere since.
+            within
+                .first()
+                .is_some_and(|p| own_scope(&unit, "agent-1", *p, me)),
+        ];
+        let _ = std::process::Command::new("systemctl")
+            .args(["--user", "stop", &unit])
+            .status();
+        let _ = agent.wait();
+        assert_eq!(within.len(), 2, "{line:?}");
+        assert_eq!(asked, [true, false, false, false]);
+        assert_eq!((kept.processes, kept.outliving), (4, 1), "{kept:?}");
+        assert_eq!(inner.map(|r| (r.processes, r.outliving)), Some((1, 0)));
     }
 
     #[test]

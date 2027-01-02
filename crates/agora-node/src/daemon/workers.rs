@@ -66,8 +66,8 @@ pub(super) fn agents_memory(roots: &[u32]) -> u64 {
 /// reading of the process table walked from its process, each member's CPU time and memory summed; the CPU time with that of the
 /// processes below it that ended and were collected, or a build, which is thousands of short programs, would read as next to nothing
 /// (t-19502, [`Used`]). An agent whose process cannot be read is left out. A scope counts as the agent's own only
-/// when this node named it for that agent (`own_scope_of`): a node that itself runs in an agent's scope (a test, an agent's own node)
-/// never reads that scope as each of its agents'.
+/// when it was named for that agent and the agent alone was started into it ([`own_scope`]): a node that itself runs in an agent's scope
+/// (a test, an agent's own node) never reads that scope as each of its agents'.
 ///
 /// What an agent starts in a scope of its own (`systemd-run --user --scope` with a memory limit) is in its tree and not in its scope, and
 /// is counted beside it ([`Used`], t-19502), so the process table is read at every round where a scope is. `memos` keeps each scope's
@@ -116,7 +116,7 @@ pub(super) fn agent_readings(
         // no handle kept). Either holds the processes that left the agent's tree; the peak is the system's where it keeps one (a job's
         // counts commit, not memory in use, so it is left to the sampler).
         let own = agora_platform::agent_scope_usage(*root)
-            .filter(|s| own_scope_of(&s.unit, agent.as_str(), std::process::id()))
+            .filter(|s| own_scope(&s.unit, agent.as_str(), *root, std::process::id()))
             .map(|s| {
                 (
                     Some(s.unit),
@@ -385,20 +385,32 @@ pub(super) fn outliving_step(
     )
 }
 
-/// Whether `unit` is the scope this node (`node_pid`) started `agent` in: `agora-<agent>-<nanos>-<node pid>-<n>.scope`
-/// (`supervisor::lifecycle::own_scope_name`).
-pub(super) fn own_scope_of(unit: &str, agent: &str, node_pid: u32) -> bool {
-    let Some(rest) = unit
-        .strip_suffix(".scope")
-        .and_then(|u| u.strip_prefix("agora-"))
-        .and_then(|u| u.strip_prefix(agent))
-        .and_then(|u| u.strip_prefix('-'))
-    else {
-        return false;
-    };
+/// Whether `unit`, the scope that `root` (the own process of `agent`) runs in, is that agent's own: this node (`node_pid`) named it, or an
+/// earlier one did whose agent the keeper held through its end (t-19502). Another node's name alone proves nothing: a node that an agent
+/// runs has an agent of the same id too, and where that one got no scope it stands in the outer agent's. But so does what started it,
+/// and that node itself. So neither this node nor the starter of `root` may stand in the scope, and one that cannot be told counts as
+/// standing in it.
+pub(super) fn own_scope(unit: &str, agent: &str, root: u32, node_pid: u32) -> bool {
+    scope_namer(unit, agent).is_some_and(|namer| {
+        namer == node_pid
+            || (agora_platform::stands_in_scope(node_pid, unit) == Some(false)
+                && agora_platform::starter_stands_in_scope(root, unit) == Some(false))
+    })
+}
+
+/// The process id of the node that named the scope `unit` for `agent`, `agora-<agent>-<nanos>-<node pid>-<n>.scope`
+/// (`supervisor::lifecycle::own_scope_name`), or `None` for any other name.
+pub(super) fn scope_namer(unit: &str, agent: &str) -> Option<u32> {
+    let rest = unit
+        .strip_suffix(".scope")?
+        .strip_prefix("agora-")?
+        .strip_prefix(agent)?
+        .strip_prefix('-')?;
     let parts: Vec<&str> = rest.split('-').collect();
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    parts.len() == 3 && parts.iter().all(|p| digits(p)) && parts[1] == node_pid.to_string()
+    (parts.len() == 3 && parts.iter().all(|p| digits(p)))
+        .then(|| parts[1].parse().ok())
+        .flatten()
 }
 
 /// Whether memory moved enough since the last report to send another: by more than a quarter, or by more than 256 MiB.

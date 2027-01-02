@@ -1,0 +1,1 @@
+- On Linux, an agent that kept running through an update shows again what it left running, and all it uses is counted.

@@ -1469,6 +1469,19 @@ pub fn stands_in_scope(pid: u32, unit: &str) -> Option<bool> {
     }
 }
 
+/// t-19502: [`stands_in_scope`] for the process that started `pid` (its parent now). `None` also where that parent cannot be told.
+pub fn starter_stands_in_scope(pid: u32, unit: &str) -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::stands_in_scope(linux::parent(pid)?, unit)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (pid, unit);
+        None
+    }
+}
+
 /// t-11702: an agent's own scope on Linux, as [`agent_scope_named`] found it: its cgroup folder and its unit name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentScope {
