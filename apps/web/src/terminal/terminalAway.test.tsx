@@ -89,6 +89,61 @@ it('says nothing for a terminal whose machine is there', () => {
   expect(said()).toBeNull();
 });
 
+it('says after 5 s when a terminal gets no first picture, and clears it when the screen arrives (t-19445)', () => {
+  const s = source();
+  act(() => root.render(<TerminalView source={s.terminal} label="Terminal" places={{ machine: 'desk' }} />));
+  act(() => { vi.advanceTimersByTime(4999); });
+  expect(said()).toBeNull();
+  act(() => { vi.advanceTimersByTime(1); });
+  expect(said()).toBe(t('last-reply-timeout'));
+  s.snapshot();
+  expect(said()).toBeNull();
+});
+
+it('shows no sentence when the first picture arrives at 4 s (t-19445)', () => {
+  const s = source();
+  act(() => root.render(<TerminalView source={s.terminal} label="Terminal" places={{ machine: 'desk' }} />));
+  act(() => { vi.advanceTimersByTime(4000); });
+  expect(said()).toBeNull();
+  s.snapshot();
+  expect(said()).toBeNull();
+});
+
+it('shows no sentence when no machine name is given (t-19445)', () => {
+  const s = source();
+  act(() => root.render(<TerminalView source={s.terminal} label="Terminal" />));
+  act(() => { vi.advanceTimersByTime(5000); });
+  expect(said()).toBeNull();
+});
+
+it('restarts the 5 s wait when away clears before anything is drawn (t-19445)', () => {
+  const s = source();
+  act(() => root.render(<TerminalView source={s.terminal} label="Terminal" places={{ machine: 'desk' }} away="desk" />));
+  act(() => { vi.advanceTimersByTime(10_000); });
+  expect(said()).toBe(t('terminal-past-away', { name: '\u2068desk\u2069' }));
+  act(() => root.render(<TerminalView source={s.terminal} label="Terminal" places={{ machine: 'desk' }} />));
+  expect(said()).toBeNull();
+  act(() => { vi.advanceTimersByTime(4999); });
+  expect(said()).toBeNull();
+  act(() => { vi.advanceTimersByTime(1); });
+  expect(said()).toBe(t('last-reply-timeout'));
+  s.snapshot();
+  expect(said()).toBeNull();
+});
+
+it('restarts the 5 s wait when a new source connects just before the time (t-19445)', () => {
+  const first = source();
+  const second = source();
+  act(() => root.render(<TerminalView source={first.terminal} label="Terminal" places={{ machine: 'desk' }} />));
+  act(() => { vi.advanceTimersByTime(4999); });
+  expect(said()).toBeNull();
+  act(() => root.render(<TerminalView source={second.terminal} label="Terminal" places={{ machine: 'desk' }} />));
+  act(() => { vi.advanceTimersByTime(4999); });
+  expect(said()).toBeNull();
+  act(() => { vi.advanceTimersByTime(1); });
+  expect(said()).toBe(t('last-reply-timeout'));
+});
+
 it('offers a reconnect\'s replay when it would replace the pane\'s own lines, and reloads the pane only on the click (ADR-0100 Amendment B)', () => {
   const s = source();
   act(() => root.render(<TerminalView source={s.terminal} label="Terminal" />));

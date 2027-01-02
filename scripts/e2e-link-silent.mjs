@@ -68,6 +68,14 @@ try {
     process.kill(node, 'SIGSTOP');
     const toldMs = await typeLost();
     check(toldMs > 0 && toldMs < 8000, `a key typed at the frozen laptop is told of as maybe lost (after ${toldMs} ms)`);
+    await page.reload();
+    const waitMs = await timed(page.locator('[data-terminal-away]').getByText('That machine did not answer in time.').first().waitFor({ timeout: 12_000 }).then(() => true, () => false));
+    check(waitMs > 0, `a reloaded terminal on the frozen laptop says it did not answer in time (after ${waitMs} ms)`);
+    process.kill(node, 'SIGCONT');
+    const drew = await page.locator('.xterm-rows:visible').first().getByText('$').first().waitFor({ timeout: 12_000 }).then(() => true, () => false);
+    const cleared = drew && await page.locator('[data-terminal-away]').first().waitFor({ state: 'detached', timeout: 12_000 }).then(() => true, () => false);
+    check(cleared, 'and the sentence clears once the terminal draws after the laptop runs again');
+    process.kill(node, 'SIGSTOP');
     await page.goto(`${origin}/#/`);
     const offMs = await timed(page.waitForSelector(`${machine}[data-online="false"]`, { timeout: NOTICE_MS }).then(() => true, () => false));
     check(offMs > 0, `the window shows the frozen laptop offline (after ${offMs} ms)`);

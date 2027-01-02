@@ -41,6 +41,9 @@ interface PendingPaste {
   decide: (paste: boolean) => void;
 }
 
+// How long a freshly opened terminal waits before it says that the machine did not answer (t-19445).
+const FIRST_DRAW_WAIT_MS = 5000;
+
 // Binds a renderer to a source. Input goes straight to the source (it outranks output, ADR-0022); output is
 // written as it arrives; the renderer is torn down with the component. On a touch screen the key bar sits under it (ADR-0067).
 // `dropMachine`, an agent's machine: inside the desktop app a file dropped on the terminal is pasted when the agent runs on this
@@ -114,6 +117,14 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
   // for the window's own history (the node gives what it keeps).
   const [reloads, setReloads] = useState(0);
   const [drawn, setDrawn] = useState(false);
+  const [slow, setSlow] = useState(false);
+  const waiting = !drawn && away === undefined;
+  useEffect(() => {
+    setSlow(false);
+    if (!waiting) return;
+    const timer = window.setTimeout(() => setSlow(true), FIRST_DRAW_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [source, waiting]);
   useEffect(() => {
     if (!pluginNote) return;
     const timer = window.setTimeout(() => setPluginNote(undefined), 3_000);
@@ -394,7 +405,8 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
   const view = (
     <div className="terminal-frame">
       <div ref={host} className="terminal-host" role="region" aria-label={label} title={!link ? pluginHint : undefined} dir="ltr" />
-      {away !== undefined && !drawn && <p role="status" className="terminal-away" data-terminal-away="">{t('terminal-past-away', { name: `\u2068${away}\u2069` })}</p>}
+      {!drawn && away !== undefined && <p role="status" className="terminal-away" data-terminal-away="">{t('terminal-past-away', { name: `\u2068${away}\u2069` })}</p>}
+      {!drawn && away === undefined && slow && places?.machine && <p role="status" className="terminal-away" data-terminal-away="">{t('last-reply-timeout')}</p>}
       <TypingBar gate={typing} agent={agent} places={places} onAnswered={() => renderer.current?.focus()} />
       {!lostLow && lostLine}
       {finding && <FindBar find={(q, back) => renderer.current?.find(q, back) ?? false} onClose={closeFind} />}

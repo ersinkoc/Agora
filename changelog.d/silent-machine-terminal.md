@@ -1,0 +1,1 @@
+- Reloading an agent's page while its machine does not answer no longer leaves an empty terminal without a word: after five seconds it says that the machine did not answer in time, and clears that line once the screen arrives.
