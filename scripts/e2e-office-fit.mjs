@@ -159,6 +159,45 @@ try {
       await ctx.close();
     }, tally);
   }
+  // A phone keeps search and both filters in one row. At 150% the lens used to consume
+  // the input and the first visible building tags lost both their name and last count.
+  await net.part('Office on a narrow phone with large text', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 320, height: 720 }, locale: 'tr', hasTouch: true, reducedMotion: 'reduce' });
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`http://127.0.0.1:${port}/?office-fleet=m5#/office`);
+      const search = page.locator('.office-find [type=search]');
+      await search.waitFor();
+      await page.evaluate(async () => {
+        document.documentElement.style.setProperty('--text-scale', '1.5', 'important');
+        await document.fonts.ready;
+      });
+      const room = await search.evaluate(input => {
+        const bar = input.closest('.office-find');
+        const row = [...bar.children].map(el => el.getBoundingClientRect());
+        const font = getComputedStyle(input);
+        return { width: input.clientWidth - parseFloat(font.paddingLeft) - parseFloat(font.paddingRight),
+          aligned: row.every(r => r.top < row[0].bottom && r.bottom > row[0].top && r.right <= innerWidth) };
+      });
+      if (room.width < 60 || !room.aligned) fail('Office phone search: ' + JSON.stringify(room));
+      await page.locator('[data-office-views] [role=radio]').first().click();
+      await page.locator('.office-building-tag:visible').first().waitFor();
+      await page.waitForTimeout(1000);
+      const issues = await page.evaluate(() => {
+        const problems = [];
+        const summary = document.querySelector('.office-summary-toggle > span');
+        if (!summary || summary.scrollWidth > summary.clientWidth + 1) problems.push('waiting count cut');
+        const tags = [...document.querySelectorAll('.office-building-tag')].filter(el => el.offsetWidth);
+        if (!tags.length) problems.push('no building names visible');
+        for (const tag of tags) {
+          const name = tag.querySelector('.office-tag-name');
+          if (name.clientWidth < 20 || tag.scrollWidth > tag.clientWidth + 1) problems.push('name or counts cut: ' + tag.title);
+        }
+        return problems;
+      });
+      for (const issue of issues) fail('Office phone: ' + issue);
+    } finally { await ctx.close(); }
+  }, tally);
   // t-15922: at 1440 px the two panels leave about 700 px for the scene. In Turkish, with
   // motion reduced, Full screen used to be the only control left on a second row.
   await net.part('Turkish Office controls', async () => {

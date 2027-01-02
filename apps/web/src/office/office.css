@@ -1014,3 +1014,29 @@
 .office-building-group .office-needs-chip .middle-ellipsis { max-width: 6rem; }
 .office-building-group .office-wide-only { display: none; }
 .office-building-group .office-narrow-only { display: inline; }
+
+/* Keep the machine name and its counts together on narrow stages with large text. */
+@container office-stage (max-width: 22rem) {
+  .office-top, .office-hud { inset-inline: var(--space-2); }
+  .office-top { top: var(--space-2); }
+  .office-hud { bottom: var(--space-2); gap: var(--space-1); }
+  .office-title, .office-hud p.office-more { padding: var(--space-1); column-gap: var(--space-1); }
+  .office-actions .kit-btn, .office-hud .office-more .kit-btn { padding-inline: var(--space-1); }
+  .office-building-tag {
+    max-width: min(14rem, 76cqi);
+    gap: var(--space-1);
+    padding-inline: var(--space-1);
+  }
+  .office-building-tag .office-tally { gap: var(--space-1); }
+  .office-building-tag .state { gap: calc(var(--space-1) / 2); }
+}
+@container office (max-width: 22rem) {
+  .office-summary-toggle { padding-inline: var(--space-2); gap: var(--space-1); }
+  .office-summary-toggle > span { white-space: normal; }
+}
+@container office-rail (max-width: 18rem) {
+  .office-find .office-search input { padding-inline: 0; }
+  .office-find .office-search > svg { display: none; }
+  .office-find .office-filter { height: 100%; gap: 0; }
+  .office-find:has(.office-project-filter) { grid-template-columns: minmax(0, 1fr) 38% auto; }
+}
