@@ -974,6 +974,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   card. Two amendments are proposed and wait for the maintainer (**decision**): one snapshot field for every window
   ([ADR-0019 F](../adr/0019-updates-and-version-skew.md)), and the desktop app saying it of its own Mac
   ([ADR-0048 K](../adr/0048-desktop-app-is-a-thin-tauri-shell.md)).
+- **The Turkish help of the command line mixes two languages in its placeholders** (`cli-usage`, `locales/tr/cli.ftl`; read 2027-01-01).
+  `DİZİN`, `YOL`, `ADRES` and `KLASÖR` stand beside `DIR`, `PATH`, `ADDR`, `HOST`, `TEXT`, `NAME`, `FILE`, `DAYS` and `KIND`. Take Turkish
+  ones in the whole block; the Turkish manual quotes some of these lines, so it goes along.
 - **A shell can inherit reports from a program killed inside it** (t-18065, t-19063). The node resets modes when the terminal's own
   process ends. In three Mac PTY trials a child of interactive Bash enabled focus (1004) and colour scheme (2031) reports and died
   by SIGKILL. At the next prompt Bash took both simulated reports as command-line text.
