@@ -13,6 +13,9 @@ import { lightShaders } from './shaderText';
 import { withoutJson } from './threeJson';
 import { withoutXr } from './threeXr';
 import { frameLoader } from './frameLoader';
+import { prepareTestCache } from './testCache';
+
+const fsModuleCachePath = prepareTestCache(fileURLToPath(new URL('./node_modules/.vitest-cache-by-days', import.meta.url)));
 
 // The release this window is part of (the workspace's version), so a plugin package can say the oldest Agora it runs in (ADR-0114).
 const version = /^version = "([^"]+)"/m.exec(readFileSync(new URL('../../Cargo.toml', import.meta.url), 'utf8'))?.[1] ?? '0.0.0';
@@ -165,5 +168,8 @@ export default defineConfig({
   // Windows: the default (one worker per logical CPU but one) starts so many jsdom forks that tests hit the 5 s limit under load.
   // Measured on WHITE (32 threads, 2026-12-05), full run: default 31 workers 164 s with 25-27 failures, 16 → 14, 8 → 6, 6 → 0 in
   // 122 s, 4 → 0 in 109-114 s over three runs. Each failing file passes alone. Other systems keep the default.
-  test: { environment: 'node', setupFiles: ['src/testSetup.ts'], maxWorkers: process.platform === 'win32' ? 4 : undefined },
+  test: {
+    environment: 'node', setupFiles: ['src/testSetup.ts'], maxWorkers: process.platform === 'win32' ? 4 : undefined,
+    fsModuleCachePath,
+  },
 });

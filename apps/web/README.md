@@ -9,6 +9,13 @@ npm run typecheck && npm test && npm run build
 npm run gen        # TypeScript types from schema/ into src/gen (not committed)
 ```
 
+Vitest keeps transformed modules in `node_modules/.vitest-cache-by-days/`, in two-day UTC periods. A run keeps its current and previous
+period and tries to remove earlier numeric directories before starting. Future periods, unknown names and links stay. The repository
+uses `vitest run`; restart a watch server before leaving it open for two days. `--fsModuleCachePath` and `VITEST_FS_MODULE_CACHE_PATH`
+keep a caller's own directory and cleanup policy.
+The earlier `node_modules/.vitest-cache` is left alone. With every test process stopped, it can be cleared once with
+`npx vitest --clearCache --fsModuleCachePath node_modules/.vitest-cache`.
+
 - `src/design/tokens.css`: design tokens (colors for both themes, type scale, spacing, radius, motion). Components use
   only these variables.
 - `src/components/`: pure components that render a view model (`src/model.ts`); `src/screens.tsx`: Home and the gallery.
