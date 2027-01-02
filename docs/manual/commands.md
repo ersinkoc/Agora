@@ -20,7 +20,7 @@ from the release page and extract it. Open `index.html` for English or `tr/index
 - `agora [--ui tui|web|desktop|none [--save]] [--resume ask|auto [--save]] [--listen ADDR]` — Starts this machine's saved setup and opens its chosen window, starting Agora if needed.
 - `agora web` — Opens the browser window and starts this machine's Agora if it is stopped.
 - `agora desktop` — Opens the desktop window and starts this machine's Agora if it is stopped.
-- `agora status [--data DIR]` — Shows this machine's service and connection state without changing the running Agora.
+- `agora status [--data DIR]` — Shows this machine's service and connection state (including which machines the automatic takeover line counts: this machine and each running standby copy) without changing the running Agora.
 - `agora down [--agents]` — Stops this machine's Agora, and with `--agents` also ends its agents. Before `--agents`, ask the agents to finish or save their work.
 - `agora service install|remove|status` — Registers, removes or checks this machine's login service for Agora; removing it stops a running service.
 - `agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo] | forget-programs [--data DIR]` — Sets up, removes or checks local protection prerequisites without sending a command to running agents.
@@ -46,7 +46,7 @@ from the release page and extract it. Open `index.html` for English or `tr/index
 
 ## Manage your Agora
 
-- `agora hub run [--listen ADDR] [--hub-dir DIR] [--name HOST]... [--web DIR] [--metrics] [--preview-ports FIRST-LAST]` — Runs the shared service in the foreground, making this Agora available to its machines and windows.
+- `agora hub run [--listen ADDR] [--hub-dir DIR] [--name HOST]... [--web DIR] [--metrics] [--preview-ports FIRST-LAST]` — Runs the shared service in the foreground, making this Agora available to its machines and windows. Retries a momentarily held port and exits with code 74 when the address stays in use (only the very first start with plain `agora` moves on to the next free port).
 - `agora hub code [--hub-dir DIR]` — Creates a ten-minute code for adding a machine to this Agora.
 - `agora hub fingerprint [--hub-dir DIR]` — Prints this Agora's certificate fingerprint from disk without changing the running Agora.
 - `agora hub ca [path] [--hub-dir DIR]` — Prints this Agora's public certificate or its path without changing the running Agora.
@@ -80,8 +80,8 @@ from the release page and extract it. Open `index.html` for English or `tr/index
 
 ## Backup and recovery
 
-- `agora hub backup [FILE] [--keep N] [--hub-dir DIR]` — Saves a private copy of this Agora's database while it runs, without changing its live state.
-- `agora hub restore FILE [--hub-dir DIR]` — Replaces this Agora's stopped database with a saved backup, changing the state it will use at its next start. Run `agora hub backup` while Agora runs, then `agora down` before restoring.
+- `agora hub backup [FILE] [--keep N] [--hub-dir DIR]` — Saves a private copy of this Agora's database while it runs, without changing its live state. Names the two certificate files to keep with it (`hub/ca.pem` and `hub/ca.key`) and warns when the backup lies in this Agora's own folder.
+- `agora hub restore FILE [--hub-dir DIR]` — Replaces this Agora's stopped database with a saved backup, changing the state it will use at its next start. Run `agora hub backup` while Agora runs, then `agora down` before restoring. Reports how far the backup reaches, notes that tasks made, taken or reported after it are gone, and jumps new task numbers ahead.
 - `agora hub export FILE [--hub-dir DIR]` — Exports this Agora's database for a move without changing its running state.
 - `agora hub record [--takeover-off | --takeover MACHINE[,…] [--voter MACHINE[,…]] --days N [--yes]] [--hub-dir DIR]` — Shows or changes the signed address and takeover choices that this Agora and its machines rely on.
 - `agora hub takeover --from FILE [--listen ADDR] [--name N]... [--replace] [--yes --old-hub NAME] [--hub-dir DIR]` — Takes over from an exported record on a replacement machine, changing which Agora the machines follow. Back up the old state and stop the former service before taking over.
@@ -134,7 +134,7 @@ from the release page and extract it. Open `index.html` for English or `tr/index
 - `agora agent source add FILE` — Adds a source for this machine's agent program list without contacting the running Agora.
 - `agora wing github forget ACTION [--data DIR] | connect [--project NAME|PATH] | disconnect [--project NAME|PATH] | post-commit [--data DIR]` — Connects a project to its GitHub repository or disconnects it. `post-commit` asks this machine's local service to look for new commits and sends nothing to GitHub. `forget ACTION` clears the record of an action whose outcome is unknown; stop the local service first (see `agora manual github`).
 - `agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]` — Creates, checks or packs a plugin on this machine without contacting the running Agora (see `agora manual plugins`).
-- `agora doctor [--data DIR] [--manifests DIR] [--socket PATH] [--hub-dir DIR] [--release-url URL]` — Checks this machine's setup and connections without changing the running Agora.
+- `agora doctor [--data DIR] [--manifests DIR] [--socket PATH] [--hub-dir DIR] [--release-url URL]` — Checks this machine's setup and connections without changing the running Agora. Names a damaged or unreadable `github.toml`, agent record or Agora certificate, a data folder open to other users, and unreadable policy lines (never their values).
 - `agora manifests older [--json] [--manifests DIR] | set-aside KIND [--manifests DIR]` — Lists this machine's own agent descriptions that are older than the ones built into Agora, or puts one aside under a new name so the built-in one is used.
 - `agora manual [TOPIC] [--json]` — Prints a manual topic or its list without changing the running Agora.
 

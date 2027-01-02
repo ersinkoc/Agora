@@ -117,7 +117,7 @@ The hub does not send terminal previews to the web client yet, so today the line
 | --- | --- | --- |
 | Connecting, nothing known | "Connecting to your Agora…" (it does not claim there are no machines yet) | none |
 | Hub unreachable, nothing known | "Cannot reach your Agora", agents keep running | Retry now |
-| Fresh hub: no machine, no agent | "Connect your first machine" | the two commands (`agora hub code`, `agora node enroll …`) with Copy, and the machines page |
+| Fresh hub: no machine, no agent | "Connect your first machine" (says what a machine is for) | starts with the code-free way to join (then the join commands with Copy), and the machines page |
 | Machines connected, no agent | "Your machines are ready. Start the first agent." | **Start an agent**; **Add a machine** (shows the two join commands and the window for new machines in place; it opens nothing by itself); the terminal command |
 | Hub unreachable, something known | what was known, with a note that it may be out of date | Retry now |
 
