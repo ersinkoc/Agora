@@ -72,31 +72,34 @@ pub fn lines_with_secret(
     if secret.is_empty() {
         return out;
     }
+    let raw: Vec<&str> = diff.lines().collect();
+    let mut raw_i = 0;
     let mut i = 0;
     while i < out.len() {
-        if let Some((_, l)) = out.get(i).filter(|(_, l)| l.starts_with("diff ")) {
-            let hit = secret
-                .iter()
-                .find(|c| l.ends_with(&format!(" b/{}", plain(&c.path))));
-            if let Some(c) = hit {
-                // After the header lines of this file (up to the next file or hunk).
-                let mut end = i + 1;
-                while out
-                    .get(end)
-                    .is_some_and(|(k, l)| *k == Kind::File && !l.starts_with("diff "))
-                {
-                    end += 1;
-                }
-                let say = t(
-                    key!("tui-review-hidden"),
-                    &[
-                        ("added", Arg::Num(i64::from(c.added))),
-                        ("removed", Arg::Num(i64::from(c.removed))),
-                    ],
-                );
-                out.insert(end, (Kind::Hidden, say));
-                i = end;
+        let path = raw
+            .get(raw_i)
+            .and_then(|l| l.strip_prefix("diff --git "))
+            .map(header_name);
+        raw_i += 1;
+        if let Some(c) = path.and_then(|p| secret.iter().find(|c| c.path == p)) {
+            // After the header lines of this file (up to the next file or hunk).
+            let mut end = i + 1;
+            while out
+                .get(end)
+                .is_some_and(|(k, l)| *k == Kind::File && !l.starts_with("diff "))
+            {
+                end += 1;
+                raw_i += 1;
             }
+            let say = t(
+                key!("tui-review-hidden"),
+                &[
+                    ("added", Arg::Num(i64::from(c.added))),
+                    ("removed", Arg::Num(i64::from(c.removed))),
+                ],
+            );
+            out.insert(end, (Kind::Hidden, say));
+            i = end;
         }
         i += 1;
     }
@@ -715,6 +718,69 @@ mod tests {
                     unread: false,
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn lines_with_secret_matches_quoted_paths_and_avoids_space_b_slash_false_match() {
+        use agora_protocol::v1::SecretFileChange;
+        let text = |id: &str, a: &[(&str, Arg)]| {
+            format!(
+                "{id}{}",
+                a.iter()
+                    .map(|(k, v)| match v {
+                        Arg::Num(n) => format!(" {k}={n}"),
+                        _ => String::new(),
+                    })
+                    .collect::<String>()
+            )
+        };
+        let diff = "diff --git \"a/dir\\t1/.env\" \"b/dir\\t1/.env\"\nindex 1..2 100644\ndiff --git \"a/caf\\303\\251/.env\" \"b/caf\\303\\251/.env\"\nindex 2..3 100644\ndiff --git a/second.env b/second.env\nindex 3..4 100644\ndiff --git a/x b/.env b/x b/.env\nindex 4..5 100644\n--- a/x b/.env\n+++ b/x b/.env\n@@ -1 +1 @@\n-old\n+new\n";
+        let secret = [
+            SecretFileChange {
+                path: "dir\t1/.env".into(),
+                added: 5,
+                removed: 2,
+            },
+            SecretFileChange {
+                path: "café/.env".into(),
+                added: 3,
+                removed: 1,
+            },
+            SecretFileChange {
+                path: "second.env".into(),
+                added: 1,
+                removed: 0,
+            },
+            SecretFileChange {
+                path: ".env".into(),
+                added: 9,
+                removed: 4,
+            },
+        ];
+        let l = lines_with_secret(diff, &secret, &text);
+        let hidden: Vec<_> = l
+            .iter()
+            .enumerate()
+            .filter(|(_, (k, _))| *k == Kind::Hidden)
+            .collect();
+        assert_eq!(
+            hidden,
+            vec![
+                (
+                    2,
+                    &(Kind::Hidden, "tui-review-hidden added=5 removed=2".into())
+                ),
+                (
+                    5,
+                    &(Kind::Hidden, "tui-review-hidden added=3 removed=1".into())
+                ),
+                (
+                    8,
+                    &(Kind::Hidden, "tui-review-hidden added=1 removed=0".into())
+                ),
+            ],
+            "{l:#?}"
         );
     }
 }
