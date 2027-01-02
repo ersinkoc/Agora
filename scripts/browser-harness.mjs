@@ -159,12 +159,29 @@ const stopChild = (c, graceMs = 10000) => new Promise((resolve) => {
   killChild(c, 'SIGTERM');
 });
 
+// What a page said and did not get, for a script that reports a page with a part missing (a walk on AERO, 2027-01-02: one file that did not
+// come, 31 rows red, and nothing said which). At most 20 lines are kept for a page; an address is told without its query, which can hold a token.
+const troubles = new WeakMap();
+const noteTrouble = (page) => {
+  if (troubles.has(page)) return;
+  const lines = [];
+  troubles.set(page, lines);
+  const bare = (text) => text.replace(/(https?:\/\/[^\s?#]+)[?#]\S*/g, '$1');
+  const tell = (line) => { lines.push(`${new Date().toISOString().slice(11, 23)} ${bare(line).slice(0, 300)}`); if (lines.length > 20) lines.shift(); };
+  page.on('requestfailed', (r) => tell(`request failed: ${r.method()} ${r.url()} ${r.failure()?.errorText ?? ''}`));
+  page.on('response', (r) => { if (r.status() >= 400) tell(`answer ${r.status()}: ${r.request().method()} ${r.url()}`); });
+  page.on('console', (m) => { if (m.type() === 'error') tell(`console: ${m.text()}`); });
+};
+/** The page's lines since the last call. */
+export const takeTroubles = (page) => troubles.get(page)?.splice(0) ?? [];
+
 // The page's errors into `errors`. WebKit reports a fetch that a navigation cancelled (the sign-in's reload, a goto) as a page error, "Fetch API
 // cannot load <url> due to access control checks", although the window caught the rejection, and Playwright gives no `requestfailed`
 // for it. Such an error within two seconds of the page's own navigation is not an error of the page (t-10821); any other page error,
 // and this message with no navigation near it, still is.
 export function collectPageErrors(page, errors, webkit = process.env.E2E_ENGINE === 'webkit') {
   let navigatedAt = 0;
+  noteTrouble(page);
   page.on('request', (r) => { if (r.isNavigationRequest()) navigatedAt = Date.now(); });
   page.on('framenavigated', (f) => { if (f === page.mainFrame()) navigatedAt = Date.now(); });
   page.on('pageerror', (e) => {

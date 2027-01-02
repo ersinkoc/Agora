@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { collectPageErrors, root, startStack } from './browser-harness.mjs';
+import { collectPageErrors, root, startStack, takeTroubles } from './browser-harness.mjs';
 
 const DOT_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 import { meshRelay } from './mesh-relay.mjs';
@@ -751,6 +751,8 @@ try {
       // What the window shows instead, so a failure says where it ended.
       if (!ok) why += ` (at ${await page.evaluate(() => `${location.hash}, ${[...document.body.querySelectorAll('body > div > *, main')].slice(0, 6).map((el) => `${el.tagName.toLowerCase()}.${[...el.classList].slice(0, 2).join('.')}`).join(' ')}`).catch(() => '?')})`;
       check(ok, `${label} ${e.id}${why ? `: ${why}` : ''}`);
+      // And what did not come to it, each line once: the first red row of a page names it.
+      if (!ok) for (const line of takeTroubles(page)) console.log(`     ${line}`);
     }
   };
 
