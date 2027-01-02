@@ -67,8 +67,16 @@ async function releaseKeys(browser, origin, lang, words) {
     at = await focused(page);
     check(at === `release: ${words.later}`, `${tag}: Tab goes on to ${words.later} (${at})`);
 
-    // A part of the window that is gone from the hub: "Agora was updated" is there too.
+    // A part of the window that is gone from the hub, whose page names another build: "Agora was updated" is there too. (A file that only
+    // did not come is no update: the window asks the hub's page before it says so, t-19463.)
     await page.route('**/assets/*.js', (route) => route.abort());
+    const hubPage = (url) => url.origin === origin && url.pathname === '/' && !url.search;
+    await page.route(hubPage, async (route) => {
+      const response = await route.fetch(), html = await response.text();
+      const another = html.replace(/(<script type="module"[^>]* src="\/assets\/)/, '$1another-');
+      if (another === html) throw Error('the page names no entry to change');
+      await route.fulfill({ response, body: another });
+    });
     await page.locator('nav.shell-bar').getByRole('button', { name: words.office }).click();
     await updated.waitFor({ timeout: 15000 });
     check(!(await release.isVisible()), `${tag}: with both, "Agora was updated" comes first`);
@@ -84,6 +92,7 @@ async function releaseKeys(browser, origin, lang, words) {
     await release.waitFor({ state: 'detached', timeout: 5000 });
     check(true, `${tag}: Enter on ${words.later} closes it`);
     await page.unroute('**/assets/*.js');
+    await page.unroute(hubPage);
     await page.evaluate(() => localStorage.clear());
     await fresh();
     await go();
