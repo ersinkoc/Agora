@@ -369,7 +369,7 @@ are left out: together 2 in the hub and 2 in the node.
 | node `agora-supervise` | 11 | 100 ms: ended processes, deadlines, detection | Partly, see [what wakes supervision](#what-wakes-supervision-on-linux-t-13360) | High: detection |
 | node `agora-git` | 10 → 0.7, 0.2 without an agent | 100 ms: a flag that an agent started, a commit hook's mark; Git itself every 5 s | **Done** (t-13912): the start wakes it; the mark, where it is turned on, is still read once a second | |
 | node `agora-control` | 10 → 0 | 100 ms: the stop, beside the connection it waits for | **Done** (t-13912): the listener's stop signal, as the Mesh listeners have | |
-| node `agora-terminal`, 8 of them | 9 | 1 s each: whether the screen has gone quiet | Not looked into | High: terminal path |
+| node `agora-terminal`, 8 of them | 9 | 1 s each: whether its agent ended | One question for all was measured and left out (t-19404): little gained | High: terminal path |
 | node `agora-stop-watch` | 9 → 0.2 | 100 ms: the flag the signal handler sets | **Done**: the handler writes to a pipe | |
 | hub `main` | 11 → 1 | the same | **Done** | |
 | node `agora-workspaces` | 9 → under 0.1 | 100 ms: a flag that a start had no room | **Done**: whoever sets it wakes the thread | |
