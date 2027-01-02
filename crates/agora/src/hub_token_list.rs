@@ -11,14 +11,21 @@ use crate::{hubcli, Opts, Say};
 
 /// `agora hub token list | rotate [--hub-dir DIR]`. Rotation stays in `hubcli`; listing is kept here so it cannot read the value.
 pub fn hub_token(say: &Say, o: &Opts) -> ExitCode {
-    match o.positional.as_slice() {
-        [] => list(say, o),
-        [verb] if verb == "list" => list(say, o),
-        [verb] if verb == "rotate" => hubcli::hub_token(say, o),
+    let verb = match o.positional.as_slice() {
+        [] => "list",
+        [v] if v == "list" || v == "rotate" => v.as_str(),
         _ => {
             say.bad_arguments();
-            ExitCode::from(2)
+            return ExitCode::from(2);
         }
+    };
+    if !hubcli::hub_dir(o).is_dir() {
+        return hubcli::not_here(say, o);
+    }
+    if verb == "rotate" {
+        hubcli::hub_token(say, o)
+    } else {
+        list(say, o)
     }
 }
 

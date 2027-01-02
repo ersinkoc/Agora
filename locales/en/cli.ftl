@@ -154,6 +154,8 @@ cli-pause-project-paused = The project’s agents are paused. To request resumpt
 cli-pause-some-run = Not every agent is paused. Look at "agora agent list" before you restart this machine.
 cli-pause-cancelled = The pause was cancelled. No agent was stopped.
 cli-pause-unanswered = Nobody answered, so the pause was cancelled. No agent was stopped.
+cli-pause-bad-minutes = `--minutes` must be a whole number from 1 to { $max }.
+cli-pause-bad-after-restart = `--after-restart` must be `go-on` or `wait`.
 cli-pause-coming-back = { $count ->
     [one] Resume requested for 1 paused agent. Check agora agent list to see if it restarted.
    *[other] Resume requested for { $count } paused agents. Check agora agent list to see which restarted.
@@ -1338,6 +1340,7 @@ cli-adapter-ask-known = Install it? [y/N]
 cli-adapter-declined = Nothing was installed.
 cli-adapter-installed = Installed { $name } { $version }. It starts only when an agent of its kind is started.
 cli-adapter-removed = Removed { $name }.
+cli-adapter-not-installed = { $name } is not installed.
 cli-adapter-current = { $name } { $version } is already the newest version in the registry.
 cli-adapter-none = No adapters are installed.
 cli-adapter-listed = { $name } { $version } (publisher { $publisher })

@@ -44,6 +44,52 @@ fn help_for_the_address_command_and_the_status_alias_is_local() {
     }
 }
 
+/// A wrong value of `agent pause` says what is allowed, an adapter that is not there is named in the person's language, and a wrong
+/// `agent wait` shows its own usage line and not the one of `agent pause`, whose option has the value `wait`.
+#[test]
+fn a_wrong_pause_value_a_missing_adapter_and_a_wrong_wait_are_told_in_their_own_words() {
+    let home = std::env::temp_dir().join(format!("agora-cli-words-{}", std::process::id()));
+    for (lang, missing) in [
+        ("en", "nope is not installed."),
+        ("tr", "nope kurulu değil."),
+    ] {
+        let run = |args: &[&str]| {
+            let out = Command::new(AGORA)
+                .env_clear()
+                .env("AGORA_LANG", lang)
+                .env("AGORA_HOME", &home)
+                .args(args)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            (out.status.code(), String::from_utf8(out.stderr).unwrap())
+        };
+        let pause = |more: [&str; 2]| run(&["agent", "pause", "--all", more[0], more[1]]);
+        for minutes in ["0", "121"] {
+            let (code, err) = pause(["--minutes", minutes]);
+            let said = err.lines().next().unwrap();
+            assert_eq!(code, Some(2), "{err}");
+            assert!(
+                said.contains("`--minutes`") && said.contains("120"),
+                "{err}"
+            );
+        }
+        let (code, err) = pause(["--after-restart", "later"]);
+        let said = err.lines().next().unwrap();
+        assert_eq!(code, Some(2), "{err}");
+        assert!(said.contains("`go-on`") && said.contains("`wait`"), "{err}");
+        let (code, err) = run(&["adapter", "remove", "nope"]);
+        assert_eq!((code, err.trim()), (Some(1), missing));
+        let (code, err) = run(&["agent", "wait"]);
+        assert_eq!(code, Some(2), "{err}");
+        assert!(
+            err.contains("agora agent wait") && !err.contains("agora agent pause"),
+            "{err}"
+        );
+    }
+    assert!(!home.exists(), "a refused command made a home");
+}
+
 #[test]
 fn duration_guidance_names_the_option_and_an_example_before_connecting() {
     for lang in ["en", "tr"] {

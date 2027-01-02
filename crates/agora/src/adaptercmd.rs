@@ -385,11 +385,8 @@ pub fn remove(say: &Say, o: &Opts) -> ExitCode {
     };
     let dir = h.join("adapters").join(&name);
     if !dir.exists() {
-        return fail(
-            say,
-            key!("cli-adapter-failed"),
-            format!("{name} is not installed"),
-        );
+        say.err(key!("cli-adapter-not-installed"), &[("name", name.into())]);
+        return ExitCode::from(1);
     }
     let manifests = o.manifests.clone().unwrap_or_else(|| h.join("manifests"));
     let r = std::fs::remove_dir_all(&dir).and_then(|()| {

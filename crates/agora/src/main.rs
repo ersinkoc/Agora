@@ -359,7 +359,20 @@ impl Say {
             first.as_str()
         };
         let named = |line: &str, word: &str| {
-            line.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
+            let mut stripped = String::with_capacity(line.len());
+            let mut depth = 0usize;
+            for ch in line.chars() {
+                match ch {
+                    '[' => depth += 1,
+                    ']' => depth = depth.saturating_sub(1),
+                    _ if depth == 0 => stripped.push(ch),
+                    _ => {}
+                }
+            }
+            stripped
+                .split_whitespace()
+                .skip(2)
+                .flat_map(|t| t.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_')))
                 .any(|w| w == word)
         };
         let of_command: Vec<&str> = page
@@ -1305,9 +1318,13 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         // The commands that create the hub folder themselves (`code`, `login`, `user`, `prices`, `ssh`, `notify`, `backup`,
         // `restore`) are not listed.
         ["hub", "fingerprint" | "ca" | "audit" | "devices" | "machines" | "folders" | "fleet"
-        | "remote-helpers" | "task-review" | "themes" | "plugin" | "plugins" | "token"
-        | "standby"]
+        | "remote-helpers" | "task-review" | "themes" | "plugin" | "plugins" | "standby"]
             if !hubcli::hub_dir(opts).is_dir() =>
+        {
+            Box::new(hubcli::not_here)
+        }
+        ["hub", "user"]
+            if opts.positional.as_slice() == ["list"] && !hubcli::hub_dir(opts).is_dir() =>
         {
             Box::new(hubcli::not_here)
         }
@@ -4038,6 +4055,84 @@ mod usage_for_tests {
                 !wants_command_help(&args(&["agent", "prompt", "agent-1", word])),
                 "text typed to an agent is not a request for help"
             );
+        }
+    }
+
+    #[test]
+    fn usage_lines_skip_bracketed_options_and_match_subcommands() {
+        let say = say();
+        let wait_lines = say.usage_lines(&args(&["agent", "wait", "x"]));
+        assert_eq!(wait_lines.len(), 1, "{wait_lines:?}");
+        assert!(wait_lines[0].contains("agora agent wait"), "{wait_lines:?}");
+        assert!(
+            !wait_lines.iter().any(|l| l.contains("agent pause")),
+            "{wait_lines:?}"
+        );
+        for (pair, needle) in [
+            (&["hub", "user"][..], "agora hub user"),
+            (&["adapter", "update"][..], "agora adapter install"),
+            (&["remote", "status"][..], "agora remote tailscale"),
+            (&["hub", "token"][..], "agora hub token"),
+        ] {
+            let lines = say.usage_lines(&args(pair));
+            assert!(
+                lines.iter().any(|l| l.contains(needle)),
+                "{pair:?} -> {lines:?}"
+            );
+        }
+        let tr = Say(Catalog::for_locale("tr"));
+        assert!(!tr
+            .text(
+                key!("cli-adapter-not-installed"),
+                &[("name", "nope".into())]
+            )
+            .contains("is not installed"));
+        assert!(tr
+            .text(key!("cli-pause-bad-minutes"), &[("max", 120i64.into())])
+            .contains("120"));
+        assert!(tr
+            .text(key!("cli-pause-bad-after-restart"), &[])
+            .contains("go-on"));
+    }
+
+    #[test]
+    fn every_cli_usage_subcommand_finds_its_own_line() {
+        let say = say();
+        let page = say.text(key!("cli-usage"), &[]);
+        for line in page
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("agora "))
+        {
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            if tokens.len() < 2 {
+                continue;
+            }
+            let first = tokens[1].split('|').next().unwrap_or_default();
+            if first.starts_with('[') || first.starts_with('-') {
+                continue;
+            }
+            let mut stripped = String::new();
+            let mut depth = 0usize;
+            for ch in line.chars() {
+                match ch {
+                    '[' => depth += 1,
+                    ']' => depth = depth.saturating_sub(1),
+                    _ if depth == 0 => stripped.push(ch),
+                    _ => {}
+                }
+            }
+            if let Some(second) = stripped.split_whitespace().nth(2) {
+                if !second.starts_with('-')
+                    && second.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+                {
+                    let found = say.usage_lines(&args(&[first, second]));
+                    assert!(
+                        found.iter().any(|l| l.trim() == line),
+                        "{first} {second} did not find {line:?}, got {found:?}"
+                    );
+                }
+            }
         }
     }
 }

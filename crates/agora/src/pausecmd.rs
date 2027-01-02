@@ -141,7 +141,15 @@ fn run(say: &Say, o: &Opts) -> Result<ExitCode, ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let minutes = o.minutes.unwrap_or(MINUTES);
-    let (Some(after), true) = (after(o), (1..=MINUTES_MAX).contains(&minutes)) else {
+    if !(1..=MINUTES_MAX).contains(&minutes) {
+        say.err(
+            key!("cli-pause-bad-minutes"),
+            &[("max", (MINUTES_MAX as i64).into())],
+        );
+        return Err(usage(say));
+    }
+    let Some(after) = after(o) else {
+        say.err(key!("cli-pause-bad-after-restart"), &[]);
         return Err(usage(say));
     };
     let project = match (o.all, o.project.as_deref()) {

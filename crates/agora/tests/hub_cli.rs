@@ -2755,6 +2755,33 @@ fn a_hub_command_on_a_machine_without_a_hub_says_so() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Without a hub folder `hub user list` says so and makes none, as `hub token list` does; `hub user add` still makes it. A wrong word
+/// after `hub token` is a wrong command line whether there is a hub or not.
+#[test]
+fn a_hub_list_without_a_hub_makes_no_folder_and_a_wrong_word_is_told_first() {
+    let home = tmp("list-not-here");
+    let run = |args: &[&str]| {
+        let out = agora(&home, args).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.code(), err)
+    };
+    let token = run(&["hub", "token", "list"]);
+    assert_eq!(token.0, Some(1), "{}", token.1);
+    assert!(token.1.contains("This machine does not run your Agora"));
+    assert_eq!(run(&["hub", "token"]), token);
+    assert_eq!(run(&["hub", "token", "rotate"]), token);
+    assert_eq!(run(&["hub", "user", "list"]), token);
+    let (code, err) = run(&["hub", "token", "bogus"]);
+    assert_eq!(code, Some(2), "{err}");
+    assert!(!err.contains("does not run your Agora"), "{err}");
+    assert!(!home.join("hub").exists());
+    let (code, err) = run(&["hub", "user", "add", "Ada"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(home.join("hub").is_dir());
+    assert_eq!(run(&["hub", "user", "list"]).0, Some(0));
+    assert_eq!(run(&["hub", "token", "bogus"]).0, Some(2));
+}
+
 /// ADR-0076: a metrics token is made, listed without being shown, and revoked from the command line.
 #[test]
 fn a_metrics_token_is_made_listed_and_revoked_from_the_command_line() {
