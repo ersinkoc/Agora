@@ -5346,17 +5346,14 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                     // ADR-0086 step 3: the proof-only notify of the old hub (`hub_notify`), on its own task, once a minute at most
                     // (per-address backoff in hub_notify), for as long as the link runs.
                     {
-                        let (link, stop) = (link.clone(), Arc::clone(&stop));
+                        let link = link.clone();
+                        // One sleep for the whole minute: the stop ends this runtime, and the task with it. Steps of 100 ms woke the
+                        // processor 20 times a second for nothing (t-19500).
                         tokio::spawn(async move {
                             let mut last = std::collections::HashMap::new();
-                            while !stop.load(Ordering::Acquire) {
+                            loop {
                                 crate::hub_notify::pass(&link, &mut last).await;
-                                for _ in 0..600 {
-                                    if stop.load(Ordering::Acquire) {
-                                        return;
-                                    }
-                                    tokio::time::sleep(Duration::from_millis(100)).await;
-                                }
+                                tokio::time::sleep(Duration::from_secs(60)).await;
                             }
                         });
                     }
@@ -6889,6 +6886,55 @@ mod tests {
             elapsed < QUICK.limit,
             "working second address waited too long behind hanging remembered one: {elapsed:?}"
         );
+    }
+
+    /// t-19500: the notice to an old hub rests a whole minute in one sleep; the stop ends it with the link and waits for none of it.
+    #[test]
+    fn the_stop_ends_what_runs_beside_the_link_at_once() {
+        struct Certs;
+        impl CertSource for Certs {
+            fn current(&self) -> Option<(String, String)> {
+                None
+            }
+            fn welcomed(&self, _: &[String]) {}
+            fn accepted(&self, _: &str) {}
+        }
+        let dir = std::env::temp_dir().join(format!("agora-uplink-beside-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let certs: Arc<dyn CertSource> = Arc::new(Certs);
+        let held = Arc::downgrade(&certs);
+        let link = HubLink {
+            shared: None,
+            mesh_out: None,
+            url: "ws://127.0.0.1:9".into(),
+            ca_pem: String::new(),
+            cert_pem: String::new(),
+            key_pem: String::new(),
+            commands: None,
+            grants: None,
+            mesh: None,
+            devices: None,
+            state_dir: None,
+            certs: Some(certs),
+            spawner: None,
+            holder_confined: None,
+        };
+        let sink = Arc::new(EventSink::open(&dir.join("events"), "n1").unwrap());
+        let handle = spawn(sink, link).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(held.upgrade().is_some(), "it runs");
+        let from = std::time::Instant::now();
+        drop(handle);
+        assert!(
+            from.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            from.elapsed()
+        );
+        assert!(
+            held.upgrade().is_none(),
+            "nothing that held the link is left"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// t-18252 (agent-69): end-to-end through `run_once_noting_with_together` with a real TLS hub and a kept `HubRecord`. The hub
