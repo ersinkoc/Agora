@@ -81,12 +81,13 @@ describe('a fetch ahead of its use (t-15604)', () => {
     host.dispatchEvent(e);
     return e.defaultPrevented;
   };
-  it('neither says "updated" nor takes the error while it goes on; afterwards both as before', async () => {
+  it('says nothing and leaves a script\'s error while it goes on; afterwards as before', async () => {
     const target = new EventTarget();
     installPreloadErrorHandler(target as unknown as Window);
     await expect(quietly(async () => {
-      // A stylesheet's error taken here would keep the part without its styles for good.
-      expect(failed(target, 'Unable to preload CSS for /assets/x.css')).toBe(false);
+      // A stylesheet's is taken: it is asked for again (net/lateStyles.ts), and the helper goes on to the next one (t-19508).
+      expect(failed(target, 'Unable to preload CSS for /assets/x.css')).toBe(true);
+      expect(failed(target, 'Failed to fetch dynamically imported module: /assets/x.js')).toBe(false);
       throw new Error('gone');
     })).rejects.toThrow('gone');
     await Promise.resolve();

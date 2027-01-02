@@ -7,11 +7,14 @@
 // replacement bootstrap marks the window once, offering the existing manual Reload with its draft guard. An offline request or the
 // same bootstrap does not prove an update (t-17036). This shared notice also covers button imports outside `lazyPart`.
 //
-// A stylesheet's error is taken: Vite goes on to load the script, so the part can still draw while the notice offers Reload. A script's
+// A stylesheet's error is taken: Vite goes on to load the script, so the part can still draw, and the stylesheet is asked for again
+// (net/lateStyles.ts, t-19508), also while the page seems to be leaving (a mailto: link, a download: it stays) and for a fetch ahead of
+// use. Left alone there, the error would stop the helper at the first refused stylesheet and keep quiet about the others. A script's
 // error is left to reject into its loader. Taking it makes Vite resolve its import to nothing (`baseModule().catch(handlePreloadError)`)
 // and a later module-property read would fail. Only a departing document takes every error (t-5385); Jobs validates an empty result and
 // catches its prefetch rejection (t-17038). A window-wide update hint never replaces an already loaded part.
 
+import { askStylesAgain, forgetLostStyles, styleLost } from './lateStyles';
 import { capturePartFiles, verifyPartFiles } from './partFiles';
 
 type Listener = () => void;
@@ -37,16 +40,16 @@ export const appUpdated = {
 };
 
 let quiet = 0;
-/** Fetches a part ahead of its use. While it goes on, a file that does not come says nothing and is not taken: the network may only be
- *  away for a moment, and nobody has asked for the part yet. A part that is drawn says it itself (`lazyPart`). */
+/** Fetches a part ahead of its use. While it goes on, a file that does not come says nothing, and a script's error is not taken: the network
+ *  may only be away for a moment, and nobody has asked for the part yet. A part that is drawn says it itself (`lazyPart`). */
 export async function quietly<T>(load: () => Promise<T>): Promise<T> {
   quiet += 1;
   try { return await load(); } finally { quiet -= 1; }
 }
 
-/** Vite's words for a stylesheet it could not load (its preload helper's `Unable to preload CSS for <url>`). */
-function stylesheet(payload: unknown): boolean {
-  return payload instanceof Error && payload.message.startsWith('Unable to preload CSS');
+/** The address in Vite's words for a stylesheet it could not load (its preload helper's `Unable to preload CSS for <url>`). */
+function stylesheet(payload: unknown): string | undefined {
+  return payload instanceof Error ? /^Unable to preload CSS for (\S+)$/.exec(payload.message)?.[1] : undefined;
 }
 
 export const pageLeaving = () => leaving;
@@ -54,18 +57,21 @@ export const pageLeaving = () => leaving;
 export const pageRemains = () => { leaving = false; };
 
 /** Take departing-document errors quietly. Otherwise leave script failures with their loader, take a stylesheet failure, and keep the
- *  existing window notice only when the server positively names a replacement build. */
+ *  existing window notice only when the server positively names a replacement build. A refused stylesheet is asked for again in each case. */
 export function installPreloadErrorHandler(host: Pick<Window, 'addEventListener'> = window): void {
   leaving = false;
+  forgetLostStyles();
   if (typeof document !== 'undefined') capturePartFiles();
   host.addEventListener('pagehide', () => { leaving = true; });
   host.addEventListener('beforeunload', () => { leaving = true; });
   // A page kept in the back-forward cache comes back alive.
-  host.addEventListener('pageshow', () => { leaving = false; });
+  host.addEventListener('pageshow', (e) => { leaving = false; if (e.persisted) askStylesAgain(); });
+  host.addEventListener('online', askStylesAgain);
   host.addEventListener('vite:preloadError', (e) => {
-    if (leaving) { e.preventDefault(); return; }
-    if (quiet > 0) return;
-    if (stylesheet((e as Event & { payload?: unknown }).payload)) e.preventDefault();
+    const style = stylesheet((e as Event & { payload?: unknown }).payload);
+    if (style) styleLost(style, leaving);
+    if (style || leaving) e.preventDefault();
+    if (leaving || quiet > 0) return;
     void verifyPartFiles().then(result => {
       if (!leaving && result === 'updated') appUpdated.mark();
     });

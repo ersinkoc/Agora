@@ -1,0 +1,1 @@
+- A part of the window whose look did not load once no longer stays bare until the window is loaded again: it is asked for again by itself.

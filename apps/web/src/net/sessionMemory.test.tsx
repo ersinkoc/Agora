@@ -161,6 +161,7 @@ const STORES: Record<string, string> = {
   'net/imageMeta.ts:WEBP_KEEP': 'constant',
   'net/installing.ts:items': 'forgotten',
   'net/lastReply.ts:asking': 'forgotten',
+  'net/lateStyles.ts:lost': 'kept: the stylesheets of this document that did not come (no person data)',
   'net/layout.ts:current': 'this browser’s preference',
   'net/layout.ts:base': 'what this window last read from or wrote to this browser’s preference (F519015)',
   'net/machineHealth.ts:CRITICAL': 'constant',

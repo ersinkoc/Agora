@@ -1,3 +1,4 @@
+import { askStylesAgain } from './lateStyles';
 import { appUpdated } from './preloadError';
 
 /** The production bundle the window loaded, alongside the hub's public web assets. */
@@ -24,7 +25,10 @@ export function watchBundle(entry: string | undefined, fetcher: typeof fetch = f
       if (!live) { cancel(); return; }
       const reconnect = wasLive;
       wasLive = true;
-      if (!entry || !reconnect) return;
+      if (!reconnect) return;
+      // A stylesheet lost while the hub was away (t-19508).
+      askStylesAgain();
+      if (!entry) return;
       const probe = new AbortController();
       pending = probe;
       void fetcher(entry, { method: 'HEAD', cache: 'no-store', credentials: 'omit', redirect: 'error', signal: probe.signal })

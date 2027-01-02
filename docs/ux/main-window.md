@@ -207,7 +207,8 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   waiting images within the limit of [image paste](image-paste.md) (t-13424, `net/reloadDrafts.ts`). If the page leaves before a Team chat post gets its answer,
   the same tab keeps a read-only copy among the ten most recent texts left behind, space permitting. The composer checks recent
   history for the person's own words in the same project and to the same recipient. A match can be an earlier post.
-  The person can open or dismiss the copy. The window never puts it in the send box or resends it. Lock and signing in again forget them. When only a part's stylesheet is gone, the part draws without its styles.
+  The person can open or dismiss the copy. The window never puts it in the send box or resends it. Lock and signing in again forget them. When only a part's stylesheet does not come, the part is drawn and the stylesheet is asked for again by itself: a few times, and once more
+  when the connection is back (t-19508, `net/lateStyles.ts`). On another build it is not; the notice stands.
   The notice never takes the keyboard (an update is not the person's act). From a terminal, which keeps Tab, the command palette's
   **Go to the notice** (Ctrl+Shift+K reaches past a terminal) moves the keyboard to its Reload (t-6414).
 - **Copy refused** (t-6414, t-6417): a copy chosen from a menu (a pane's ⋯ Copy agent address and Copy agent name, a card's Copy task
