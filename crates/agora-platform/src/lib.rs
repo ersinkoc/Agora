@@ -1504,6 +1504,21 @@ pub fn agent_scope_named(pid: u32, agent: &str) -> Option<AgentScope> {
     }
 }
 
+/// t-19510: whether no process that lives in `scope` is older than `pid`, which stands in it. An agent is the oldest in a scope of its own:
+/// the helper that made the scope became the agent, and all else in it was started after. One that stands in the scope of an agent around
+/// it is not, whoever started it and whether that one still lives. `None` where it cannot be told, and on other systems.
+pub fn oldest_in_scope(pid: u32, scope: &AgentScope) -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::oldest_in_scope(pid, scope)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (pid, scope);
+        None
+    }
+}
+
 /// t-11702: after an agent's stop, what is left in its own scope (helpers that left its process group) gets `grace` to end by itself and
 /// is then ended; returns how many processes were left. 0 on other systems.
 pub fn end_agent_scope(scope: &AgentScope, grace: std::time::Duration) -> usize {

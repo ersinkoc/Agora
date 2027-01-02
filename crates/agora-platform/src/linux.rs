@@ -4067,6 +4067,49 @@ fn named_for<'a>(path: &'a str, agent: &str, uid: u32) -> Option<&'a str> {
         .then_some(unit)
 }
 
+/// [`crate::oldest_in_scope`] on Linux.
+pub(crate) fn oldest_in_scope(pid: u32, scope: &crate::AgentScope) -> Option<bool> {
+    let listed = std::fs::read_to_string(scope.dir.join("cgroup.procs")).ok()?;
+    let listed: Vec<u32> = listed
+        .lines()
+        .filter_map(|l| l.trim().parse().ok())
+        .collect();
+    oldest_of(pid, &listed, began, |p| {
+        std::path::Path::new(&format!("/proc/{p}")).exists()
+    })
+}
+
+/// When `pid` started, whatever its state is ([`start_time`] says nothing of one that is dead): a program whose first thread has ended
+/// reads as dead while its others run, and one that ended just now is there until it is collected.
+fn began(pid: u32) -> Option<u64> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = &stat[stat.rfind(')')? + 1..];
+    rest.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// Whether none of `listed` started before `pid`, one of them. One of the same hundredth of a second, as the agent's first child may be,
+/// is not older; one that ended since the list was read does not count; one that is `there` without a start leaves it unknown.
+fn oldest_of(
+    pid: u32,
+    listed: &[u32],
+    started: impl Fn(u32) -> Option<u64>,
+    there: impl Fn(u32) -> bool,
+) -> Option<bool> {
+    if !listed.contains(&pid) {
+        return None;
+    }
+    let began = started(pid)?;
+    let mut unknown = false;
+    for p in listed {
+        match started(*p) {
+            Some(t) if t < began => return Some(false),
+            Some(_) => {}
+            None => unknown |= there(*p),
+        }
+    }
+    (!unknown).then_some(true)
+}
+
 /// [`crate::end_agent_scope`] on Linux (t-11702): waits up to `grace` for the scope to empty by itself, then ends what is left in it at
 /// once: `1` written to its `cgroup.kill` (Linux 5.14 on), else `systemctl --user kill --signal=SIGKILL <unit>`. Returns how many
 /// processes were left after the grace (0: it emptied by itself, or was gone).
@@ -4767,6 +4810,50 @@ fn scoped(argv: Vec<String>, name: &str, available: bool, job: Option<Option<u64
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod scope_tests {
     use super::*;
+
+    /// t-19510: an older process that lives makes it another's scope; one of the same tick, a younger one and one that ended do not.
+    #[test]
+    fn an_agent_is_the_oldest_of_its_own_scope() {
+        let ask = |pid, listed: &[u32]| {
+            let started = |p| {
+                [(1, 50), (2, 50), (3, 70), (4, 40)]
+                    .into_iter()
+                    .find(|(q, _)| *q == p)
+                    .map(|(_, t)| t)
+            };
+            // 5 ended since the list was read; 6 is there and says no start.
+            oldest_of(pid, listed, started, |p| p == 6)
+        };
+        assert_eq!(ask(1, &[1]), Some(true));
+        assert_eq!(ask(1, &[3, 2, 1, 5]), Some(true));
+        assert_eq!(ask(3, &[1, 3]), Some(false));
+        assert_eq!(ask(1, &[1, 4, 6]), Some(false));
+        assert_eq!(ask(1, &[1, 6]), None);
+        assert_eq!(ask(1, &[2, 3]), None, "it stands there no more");
+        assert_eq!(ask(5, &[5]), None);
+    }
+
+    /// t-19510: one that is dead and not collected, as a program whose first thread has ended reads too, still says when it started.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_dead_process_still_says_when_it_began() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("600")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let alive = began(pid);
+        child.kill().unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while start_time(pid).is_some() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let dead = (start_time(pid), began(pid));
+        child.wait().unwrap();
+        assert!(alive.is_some());
+        assert_eq!(dead, (None, alive));
+        assert_eq!(began(pid), None, "collected");
+    }
 
     /// ADR-0086 Amendment E (t-3558 S6b): a process in a service of its own (a user unit, or the system's), never the user manager's
     /// own `user@N.service`, a scope, a session or the slices around them.
