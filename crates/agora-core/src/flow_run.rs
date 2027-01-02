@@ -867,6 +867,19 @@ fn leads(flow: &Flow, from: usize, to: usize) -> bool {
     .is_some_and(|seen| *seen)
 }
 
+/// The one give a silent reviewer can be replaced at, while retries remain.
+/// Readers may show that step without consuming a try or moving the stored wait.
+pub fn review_retry_step(flow: &Flow, run: &RunState) -> Option<usize> {
+    let gives = gives_to(flow, run.step);
+    let [give] = gives[..] else { return None };
+    let tried = run
+        .loops
+        .get(&(give, EdgeKey::GivenBack))
+        .copied()
+        .unwrap_or(0);
+    (tried < REVIEW_RETRIES).then_some(give)
+}
+
 /// The gives that lead to the wait `at`.
 pub fn gives_to(flow: &Flow, at: usize) -> Vec<usize> {
     let mut gives = Vec::new();
@@ -1190,19 +1203,12 @@ impl Runner<'_> {
         self.go_to_decision(run, TaskFact::ReviewAccepted, now_ms);
     }
 
-    /// t-15675: the give a review task that was left goes back to from the wait `at`: the one give that leads to it. Counted with the
+    /// t-15675: the give a review task that was left goes back to from its wait: the one give that leads to it. Counted with the
     /// run's loops, under a key no give has an edge for, so an earlier release reads it; `None` once this give was tried
     /// [`REVIEW_RETRIES`] times (another review step of the run is another job, with its own tries), or when several gives lead here.
-    fn retry_review(&self, run: &mut RunState, at: usize) -> Option<()> {
-        let gives = gives_to(self.flow, at);
-        let [give] = gives[..] else {
-            return None;
-        };
-        let tried = run.loops.entry((give, EdgeKey::GivenBack)).or_insert(0);
-        if *tried >= REVIEW_RETRIES {
-            return None;
-        }
-        *tried += 1;
+    fn retry_review(&self, run: &mut RunState) -> Option<()> {
+        let give = review_retry_step(self.flow, run)?;
+        *run.loops.entry((give, EdgeKey::GivenBack)).or_insert(0) += 1;
         run.step = give;
         run.phase = Phase::At;
         run.steps_used = run.steps_used.saturating_add(1);
@@ -1406,7 +1412,7 @@ impl Runner<'_> {
                         return Action::End(EndWhy::TaskGone);
                     }
                     if (on, fact) == (&WaitFor::Reported, Some(TaskFact::Left))
-                        && self.retry_review(run, at).is_some()
+                        && self.retry_review(run).is_some()
                     {
                         continue;
                     }
@@ -3093,12 +3099,16 @@ next = { to = "wait-developer", max = 3 }
             Action::BlockAndTell
         );
         for _ in 0..REVIEW_RETRIES {
+            let shown = review_retry_step(&flow, &run).unwrap();
             assert_eq!(
                 r.advance(&mut run, reviewing(TaskFact::Left), &mut used, NOW),
                 give("reviewer", GiveTarget::Review, None)
             );
+            assert_eq!(run.step, shown);
             r.complete(&mut run, done_given(Holder::Review), &mut used, NOW);
+            r.advance(&mut run, reviewing(TaskFact::Held), &mut used, NOW);
         }
+        assert_eq!(review_retry_step(&flow, &run), None);
         assert_eq!(
             r.advance(&mut run, reviewing(TaskFact::Left), &mut used, NOW),
             Action::BlockAndTell

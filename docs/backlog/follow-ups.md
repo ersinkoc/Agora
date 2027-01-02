@@ -1115,9 +1115,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the original error nor the machine that refused. Its current version cannot prove why a check failed. The word `earlier` is
   reserved for work returned from Review. A distinct refusal for an unsupported flow and the machine it came from need a schema
   change (t-18295).
-- **A review its reviewer left without a word shows no wait for the next one** (t-18359, by reading, 2026-12-31). While that review task waits to
-  be given again, the run is stored at its `wait`, so the card goes on naming the reviewer and the ten minutes are not counted. It cannot
-  simply be stored at the give, as a give of the work is: there the run does not read that the person took the review over (t-17137).
 - **A card can stay claimed for an agent that never got it if its node ends before the pending claim is recorded** (t-18337 rest,
   narrowed by t-18985, 2027-01-01). The hub may have committed the claim while its node still waits for the answer; the node's
   give-back record is kept only after that wait and its callback have both ended, so the gap need not end with the 10-second wait.

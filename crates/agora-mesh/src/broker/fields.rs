@@ -904,6 +904,16 @@ impl Mesh {
         }
     }
 
+    /// Read the open review without copying its description or history.
+    pub fn flow_review_left(&self, project: &str, review: &str, task: &str) -> bool {
+        self.board_row(project, &TaskId::new(review))
+            .is_ok_and(|row| {
+                row.reviews.as_ref().is_some_and(|id| id.as_str() == task)
+                    && matches!(row.task.state(), TaskState::Open)
+                    && crate::flow_drive::review_left(row.fields.as_ref())
+            })
+    }
+
     /// t-17137: a review card a flow gives gets the mark of To do with its claim, as the work it reviews has: a person's take-back clears it,
     /// and an agent that ends or a give that never arrived does not. Unseen while an agent holds the card.
     pub fn flow_marks_review(&mut self, id: &TaskId) {

@@ -1150,7 +1150,16 @@ impl LocalBoards {
             let Some((statement, _)) = agora_protocol::flow::record_parts(&kept.statement) else {
                 continue;
             };
-            let view = rt.card(&statement);
+            let view = rt.card_on_board(&statement, |review, task| {
+                self.committed_rows.get(review).is_some_and(|row| {
+                    row.project == *project
+                        && row.state == State::Open
+                        && row.reviews.as_deref() == Some(task)
+                        && row
+                            .task_fields()
+                            .is_ok_and(|f| agora_mesh::flow_drive::review_left(f.as_ref()))
+                })
+            });
             if let Some(review) = &rt.review_task {
                 runs.insert(review.clone(), view.clone());
             }

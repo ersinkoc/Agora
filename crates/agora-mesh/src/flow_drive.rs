@@ -475,13 +475,54 @@ impl FlowRuntime {
         }
     }
 
+    /// t-19353: only the card and the leader's clock see this give. The stored wait
+    /// must still read a person's takeover, and spacing needs the last reviewer's name.
+    pub(crate) fn review_give(
+        &self,
+        flow: &Flow,
+        left: impl FnOnce(&str, &str) -> bool,
+    ) -> Option<usize> {
+        let run = self.run.as_ref()?;
+        if self.state != FlowState::Enabled
+            || run.paused.is_some()
+            || self.given_agent.is_none()
+            || run.given_to != Holder::Review
+            || !matches!(run.phase, Phase::Waiting { .. })
+            || !matches!(
+                flow.steps.get(run.step)?.kind,
+                Kind::Wait {
+                    on: WaitFor::Reported,
+                    ..
+                }
+            )
+            || !left(self.review_task.as_deref()?, self.task.as_deref()?)
+        {
+            return None;
+        }
+        agora_core::flow_run::review_retry_step(flow, run)
+    }
+
     /// t-6003 S3b-3c (ADR-0169 decision 7): what the card of the task in hand, and of the review task the flow made for it, shows.
+    /// Tests use this to inspect the stored step. Board readers need [`Self::card_on_board`] to see a review awaiting reassignment.
     pub fn card(&self, statement: &v1::FlowStatement) -> v1::TaskFlowRun {
+        self.card_on_board(statement, |_, _| false)
+    }
+
+    /// Show the retry give on both cards while a review has no holder.
+    pub fn card_on_board(
+        &self,
+        statement: &v1::FlowStatement,
+        left: impl FnOnce(&str, &str) -> bool,
+    ) -> v1::TaskFlowRun {
         let run = self.run.as_ref();
         let flow = run.and_then(|_| agora_core::flow::parse(&statement.flow).ok());
         let step_id = run
             .zip(flow.as_ref())
-            .and_then(|(r, flow)| flow.steps.get(r.step).map(|s| s.id.clone()))
+            .and_then(|(r, flow)| {
+                flow.steps
+                    .get(self.review_give(flow, left).unwrap_or(r.step))
+                    .map(|s| s.id.clone())
+            })
             .unwrap_or_default();
         let state = match run {
             _ if self.state != FlowState::Enabled => TaskFlowRunState::Paused,
@@ -1196,14 +1237,41 @@ fn last_report(mesh: &Mesh, project: &str, task: &str) -> u64 {
         .map_or(0, |r| r.metadata.report_revision)
 }
 
+/// An open review after a give. A person taking it back clears To do;
+/// the end of the session or a give that never arrived leaves that mark.
+fn open_review_fact(fields: Option<&v1::TaskFields>) -> TaskFact {
+    if fields.is_some_and(|f| f.archived) {
+        TaskFact::ReviewWithdrawn
+    } else if fields.is_some_and(|f| !f.release_reason.is_empty()) {
+        TaskFact::GivenBack
+    } else if fields.is_some_and(|f| f.stage == v1::TaskStage::Todo as i32) {
+        TaskFact::Left
+    } else {
+        TaskFact::ReviewWithdrawn
+    }
+}
+
+/// For a board reading the fields of an open review of the task in hand.
+pub fn review_left(fields: Option<&v1::TaskFields>) -> bool {
+    open_review_fact(fields) == TaskFact::Left
+}
+
 /// t-17137: whether the person took over the flow's review card `review` that an agent of the flow had: took it back (which clears the To
 /// do a flow's give sets on it, [`Mesh::flow_marks_review`]), marked it done or deleted it.
-fn review_withdrawn(mesh: &Mesh, project: &str, review: &str) -> bool {
-    mesh.board_task(project, review).is_ok_and(|e| {
-        e.fields.as_ref().is_some_and(|f| f.archived)
-            || (e.status == TaskStatus::Done && e.owner.is_none())
-            || (left_without_a_word(mesh, project, review) && put_back(mesh, project, review))
-    })
+fn review_departure(mesh: &Mesh, project: &str, review: &str, given: bool) -> Option<TaskFact> {
+    let entry = mesh.board_task(project, review).ok()?;
+    if entry.fields.as_ref().is_some_and(|f| f.archived)
+        || (entry.status == TaskStatus::Done && entry.owner.is_none())
+    {
+        return Some(TaskFact::ReviewWithdrawn);
+    }
+    if entry.status != TaskStatus::Open {
+        return None;
+    }
+    match open_review_fact(entry.fields.as_ref()) {
+        TaskFact::Left if !given => Some(TaskFact::Open),
+        fact => Some(fact),
+    }
 }
 
 /// t-15675: whether the review task `review` is open again with no reason: its agent's session ended or the give never reached it. An
@@ -1322,8 +1390,10 @@ fn facts_of(
                     flow.steps.get(run.step).map(|s| &s.kind),
                     Some(Kind::Give { .. })
                 );
-            if run.given_to == Holder::Review && !waits && review_withdrawn(mesh, project, r) {
-                return TaskFact::ReviewWithdrawn;
+            if run.given_to == Holder::Review && !waits {
+                if let Some(fact) = review_departure(mesh, project, r, given.is_some()) {
+                    return fact;
+                }
             }
             match fact_of(mesh, project, r, given, false, false) {
                 TaskFact::GivenBack if left_without_a_word(mesh, project, r) => TaskFact::Left,

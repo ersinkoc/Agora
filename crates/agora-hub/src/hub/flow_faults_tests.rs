@@ -6297,15 +6297,10 @@ fn t18489_no_second_return_can_come_while_the_first_is_followed() {
     s.end();
 }
 
-/// t-18359: record the current gap until the next reviewer is found. The wait still
-/// sees a person's decision on the open review, even during the retry delay.
-#[test]
-fn t19340_silent_reviewer_stays_named_until_the_person_finishes_the_review() {
-    use agora_mesh::flow_stand::{Standing, UNGIVEN_MS};
-
-    let (mut s, task, node, agent, card) = waiting_review("silent-review", true);
+fn silent_review(tag: &str) -> (Stand, String, String) {
+    let (mut s, task, node, agent, card) = waiting_review(tag, true);
     s.now += 21_000;
-    let reviewer = format!("{node}/{agent}");
+    let before = serde_json::to_vec(&agora_mesh::flow_store::store_runtime(&s.run())).unwrap();
     let claim = claim_of(&s, &card);
     let args = format!(r#"{{"task_id":"{card}","claim_revision":"{claim}"}}"#);
     assert!(done(&s.call(&node, &agent, "task_dispatch_release", &args)));
@@ -6320,22 +6315,40 @@ fn t19340_silent_reviewer_stays_named_until_the_person_finishes_the_review() {
     assert_eq!(s.status(&card), TaskStatus::Open);
     assert!(s.sent().0.is_empty());
 
+    assert_eq!(
+        serde_json::to_vec(&agora_mesh::flow_store::store_runtime(&s.run())).unwrap(),
+        before
+    );
+    (s, task, card)
+}
+
+/// t-18359: change the old expectation that the card still names its reviewer.
+/// Only the display and the ten-minute clock follow the give. The stored wait
+/// must still see the person finish the review before a retry.
+#[test]
+fn t19353_silent_review_shows_the_give_but_the_person_can_still_finish_it() {
+    use agora_mesh::flow_stand::{Standing, UNGIVEN_MS};
+    let (mut s, task, card) = silent_review("silent-review");
     let (kept, stored) = s.hub.boards.flow("p").unwrap();
     let (statement, _) = agora_protocol::flow::record_parts(&kept.statement).unwrap();
     let flow = agora_core::flow::parse(&statement.flow).unwrap();
     let run = stored.run;
-    assert_eq!(run.given_agent.as_deref(), Some(reviewer.as_str()));
     assert_eq!(run.review_task.as_deref(), Some(card.as_str()));
     assert_eq!(run.card(&statement).step_id, "read");
-
-    // Feed the same snapshot to the leader's clock without triggering a retry.
-    let mut clock = Standing::default();
-    for at in [s.now, s.now + UNGIVEN_MS] {
-        assert_eq!(
-            clock.due("p", kept.sha256, &flow, &statement, &run, at),
-            None
-        );
+    let mut give = run.clone();
+    let step = give.run.as_mut().unwrap();
+    step.step = flow.steps.iter().position(|s| s.id == "look").unwrap();
+    step.phase = agora_core::flow_run::Phase::At;
+    for (snapshot, expected) in [(&run, false), (&give, true)] {
+        let mut clock = Standing::default();
+        for delay in [0, UNGIVEN_MS - 1, UNGIVEN_MS] {
+            let due = clock.due("p", kept.sha256, &flow, &statement, snapshot, s.now + delay);
+            assert_eq!(due.is_some(), expected && delay == UNGIVEN_MS);
+        }
     }
+    let shown = s.hub.boards.flow_runs_now("p");
+    assert_eq!(shown[&task].step_id, "look");
+    assert_eq!(shown[&card], shown[&task]);
 
     let finish = v::BoardTaskFinish {
         task_id: card.clone(),
@@ -6409,6 +6422,34 @@ fn t19313_late_review_only_inherits_the_first_reports_decision() {
             assert!(late.reviewer_id.is_empty());
             assert_eq!(late.decided_at_ms, 0);
         }
+        s.end();
+    }
+}
+
+#[test]
+fn t19353_ten_minutes_start_when_the_reviewer_leaves_or_the_hub_restarts() {
+    use agora_mesh::flow_stand::UNGIVEN_MS;
+    for restart in [false, true] {
+        let (mut s, task, card) = silent_review(&format!("silent-clock-{restart}"));
+        if restart {
+            // The board keeps the wait, while the clock lives only in memory.
+            s.now += UNGIVEN_MS / 2;
+            again(&mut s, None);
+            assert_eq!(s.hub.boards.flow_runs_now("p")[&card].step_id, "look");
+        }
+        // Neither developer can take it now.
+        say(&s, "n1", vec![ended("d1")]);
+        say(&s, "n2", vec![ended("d2")]);
+        s.drive(0);
+        s.drive(UNGIVEN_MS - 1);
+        assert!(posts(&mut s).is_empty());
+        s.drive(UNGIVEN_MS);
+        let told = posts(&mut s);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].2.contains("ten minutes") && told[0].2.ends_with(&task));
+        take_all(&s.hub, s.now + UNGIVEN_MS);
+        s.drive(UNGIVEN_MS + 1_000);
+        assert!(posts(&mut s).is_empty());
         s.end();
     }
 }

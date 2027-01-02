@@ -477,6 +477,7 @@ impl Standing {
         statement: &FlowStatement,
         runs: &FlowRuns,
         now_ms: u64,
+        left: impl Fn(&str, &str) -> bool,
     ) -> Vec<(Option<String>, String)> {
         let sha256 = runs.sha256();
         let whole = key(project, sha256, None);
@@ -486,7 +487,15 @@ impl Standing {
             }
             let rows = runs.rows().into_iter();
             return rows
-                .filter_map(|rt| {
+                .filter_map(|mut rt| {
+                    // rows() returns private copies. Like every ungiven card the clock
+                    // starts on first sight, clears on a claim and restarts after a restart.
+                    if let Some(step) = rt.review_give(flow, &left) {
+                        if let Some(run) = &mut rt.run {
+                            run.step = step;
+                            run.phase = Phase::At;
+                        }
+                    }
                     let text = self.due(project, sha256, flow, statement, &rt, now_ms)?;
                     Some((rt.task, text))
                 })
@@ -924,7 +933,7 @@ mod tests {
         let mut s = Standing::default();
         let due = |s: &mut Standing, flow: &Flow, rows: [&FlowRuntime; 2], now_ms| {
             let runs = FlowRuns::of_cards(rows[0].clone(), &[rows[1].clone()]).unwrap();
-            s.due_of(P, flow, &by(1), &runs, now_ms)
+            s.due_of(P, flow, &by(1), &runs, now_ms, |_, _| false)
         };
 
         one.run.as_mut().unwrap().paused = Some(Pause::StepsSpent);
@@ -974,15 +983,15 @@ mod tests {
             tasks: 2,
             ..Default::default()
         });
-        let told = Standing::default().due_of(P, &flow, &by, &runs, 1000);
+        let told = Standing::default().due_of(P, &flow, &by, &runs, 1000, |_, _| false);
         assert!(matches!(told.as_slice(), [(None, _)]), "{told:?}");
         // A task left, and its time over.
         by.budget = None;
         by.expires_at_ms = 1000;
-        let told = Standing::default().due_of(P, &flow, &by, &runs, 1000);
+        let told = Standing::default().due_of(P, &flow, &by, &runs, 1000, |_, _| false);
         assert!(matches!(told.as_slice(), [(None, _)]), "{told:?}");
         // Neither: a third card may still come, so each is told of for itself.
-        let told = Standing::default().due_of(P, &flow, &by, &runs, 999);
+        let told = Standing::default().due_of(P, &flow, &by, &runs, 999, |_, _| false);
         assert_eq!(told.len(), 2, "{told:?}");
     }
 

@@ -952,7 +952,6 @@ impl LocalBoards {
                 boards.reports = pauses::OF_REPORTS.restore(&boards.path, &mut boards.flows);
                 boards.reports_kept = pauses::OF_REPORTS.of(&boards.flows);
                 boards.flow_notices = flow_notices::Pending::open(&boards.path, &stored.flows);
-                boards.flow_runs = boards.flow_runs_now();
                 if !boards.teams.keys().all(|p| stored.projects.contains(p)) {
                     return Err(invalid());
                 }
@@ -997,6 +996,7 @@ impl LocalBoards {
                     row.done_position = (row.state == State::Done).then_some(position);
                 }
                 boards.committed_rows = kept.into_iter().map(|row| (row.id.clone(), row)).collect();
+                boards.flow_runs = boards.flow_runs_now();
                 // A flow's steps in a card's history are in a file beside the store (t-6661), read only for a card that opened.
                 let read = history::read(
                     &boards.path,
@@ -2291,7 +2291,6 @@ impl LocalBoards {
         }
         self.committed = Some(ring::digest::digest(&ring::digest::SHA256, &bytes));
         self.revision = revision;
-        self.note_flow_runs();
         self.reports_kept = pauses::OF_REPORTS.of(&self.flows);
         pauses::WHY_REFUSED.keep(&self.path, &self.flows, &mut self.pauses);
         #[cfg(test)]
@@ -2309,6 +2308,7 @@ impl LocalBoards {
             .into_iter()
             .map(|row| (row.id.clone(), row))
             .collect();
+        self.note_flow_runs();
         // The lines of a card that is gone (retention removed it) go with it; the file beside the store follows, best effort.
         history::keep_read(
             &self.path,

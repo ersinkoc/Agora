@@ -58,7 +58,10 @@ With `at_once` above 1 (ADR-0169 Amendment G) each card in hand has a run of its
 - **Where the work goes next is stored before its give is made** (t-18359), on both boards and with any `at_once`: a run that a decision, a
   no or a card given back moved to a `give` of the task is written at that `give`, once, with the steps it took in the card's history. The
   give is the next step, in the same pass when somebody can take it. While it waits, the card shows that step and not the review before it,
-  the ten minutes count, and a restart keeps the decision. A review task given again to a reviewer still waits at the review's own `wait`.
+  the ten minutes count, and a restart keeps the decision. When a reviewer leaves without a word,
+  both cards show the give while another reviewer is sought. The leader's ten minutes start when the board first sees that wait,
+  clear when someone takes the review and start afresh after a restart. The run stays at the review's own `wait` so it still sees
+  the person take over the review.
   Nobody else claims the card while the flow runs. One that an agent of the slot took while the flow was stopped or its card paused goes on
   with that agent when the flow is started again. That agent gets no prompt, so the give's note does not reach it; the person's reason and
   the check's output stand on the card.

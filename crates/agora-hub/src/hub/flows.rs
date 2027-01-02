@@ -1781,7 +1781,10 @@ impl Hub {
             return;
         };
         let (statement, flow) = (&read.statement, &read.flow);
-        let due = lock().due_of(project, flow, statement, runs, now_ms);
+        // Lock order: standing, then by_project. Boards must not call back into the hub while holding by_project.
+        let due = lock().due_of(project, flow, statement, runs, now_ms, |r, t| {
+            self.boards.flow_review_left(project, r, t)
+        });
         if due.is_empty() {
             return;
         }

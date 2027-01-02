@@ -6274,6 +6274,57 @@ next = "take"
         );
     }
 
+    #[test]
+    fn t19353_silent_review_waits_from_release_until_the_next_claim() {
+        use crate::mesh_server::flow_driver::FlowGiveRefusal::Wait;
+        use agora_mesh::flow_stand::UNGIVEN_MS;
+        let (n, gives) = reviewing("silent-clock", reviewer_a());
+        let now = crate::grants::now_ms();
+        let (task, mut cache) = work_reported(&n, now);
+        n.mesh.drive_flows(now + 1_000, &mut cache);
+        let before = stored_flow(&n);
+        let card = before["review_task"].as_str().unwrap();
+        let left = now + 60_000;
+        let minute = 60_000;
+        let leave = || {
+            assert_eq!(holder(&n, card).as_deref(), Some("a"));
+            *gives.refusal.lock().unwrap() = Some(Wait("busy"));
+            n.mesh
+                .board_change_for_test(P, |m| {
+                    assert!(m.task_release(&AgentId::new("a"), card));
+                    Ok(())
+                })
+                .unwrap();
+        };
+        leave();
+        n.mesh.drive_flows(left, &mut cache);
+        assert_eq!(stored_flow(&n), before);
+        assert_eq!(
+            n.mesh.card_run_for_test(card).unwrap().step_id,
+            "give-reviewer"
+        );
+        assert_eq!(
+            n.mesh.card_run_for_test(&task),
+            n.mesh.card_run_for_test(card)
+        );
+        *gives.refusal.lock().unwrap() = None;
+        n.mesh.drive_flows(left + 5 * minute, &mut cache);
+        assert_eq!(
+            n.mesh.card_run_for_test(card).unwrap().step_id,
+            "wait-reviewer"
+        );
+        leave();
+        let again = left + 6 * minute;
+        for at in [again, left + UNGIVEN_MS, again + UNGIVEN_MS - 1] {
+            n.mesh.drive_flows(at, &mut cache);
+            assert!(flow_notices(&n, "a").is_empty());
+        }
+        n.mesh.drive_flows(again + UNGIVEN_MS, &mut cache);
+        let told = flow_notices(&n, "a");
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("ten minutes") && told[0].ends_with(&task));
+    }
+
     /// t-15681: a card nobody may take for ten minutes is told too, once, and goes on by itself when an agent is there.
     #[test]
     fn a_card_no_agent_can_take_is_told_to_the_leader_after_ten_minutes() {

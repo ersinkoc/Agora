@@ -1121,6 +1121,14 @@ impl super::Boards {
             .collect()
     }
 
+    pub(crate) fn flow_review_left(&self, project: &str, review: &str, task: &str) -> bool {
+        self.by_project
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)
+            .is_some_and(|mesh| mesh.flow_review_left(project, review, task))
+    }
+
     /// ADR-0169 Amendment A: each card `project`'s shared flow holds (the task in hand and the review task it made for it) with what it
     /// shows of the run, as a machine's board says it of its own (`LocalTaskBoardRow.flow_run`). Empty when the board keeps no flow, the
     /// run holds no task, or what was run is not the kept statement's flow.
@@ -1142,7 +1150,7 @@ impl super::Boards {
             else {
                 continue;
             };
-            let view = rt.card(&statement);
+            let view = rt.card_on_board(&statement, |r, t| self.flow_review_left(project, r, t));
             if let Some(review) = &rt.review_task {
                 runs.insert(review.clone(), view.clone());
             }

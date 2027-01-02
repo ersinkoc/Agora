@@ -672,9 +672,12 @@ impl MeshServer {
                 let Some(flow) = cache.get(kept.sha256, &statement.flow) else {
                     continue;
                 };
-                let due = cache
-                    .standing
-                    .due_of(&project, &flow, &statement, &runs, now_ms);
+                let due =
+                    cache
+                        .standing
+                        .due_of(&project, &flow, &statement, &runs, now_ms, |r, t| {
+                            mesh.flow_review_left(&project, r, t)
+                        });
                 if due.is_empty() {
                     continue;
                 }
