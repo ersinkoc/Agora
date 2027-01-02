@@ -273,9 +273,7 @@ fn shared_board_word(
     })
 }
 
-/// What the board's answer makes of `word`: a report's note goes when the board refused it or the node's own broker has the project
-/// (decision 1; with no answer it stays: the agent did say it), and a handoff or a give-back the board took ends this node's records of
-/// that card for that agent (decision 5, t-17708).
+/// Settles the board's word once, however the call ends, by the last answer seen (t-19503).
 struct BoardWordGuard<'a, 'b> {
     word: Option<BoardWord>,
     links: &'a Links<'b>,
@@ -288,6 +286,9 @@ impl Drop for BoardWordGuard<'_, '_> {
     }
 }
 
+/// What the board's answer makes of `word`: a report's note goes when the board refused it or the node's own broker has the project
+/// (decision 1; with no answer it stays: the agent did say it), and a handoff or a give-back the board took ends this node's records of
+/// that card for that agent (decision 5, t-17708).
 fn settle_board_word(word: Option<&BoardWord>, seen: BoardAnswer, links: &Links<'_>) {
     let (Some(word), Some(teams)) = (word, links.hub_statements.as_ref()) else {
         return;
