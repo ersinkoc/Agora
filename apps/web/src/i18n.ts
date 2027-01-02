@@ -129,6 +129,7 @@ let language = 'en';
  *  its messages could not be loaded). */
 let wanted = 'en';
 let ready: Promise<void> = Promise.resolve();
+let missed = false;
 
 function readPreference(): LanguagePreference {
   try {
@@ -148,19 +149,26 @@ export function subscribeLanguage(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-export const languageReady = (): Promise<void> => ready;
+export function languageReady(): Promise<void> {
+  // Its messages did not come (the network was away): whoever waits for them again asks for them again (t-19524).
+  if (missed) setLanguage(wanted);
+  return ready;
+}
 
 export function setLanguage(tag: string | undefined): void {
   const lang = pickLanguage(tag);
   warmFontFor(lang);
   wanted = lang;
+  missed = false;
   if (lang in SOURCES) {
     ready = Promise.resolve();
     apply(lang);
     return;
   }
   ready = loadLanguage(lang).then(() => {
-    if (wanted === lang) apply(lang in SOURCES ? lang : 'en');
+    if (wanted !== lang) return;
+    missed = !(lang in SOURCES);
+    apply(missed ? 'en' : lang);
   });
 }
 

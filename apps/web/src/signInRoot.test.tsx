@@ -58,17 +58,22 @@ describe('afterPaint', () => {
 });
 
 describe('WindowMissing', () => {
-  it("says the window's words for a missing part, with Reload", () => {
+  it.each([
+    ['updated', 'Agora was updated. Reload to continue.', 'Reload'],
+    ['away', 'Cannot reach your Agora. Retrying…', 'Retry now'],
+    ['lost', 'Something in this window went wrong', 'Reload'],
+  ] as const)('%s: says what is so, with the button that helps', (state, words, label) => {
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
-    const reload = vi.fn();
-    act(() => root.render(<WindowMissing reload={reload} />));
-    expect(host.querySelector('[role=alert]')?.textContent).toContain('Agora was updated. Reload to continue.');
+    const reload = vi.fn(), again = vi.fn();
+    act(() => root.render(<WindowMissing state={state} again={again} reload={reload} />));
+    expect(host.querySelector('[role=alert]')?.textContent).toContain(words);
+    if (state !== 'updated') expect(host.textContent).not.toContain('updated');
     const button = host.querySelector('button');
-    expect(button?.textContent).toBe('Reload');
+    expect(button?.textContent).toBe(label);
     act(() => button?.click());
-    expect(reload).toHaveBeenCalledTimes(1);
+    expect([reload.mock.calls.length, again.mock.calls.length]).toEqual(state === 'away' ? [0, 1] : [1, 0]);
     act(() => root.unmount());
     host.remove();
   });

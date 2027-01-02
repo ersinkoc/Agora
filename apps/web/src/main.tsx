@@ -18,6 +18,7 @@ import { hubConnection } from './net/session';
 import { PHONE_QUERY } from './phone/width';
 import { opensBoard } from './shell/opensBoard';
 import { SignInRoot, signInFirst, WindowMissing } from './signInRoot';
+import { openWindow } from './windowStart';
 
 // The safe-mode key is heard before anything else on the page (ADR-0114); then the theme.
 installSafeKey();
@@ -48,13 +49,13 @@ if (root) {
   const view = createRoot(root);
   const session = hubConnection() !== undefined;
   // A window without a session also waits for the demo data it shows (t-10828; `prepareWindow`).
-  const showWindow = () => void Promise.all([loadWindow().then((w) => w.prepareWindow(session).then(() => w)), languageReady()]).then(([w]) => {
+  const showWindow = () => openWindow(async () => {
+    const [w] = await Promise.all([loadWindow().then((w) => w.prepareWindow(session).then(() => w)), languageReady()]);
+    return w;
+  }, (w) => {
     w.startWindow();
     view.render(<StrictMode><w.WindowNet><w.App /></w.WindowNet></StrictMode>);
-  }, (error: unknown) => {
-    console.error('could not load the window', error);
-    view.render(<StrictMode><WindowMissing /></StrictMode>);
-  });
+  }, (state, again) => view.render(<StrictMode><WindowMissing state={state} again={again} /></StrictMode>));
   if (signInFirst(window.location.hash, session, import.meta.env.DEV)) {
     // A prefetch that fails says nothing: the sign-in tries again, and says it then.
     void languageReady().then(() => view.render(<StrictMode><SignInRoot onSignedIn={showWindow} prefetch={() => void loadWindow().catch(() => {})} /></StrictMode>));

@@ -11,6 +11,7 @@ import { useSignInFlow } from './net/useSignInFlow';
 import { SignInPage } from './pages/SignIn';
 import { Button } from './components/kit/Button';
 import { Callout } from './components/kit/Callout';
+import type { WindowState } from './windowStart';
 
 /** Whether the entry draws the sign-in screen itself: no session stored, and not a page the window draws without one (the demo and
  *  the gallery, which the window decides on) nor the development server (which shows the demo window). Everything else is the
@@ -29,12 +30,16 @@ export function SignInRoot({ onSignedIn, prefetch }: { onSignedIn: () => void; p
     passwordRequired={info.passwordRequired} key={linkCode ?? ''} initialCode={linkCode} approval={approval} onAsk={() => { void askOwner(); }} onAskAgain={() => { void askOwner(); }} />;
 }
 
-/** The window's chunk could not be loaded after the sign-in (the hub was updated while the screen was open, so its file name changed,
- *  or the network went): the window's own words for a missing part (t-5444), with Reload. Nothing reloads by itself, so a chunk that
- *  stays missing cannot loop; the session is stored, so the reload opens the window. */
-export function WindowMissing({ reload = () => askAnew(() => window.location.reload()) }: { reload?: () => void }) {
+/** The window could not be loaded, and why (`openWindow`): the hub was updated while the screen was open, so the file's name changed; the hub
+ *  does not answer; or it answers and the window still did not come. Nothing reloads by itself, so a window that stays missing cannot loop;
+ *  the session is stored, so the reload opens the window. */
+export function WindowMissing({ state, again, reload = () => askAnew(() => window.location.reload()) }: { state: WindowState; again: () => void; reload?: () => void }) {
   useSyncExternalStore(subscribeLanguage, getLanguage);
-  return <main className="signin"><section className="signin__card">
-    <Callout icon="download" title={t('app-updated')} alert actions={<Button variant="primary" onClick={reload}>{t('app-updated-reload')}</Button>} />
+  const away = state === 'away';
+  return <main className="signin" data-window-missing={state}><section className="signin__card">
+    <Callout icon={state === 'updated' ? 'download' : away ? 'info' : 'warn'} title={t(state === 'updated' ? 'app-updated' : away ? 'link-offline' : 'window-lost')} alert
+      actions={<Button variant="primary" onClick={away ? again : reload}>{t(away ? 'link-retry' : 'app-updated-reload')}</Button>}>
+      {state === 'lost' && <p className="m-0">{t('window-lost-hint')}</p>}
+    </Callout>
   </section></main>;
 }

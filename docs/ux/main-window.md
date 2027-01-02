@@ -203,6 +203,10 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   the dialog itself without a reload. It closes with Escape. A QR code says it in its own square; the address stays beside it.
   An error that no part of the window caught shows "Something in this window went wrong" with **Reload** and **Back to Home** in place of an empty page;
   drafts are kept as for the other Reload buttons, and nothing reloads by itself (t-19513).
+  A window whose first files do not come while it opens asks the hub before it says why. The hub does not answer: "Cannot reach your Agora", a new
+  try after 3 seconds, then less often, at most every 30 seconds and not while the page is hidden, and at once with **Retry now**; the window
+  opens without a reload. Another build: "Agora was updated" with **Reload**.
+  The same build, and the files did not come twice: "Something in this window went wrong" with **Reload** (t-19524).
   When sending text in Agent Chat takes 1.5 seconds, the composer says it is waiting for delivery confirmation.
   The text stays editable and Send waits for the result. Image sends show their own progress.
   Reload keeps unsent Agent Chat and Team chat drafts in the

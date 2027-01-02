@@ -1,9 +1,10 @@
 import { LIMIT_MS } from './reloadPage';
 
 type Bootstrap = { scripts: string[]; application: string[] };
-type Result = 'updated' | 'same' | 'unreachable';
+/** What the hub said of the window's build: another one, this one, or no answer that says it. */
+export type PartFiles = 'updated' | 'same' | 'unreachable';
 let bootstrap: Bootstrap | undefined;
-let checking: Promise<Result> | undefined;
+let checking: Promise<PartFiles> | undefined;
 let bootstrapAddress: string | undefined;
 const MAX_HTML_BYTES = 512 * 1024;
 
@@ -38,9 +39,9 @@ export function capturePartFiles(page: Document = document): void {
 }
 
 /** A failed load is not proof of an update. Ask only this page, with no token query, redirects or unbounded body. */
-export function verifyPartFiles(): Promise<Result> {
+export function verifyPartFiles(): Promise<PartFiles> {
   if (!bootstrap || !bootstrapAddress || typeof document === 'undefined') return Promise.resolve('unreachable');
-  return checking ??= (async (): Promise<Result> => {
+  return checking ??= (async (): Promise<PartFiles> => {
     const controller = new AbortController(), limit = setTimeout(() => controller.abort(), LIMIT_MS);
     try {
       const address = bootstrapAddress!;

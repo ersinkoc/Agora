@@ -1,0 +1,1 @@
+- A window that opens while the network is away for a moment no longer says "Agora was updated": it says it cannot reach your Agora, and opens by itself when it is back.
