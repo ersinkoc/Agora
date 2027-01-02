@@ -17,12 +17,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `net/preloadError.ts` takes a refused stylesheet quietly and Vite goes on to the script. A `mailto:` link, a download address or a stopped
   load also begin to leave, and the page stays: a part opened then is drawn unstyled until the window is loaded anew.
 
-- **A slow disk may delay every structured agent's reply in the conversation** (from reading, an inference, not measured, 2027-01-02). The
-  supervision thread takes a reply in `tick` and puts it in the conversation at the end of the same pass (`chat_event` in
-  `crates/agora-node/src/daemon/node.rs`). Between the two it can write the ledger and its second copy, each synced to disk, as it does when
-  an agent is new. It is the guess behind one red of `a_pending_first_report_wait_keeps_the_supervisor_and_another_agents_reply_free` on
-  WHITE under load. To measure: time `tick`, the ledger's flush and `chat_event` in each pass while agents start on a busy disk, and set the
-  reply's delay beside the flush's time. Only if the flush leads, move it off that thread or put the replies before it.
+- **A new agent delays the other structured agents' replies by its ledger writes** (t-19507, measured 2027-01-02 on a Mac: debug build, fake
+  agents, one start about every 1.2 s). `set_account_in`, `set_confinement_in` and `set_process_in` each write the whole ledger, synced, on
+  the supervision thread between `tick` and `chat_event`; the second copy follows. With no start, no pass writes it.
+  Longest delay there while agents start: 39 and 46 ms on an idle disk, 310 and 316 ms with four writers syncing without pause.
+  With the writes on a thread of their own (a trial): 2 and 3 ms, 38 and 39 ms.
+  Left as it is: nobody sees 40 ms, and that thread changes what is on disk after a kill, for a structured agent without a spawn row.
+  The way, if it is needed: the pass only marks the change and asks the ledger's own thread (`agora-ledger-state`) to write soon; a change
+  made during a write gets one more round. Take it up when a real slow disk holds a reply for over a second, or when
+  `a_pending_first_report_wait_keeps_the_supervisor_and_another_agents_reply_free` is red again on WHITE with the flush's time beside it
+  (that this was its cause is not shown).
 
 - **No machine and no agent is told of a restore** (t-19144, same run, two machines). Of 14 cards the 4 made after the backup were gone, and
   of the 10 in it one claim and one report. The reported card stood as being worked on again, by an agent whose report had been taken.
