@@ -678,8 +678,12 @@ mod tests {
 
     /// Keeps a test's git away from the person's own settings: no system config (Git for Windows' sets `credential.helper=manager`), no
     /// global config, and Git Credential Manager never asks, so no test starts the person's credential helpers or reads their config.
+    /// Nor does it start the program a shell names for passwords (Git Bash's login shell names one that opens a window and waits).
     pub(super) fn away_from_the_person(command: &mut Command) -> &mut Command {
-        away_from_the_persons_config(command).env("GCM_INTERACTIVE", "never")
+        away_from_the_persons_config(command)
+            .env("GCM_INTERACTIVE", "never")
+            .env_remove("GIT_ASKPASS")
+            .env_remove("SSH_ASKPASS")
     }
 
     /// [`away_from_the_person`] without `GCM_INTERACTIVE`, for the node's own commands ([`git_in`](super::git_in)): the fetch says
