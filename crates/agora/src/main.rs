@@ -1012,7 +1012,8 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     // A role started by its supervisor ends with it (ADR-0062 item 8); first, before any thread exists, as it changes the environment.
-    agora_platform::end_with_supervisor();
+    // What else the supervisor told it goes with it: it is for this process, never for an agent started from here (t-19541).
+    agora_node::updates::take_supervisor_words(agora_platform::end_with_supervisor);
     if std::env::args().nth(1).as_deref() == Some("acp-bridge") {
         let args: Vec<String> = std::env::args().skip(2).collect();
         return acp_bridge(&args);
@@ -2146,15 +2147,13 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     // Under a supervisor that restarts into an update (it names the program it runs), the node can put a release in place and hand
     // over: a clean stop, then the end with EXIT_UPDATE.
     let update_exit = Arc::new(AtomicBool::new(false));
-    if let Some(program) =
-        std::env::var_os(agora_node::updates::PROGRAM_ENV).filter(|p| !p.is_empty())
-    {
+    if let Some(program) = agora_node::updates::supervised_program() {
         // t-15525: the standby copy of this home goes on with this release too.
-        standbymove::spawn(h.clone(), PathBuf::from(&program));
+        standbymove::spawn(h.clone(), program.to_path_buf());
         let (tx, flag) = (stop_tx.clone(), Arc::clone(&update_exit));
         node.updates
             .set_apply(Arc::new(agora_node::updates::Swap::new(
-                PathBuf::from(program),
+                program.to_path_buf(),
                 run_dir,
                 cfg.data_dir.clone(),
                 Box::new(move || {

@@ -3227,7 +3227,8 @@ Schema `release.proto`, additive; nothing offers the capabilities yet, so a wind
   The supervisor puts the previous program back unless the new hub is up within 60 s (`update.hub_put_back`).
   Built (C3a): the hub takes it only when `agora hub run` was started by `agora supervise hub` of a release that restarts into an
   update (`AGORA_SUPERVISOR=update-v1` with the program it runs in `AGORA_PROGRAM`), and only then offers `hub.restart.v1`, in the
-  unscoped owner's `Welcome`. The check reads that program off the connection's loop (at most 60 s, `internal` with `incident_id`
+  unscoped owner's `Welcome`. A hub and a node take both variables out of their environment at their start, so no agent gets them, and on Unix believe
+  them only beside `AGORA_SUPERVISOR_PID`, which only a supervisor sets. The check reads that program off the connection's loop (at most 60 s, `internal` with `incident_id`
   `hub-restart` past it): its size and SHA-256 must equal this machine's target in a release the hub keeps, newer than the hub, whose
   manifest verifies again under the hub's pin, and `<program>.previous` must be a regular file to put back. One at a time
   (`update.busy`); a refusal lets the next one try. The answer is sent and the audit row (`HubRestart`) written before the hub stops as

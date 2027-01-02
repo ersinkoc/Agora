@@ -6446,9 +6446,12 @@ pub fn end_with_parent(cmd: &mut std::process::Command) -> &mut std::process::Co
 /// In a child started by [`spawn_bound`]: arranges for this process to end when its supervisor ends, and removes the variable that
 /// named it so nothing this process starts inherits it. Does nothing in a process started any other way. Call it at the very start
 /// of `main`, before any other thread exists (it changes the environment).
-pub fn end_with_supervisor() {
+///
+/// Whether what else the environment says of a supervisor can be this process's own (t-19541): on Unix only when that variable was
+/// there, which no process started by this one inherits; on Windows, where a supervisor does not name itself, always.
+pub fn end_with_supervisor() -> bool {
     let Some(value) = std::env::var_os(SUPERVISOR_VAR) else {
-        return;
+        return cfg!(windows);
     };
     std::env::remove_var(SUPERVISOR_VAR);
     let parent = value.to_str().and_then(|v| v.parse::<u32>().ok());
@@ -6458,6 +6461,7 @@ pub fn end_with_supervisor() {
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let _ = parent;
+    true
 }
 
 /// Waits until `child` has ended without reaping it (Unix `waitid` with `WNOWAIT`): its pid stays its own, so a stop request passed

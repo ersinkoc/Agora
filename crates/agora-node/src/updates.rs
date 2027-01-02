@@ -9,7 +9,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use agora_protocol::frame::kinds::{RELEASE_CREDIT, RELEASE_DATA, RELEASE_END};
@@ -250,13 +250,35 @@ pub const CAPABILITY: &str = agora_protocol::handshake::NODE_UPDATE_V1;
 /// (`AGORA_SUPERVISOR=update-v1`); without it an update is `update.supervisor_too_old` until the service is restarted once.
 pub const SUPERVISOR_ENV: &str = "AGORA_SUPERVISOR";
 pub const SUPERVISOR_UPDATE: &str = "update-v1";
-/// Whether this process runs under a supervisor that restarts into an update ([`SUPERVISOR_ENV`]) and names the program it runs
-/// ([`PROGRAM_ENV`]): only then does the node offer [`CAPABILITY`].
+static SUPERVISED: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+/// Takes what this process's supervisor told it ([`SUPERVISOR_ENV`], [`PROGRAM_ENV`]) out of the environment, so nothing started from
+/// here inherits it: an Agora in an agent's shell would take it for its own, offer the update, and put it over the outer program
+/// (t-19541). `own` says whether the words can be for this process ([`agora_platform::end_with_supervisor`]; otherwise they only go) and
+/// is asked once they are out, as it may start a thread. Call this at the very start of `main`, before any other thread exists (it
+/// changes the environment).
+pub fn take_supervisor_words(own: impl FnOnce() -> bool) {
+    let supervisor = std::env::var(SUPERVISOR_ENV).ok();
+    let program = std::env::var_os(PROGRAM_ENV);
+    std::env::remove_var(SUPERVISOR_ENV);
+    std::env::remove_var(PROGRAM_ENV);
+    let own = own();
+    let program = program
+        .filter(|p| own && supervised_by(supervisor.as_deref(), Some(p)))
+        .map(PathBuf::from);
+    let _ = SUPERVISED.set(program);
+}
+
+/// The program this process runs, as its supervisor resolved it, when that supervisor restarts it into an update and puts the previous
+/// one back ([`take_supervisor_words`]). `None` otherwise: an older supervisor, or a role started by hand.
+pub fn supervised_program() -> Option<&'static Path> {
+    SUPERVISED.get()?.as_deref()
+}
+
+/// Whether this process runs under a supervisor that restarts into an update and names the program it runs
+/// ([`supervised_program`]): only then does the node offer [`CAPABILITY`].
 pub fn supervised_for_updates() -> bool {
-    supervised_by(
-        std::env::var(SUPERVISOR_ENV).ok().as_deref(),
-        std::env::var_os(PROGRAM_ENV).as_deref(),
-    )
+    supervised_program().is_some()
 }
 
 /// ADR-0019 Amendment D (t-6297): whether this node offers `node.restart.v1`: under a supervisor that restarts it
@@ -720,7 +742,8 @@ impl Drop for Free {
 
 impl Updates {
     /// This node's updates: its id and grants (the signature check), its data folder, the channel its policy follows. The release key
-    /// is `<data>/../release-key` until told otherwise ([`Self::set_key_file`]); the supervisor's support is read from the environment.
+    /// is `<data>/../release-key` until told otherwise ([`Self::set_key_file`]); the supervisor's support is what
+    /// the program took at its start ([`take_supervisor_words`]).
     pub fn new(
         node_id: &str,
         grants: Arc<crate::grants::Grants>,

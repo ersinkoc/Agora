@@ -26,14 +26,7 @@ pub(crate) const UNCHECKED_FILE: &str = "hub.update.unchecked";
 /// the previous program back (`AGORA_SUPERVISOR=update-v1`): `agora supervise hub` of this release or later. `None` otherwise (an older
 /// supervisor, `agora hub run` by hand), and then the hub offers no restart.
 pub(crate) fn supervised_program() -> Option<PathBuf> {
-    let program = std::env::var_os(agora_node::updates::PROGRAM_ENV)?;
-    agora_node::updates::supervised_by(
-        std::env::var(agora_node::updates::SUPERVISOR_ENV)
-            .ok()
-            .as_deref(),
-        Some(&program),
-    )
-    .then(|| PathBuf::from(program))
+    agora_node::updates::supervised_program().map(PathBuf::from)
 }
 
 /// Says that this hub (`version`, `pid`) is up ([`VERSION_FILE`] in `run_dir`).

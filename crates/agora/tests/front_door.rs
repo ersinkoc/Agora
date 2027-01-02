@@ -3665,3 +3665,108 @@ fn after_a_power_cut_every_agent_is_offered_to_resume() {
         assert!(!ended && offered, "{id}: ended {ended}, offered {offered}");
     }
 }
+
+/// t-19541: what a supervisor tells its node (that it restarts it into an update, and the program an update replaces) is the node's
+/// alone. Given on to the agents, an Agora started in an agent's shell took it for its own, offered the update, and would have put it
+/// over the outer program.
+#[test]
+fn what_a_supervisor_tells_its_node_reaches_no_agent_and_no_inner_node() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    const NAMES: [&str; 3] = ["AGORA_SUPERVISOR", "AGORA_PROGRAM", "AGORA_SUPERVISOR_PID"];
+    let home = tmp("words");
+    let (repo, seen) = (home.join("proj"), home.join("seen"));
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    // `update.auto` has the node write down whether it can take an update from here ([`agora_node::updates::AUTO_STATE_FILE`]).
+    let prepare = |home: &Path| {
+        for d in ["manifests", "data"] {
+            std::fs::create_dir_all(home.join(d)).unwrap();
+        }
+        std::fs::write(home.join("data/policy"), "update.auto = stable\n").unwrap();
+    };
+    prepare(&home);
+    std::fs::write(
+        home.join("machine.toml"),
+        format!(
+            "roles = [\"node\"]\nui = \"none\"\nnode_projects = [{}]\n",
+            toml_string(&repo.to_string_lossy()),
+        ),
+    )
+    .unwrap();
+    let launch = [
+        &fake_agent().to_string_lossy(),
+        "--write-env",
+        &*seen.to_string_lossy(),
+        NAMES[0],
+        NAMES[1],
+        NAMES[2],
+        "AGORA_LANG",
+    ]
+    .map(toml_string)
+    .join(", ");
+    std::fs::write(
+        home.join("manifests/probe.toml"),
+        format!("kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [{launch}]\n"),
+    )
+    .unwrap();
+    let _down = DownAgents(home.to_path_buf());
+    let mut outer = agora(&home, &["supervise", "node"]);
+    for name in NAMES {
+        outer.env_remove(name);
+    }
+    let outer = Client(
+        outer
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait_for("the supervised node", Duration::from_secs(20), || {
+        run(&home, &["agent", "list"]).0 == 0
+    });
+    let (code, out, err) = run(
+        &home,
+        &["agent", "start", "probe", "--cwd", &repo.to_string_lossy()],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    wait_for("what the agent sees", Duration::from_secs(20), || {
+        seen.exists()
+    });
+    assert_eq!(
+        std::fs::read_to_string(&seen).unwrap(),
+        "en\n",
+        "the agent sees what the supervisor told the node"
+    );
+    let offered = |home: &Path| agora_node::updates::read_auto_state(&home.join("data"));
+    let words = |auto: &str, off: &str| Some((auto.to_string(), off.to_string()));
+    assert_eq!(offered(&home), words("stable", ""), "the node itself");
+    drop(outer);
+
+    // An agent that an earlier node started has the names already. On Unix a supervisor also names itself to what it starts, so the
+    // two names alone say nothing; on Windows nothing tells them apart.
+    if cfg!(windows) {
+        return;
+    }
+    let inner = tmp("words-in");
+    prepare(&inner);
+    std::fs::write(inner.join("outer-program"), "the outer program").unwrap();
+    let node = Client(
+        agora(&inner, &["node", "run", "--project"])
+            .arg(&repo)
+            .env(NAMES[0], "update-v1")
+            .env(NAMES[1], inner.join("outer-program"))
+            .env_remove(NAMES[2])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait_for("the inner node", Duration::from_secs(20), || {
+        run(&inner, &["agent", "list"]).0 == 0
+    });
+    assert_eq!(offered(&inner), words("stable", "supervisor"));
+    drop(node);
+}
