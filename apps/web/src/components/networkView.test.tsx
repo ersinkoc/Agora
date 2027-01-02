@@ -324,6 +324,43 @@ describe('updating a machine from Maintenance', () => {
     expect(note()).toBeNull();
   });
 
+  // t-19033: drawn only after the hub's answer, the line pushed every row down each time Machines was opened.
+  it('opened again, draws what the hub offered last at once, and nothing of another connection', async () => {
+    const note = () => host.querySelector('.machines-updates-none');
+    const again = (updates: UpdateActions, m = mac()) => { act(() => root.unmount()); root = createRoot(host); show(m, updates, null); };
+    let answer: () => ReturnType<UpdateActions['releases']> = async () => ({ releases: [], hubVersion: '0.3.50' });
+    const updates: UpdateActions = { releases: () => answer(), update: async () => {} };
+    show(mac(), updates, null);
+    expect(note()).toBeNull();
+    for (let i = 0; i < 100 && !note(); i++) await settle();
+    answer = () => new Promise(() => {});
+    again(updates);
+    expect(note()).not.toBeNull();
+    again(updates, mac({ build: '0.3.44' })); // nothing kept is nothing for any machine
+    expect(note()).not.toBeNull();
+    again({ ...updates });
+    expect(note()).toBeNull();
+    // It is asked anew each time, and a refusal is not remembered.
+    answer = async () => { throw { code: 'auth.forbidden' }; };
+    again(updates);
+    for (let i = 0; i < 100 && note(); i++) await settle();
+    expect(note()).toBeNull();
+    answer = () => new Promise(() => {});
+    again(updates);
+    expect(note()).toBeNull();
+  });
+
+  it('knows at its first look from the list the window read at its start that nothing is kept', () => {
+    const updates: UpdateActions = { releases: () => new Promise(() => {}), update: async () => {} };
+    try {
+      setHubRelease({ list: async () => ({}), keep: async () => {} }, { hubVersion: '0.3.50', phase: 'idle', noneKept: true });
+      show(mac(), updates, null);
+      expect(host.querySelector('.machines-updates-none')).not.toBeNull();
+      show(mac({ online: false }), updates, null); // no machine here could be updated
+      expect(host.querySelector('.machines-updates-none')).toBeNull();
+    } finally { setHubRelease(undefined); }
+  });
+
   it('after a put-back it says so and never offers a fresh confirm by itself', async () => {
     const updates: UpdateActions = { releases: async () => ({ releases: [release('0.3.50')], hubVersion: '0.3.50' }), update: async () => {} };
     show(mac(), updates);

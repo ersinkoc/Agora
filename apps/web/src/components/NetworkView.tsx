@@ -43,6 +43,7 @@ import { PairCards, PairWindowControl, type PairingUi } from './Pairing';
 import type { MachinePart } from '../shell/machineItem';
 import type { MachineListLayout } from '../shell/place';
 import { MachinesReleaseLine } from './ReleaseNotice';
+import { useHubRelease } from '../net/hubRelease';
 import { RootStepLines, RootStepNotice } from './RootStep';
 import { AgentNamespacesNotice } from './AgentNamespaces';
 import { MachineFacts, MachineName, OsTile } from './machineFacts';
@@ -64,6 +65,19 @@ import { useMachineDisclosure } from '../shell/machineDisclosure';
 // everywhere. Nothing here moves on its own: the old diagram's animated links are gone (visual-language.md, "nothing decorative loops").
 // ADR-0073: machines not seen for a day are listed apart, as old, folded; an offline machine can be forgotten, and the old ones cleaned
 // up in one go (`onForget` absent: no such actions, as in the demo). `now` fixes the clock (the gallery); by default it ticks every 5 s.
+
+/** What the hub's releases offer: to each machine, by its id. `noneKept` (ADR-0019 Amendment C, C0): the hub answered and keeps no
+ *  release, so no machine can be updated from here. */
+interface Offers { hubVersion: string; byMachine: Map<string, UpdateOffer>; noneKept: boolean }
+// The last answer, so that Machines opened again draws its lines at once and no row moves under a finger (t-19033); it is asked anew each
+// time. Kept by the connection's actions: with another hub, or the same one after a break, nothing of it is left.
+// Not kept across a reload: a window loaded right on Machines may still move them once, which is better than an old answer.
+const lastOffers = new WeakMap<UpdateActions, { key: string; offers: Offers }>();
+/** What was offered for these very machines; of other ones only that nothing is kept still holds. */
+function offersBefore(updates: UpdateActions | undefined, key: string): Offers | undefined {
+  const last = updates && key ? lastOffers.get(updates) : undefined;
+  return last && (last.key === key || last.offers.noneKept) ? last.offers : undefined;
+}
 
 export function NetworkView({ machines: all, agents, hubName, onForget, focus, part, fleetLines = false, list, compactList, phoneHealth, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine, rename, restart, hubCanPlainRestart = false, owner, confirmAddressFirst, agentUpdates, pauses }: {
   /** The phone's All page keeps the existing questions here; rows navigate to the machine rather than opening inline readers. */
@@ -122,8 +136,6 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
   // The release each machine can be updated to (from the hub's list, never newer than the hub), and the update opened from a machine's
   // menu: frozen when it is opened (the machine, the release and the hub's version), so the dialog outlives the machine's restart, a new
   // list and a put-back, and closes only when the person closes it.
-  // `noneKept` (ADR-0019 Amendment C, C0): the hub answered and keeps no release, so no machine can be updated from here.
-  const [offers, setOffers] = useState<{ hubVersion: string; byMachine: Map<string, UpdateOffer>; noneKept: boolean }>();
   const [opened, setOpened] = useState<{ machine: MachineModel; offer: UpdateOffer; hubVersion: string; opener?: HTMLElement }>();
   // ADR-0086 Amendment B (t-947): a machine's permission to take over this Agora, being changed (the owner's window with this device's key).
   const takeOver = useTakeOverAccess();
@@ -140,6 +152,10 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
   const [everything, setEverything] = useState<{ version: string; kept: boolean; hubVersion: string; home: MachineModel;
     actions: UpdateActions & Required<Pick<UpdateActions, 'keep' | 'restartHub'>>; opener: HTMLButtonElement | null }>();
   const updateKey = all.filter(updatable).map((m) => `${m.id}:${m.build}:${m.releaseTarget}:${m.updateChannel}`).join('|');
+  const [offers, setOffers] = useState(() => offersBefore(updates, updateKey));
+  // On the window's first look at Machines the list it read at its start already says whether anything is kept.
+  const firstRead = useHubRelease();
+  const noneKept = offers ? offers.noneKept : !!updates && !!updateKey && !!firstRead?.noneKept;
   useEffect(() => {
     if (!updates || !updateKey) { setOffers(undefined); return; }
     let live = true;
@@ -149,8 +165,10 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
         const o = await offerFor(releases, m.build ?? '', m.releaseTarget ?? '', m.updateChannel ?? '', hubVersion);
         if (o) byMachine.set(m.id, o);
       }
-      if (live) setOffers({ hubVersion, byMachine, noneKept: releases.length === 0 });
-    }, () => { if (live) setOffers(undefined); });
+      const next = { hubVersion, byMachine, noneKept: releases.length === 0 };
+      lastOffers.set(updates, { key: updateKey, offers: next });
+      if (live) setOffers(next);
+    }, () => { lastOffers.delete(updates); if (live) setOffers(undefined); });
     return () => { live = false; };
   }, [updates, updateKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const updating = opened ? (all.find((m) => m.id === opened.machine.id) ?? opened.machine) : undefined;
@@ -239,7 +257,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
       {/* ADR-0151 Amendment A (t-6046): the machines with one step as administrator left after an update. */}
       <RootStepLines machines={all} />
       {/* ADR-0019 Amendment C, C0 (t-5509): with no release kept the update items never show; this says why and what gives one. */}
-      {offers?.noneKept && <p className="muted m-0 machines-updates-none">
+      {noneKept && <p className="muted m-0 machines-updates-none">
         {t('machines-updates-none')} <code dir="ltr" className="machines-cmd whitespace-nowrap">{t('machines-updates-none-command')}</code>
       </p>}
 

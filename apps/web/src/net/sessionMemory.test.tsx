@@ -65,6 +65,7 @@ const STORES: Record<string, string> = {
   'components/iconSets.ts:glyphs': 'constant',
   'components/iconSets.ts:want': 'constant',
   'components/MachineJobs.tsx:endedOpen': 'this tab’s UI state: which machines’ ended jobs are unfolded (machine ids)',
+  'components/NetworkView.tsx:lastOffers': 'kept: WeakMap by the connection’s update actions: the releases the hub offered last',
   'components/PolishGallery.tsx:quotaGalleryNames': 'constant',
   'components/draftImages.ts:encoded': 'kept: WeakMap keyed by the waiting image bytes, released with the draft',
   'components/sightKeeper.ts:motions': 'kept: WeakMap by the scrolled view: whether it glides, and how far it still has to scroll',

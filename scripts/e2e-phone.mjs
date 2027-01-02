@@ -142,7 +142,24 @@ try {
     await page.waitForFunction(() => location.hash === '#/', null, { timeout: 5000 });
     check(true, `${tag}: Back returns to the list`);
     if (w <= 390) {
-      await page.goto(`${origin}/#/machines`);
+      // t-19033: what the hub answers about releases is drawn above the machines; it came a moment after them and pushed every row down. The
+      // first look at Machines and a later one: where the row stands, frame by frame, from its first drawing on.
+      for (const look of ['the first look', 'opened again']) {
+        await page.goto(`${origin}/#/`);
+        await page.locator('.machine-card__actions').first().waitFor({ state: 'detached' });
+        await page.waitForTimeout(1000); // a window that has just been loaded (WebKit loads it anew here) still waits for the hub's first answers
+        const at = await page.evaluate(async () => {
+          const seen = []; location.hash = '#/machines';
+          for (let from = 0, now = performance.now(); !from || now - from < 1500; now = performance.now()) {
+            await new Promise(done => requestAnimationFrame(done));
+            const row = document.querySelector('[data-phone-machine-row]');
+            if (row) { from ||= now; const top = Math.round(row.getBoundingClientRect().top); if (seen.at(-1) !== top) seen.push(top); }
+          }
+          return seen;
+        });
+        check(at.length === 1, `${tag}: a machine's row stays where it is first drawn, ${look} (${at.join(', then ')} px)`);
+      }
+      check(await page.locator('.machines-updates-none').count() === 1, `${tag}: this Agora keeps no release, and Machines says so`);
       const actions = page.locator('.machine-card__actions:has(> a):has(button)').first();
       await actions.waitFor();
       await page.evaluate(() => document.fonts.ready);

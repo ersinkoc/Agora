@@ -23,6 +23,8 @@ export interface HubReleaseView {
   available?: string;
   ready?: string;
   desktopStable?: string;
+  /** The hub keeps no release at all (Machines says so). */
+  noneKept?: boolean;
   phase: 'idle' | 'checking' | 'keeping';
   failure?: string;
   none?: boolean;
@@ -46,7 +48,7 @@ export function viewOf(list: agora.v1.IReleaseListResult): HubReleaseView {
   // A preview can be the newest release in the list. Keep the highest stable separately for stable desktop apps.
   const desktopStable = newestAbove([...(list.releases ?? []), ...(list.available ?? [])]
     .filter((entry) => channelOf(entry.version ?? '') === 'stable'), '0.0.0');
-  return { hubVersion, ready, available: available && (!ready || compareVersions(available, ready) > 0) ? available : undefined, desktopStable, phase: 'idle' };
+  return { hubVersion, ready, available: available && (!ready || compareVersions(available, ready) > 0) ? available : undefined, desktopStable, noneKept: list.releases?.length ? undefined : true, phase: 'idle' };
 }
 
 /** The locale key for a refused keep (`CommandError`'s code and parameters). */
