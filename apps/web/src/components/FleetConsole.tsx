@@ -325,11 +325,12 @@ export function JoinSteps({ pairing }: { pairing?: PairingUi }) {
   const host = page && !wayIn ? page : 'HUB:7443';
   return (
     <>
-      <div className="fleet-empty__step"><span className="fleet-empty__step-label">1 · {t('fleet-empty-step-code')}</span><CopyChip text="agora hub code" /></div>
-      <div className="fleet-empty__step"><span className="fleet-empty__step-label">2 · {t('fleet-empty-step-join')}</span><CopyChip text={`agora node enroll --hub wss://${host} --ca ca.pem --code XXXX-XXXX --id NAME`} /><span className="fleet-empty__step-label">{t('fleet-empty-ca')}</span></div>
       {wayIn && <p className="fleet-empty__step-label m-0" data-way-in>{t('fleet-empty-way-in', { name: visible(page) })}</p>}
       {/* ADR-0065: the owner at this window opens the 10-minute window for a new machine (its own button); `agora join` there does the rest. */}
       {pairing && <div className="fleet-empty__step"><PairWindowControl ui={pairing} intro /></div>}
+      {pairing?.onOpen && <span className="fleet-empty__step-label">{t('pair-window-manual')}</span>}
+      <div className="fleet-empty__step"><span className="fleet-empty__step-label">1 · {t('fleet-empty-step-code')}</span><CopyChip text="agora hub code" /></div>
+      <div className="fleet-empty__step"><span className="fleet-empty__step-label">2 · {t('fleet-empty-step-join')}</span><CopyChip text={`agora node enroll --hub wss://${host} --ca ca.pem --code XXXX-XXXX --id NAME`} /><span className="fleet-empty__step-label">{t('fleet-empty-ca')}</span></div>
     </>
   );
 }

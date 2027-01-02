@@ -99,7 +99,7 @@ describe('the two presses of Approve', () => {
     click(button(APPROVE));
     await wait(0);
     expect(answers).toEqual([]);
-    expect(host.textContent).toContain('Do the numbers and fingerprints match exactly?');
+    expect(host.textContent).toContain('Do the numbers match exactly?');
   });
 
   it('the yes does nothing before the question has been up for half a second, and sends exactly one approval after', async () => {
@@ -176,7 +176,7 @@ describe('the two presses of Approve', () => {
     await wait(ATTENTION_DWELL_MS);
     click(button(APPROVE));
     click(host.querySelector('input[type=checkbox]') as HTMLElement);
-    expect(host.textContent).not.toContain('Do the numbers and fingerprints match exactly?');
+    expect(host.textContent).not.toContain('Do the numbers match exactly?');
     expect(button(APPROVE)).toBeTruthy();
   });
 });

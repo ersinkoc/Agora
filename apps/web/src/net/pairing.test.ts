@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { encodeFrame, EVENT_KIND, STREAM_EVENTS } from './frame';
 import { connectLive, type Socket } from './live';
-import { applyPairNote, decodePairFrame, emptyPairState, MAX_CARDS, RECENT_MS, secondsLeft, shownCards, shownRecent, type PairCard, type PairNote, type PairState } from './pairing';
+import { finishJoined, applyPairNote, decodePairFrame, emptyPairState, MAX_CARDS, RECENT_MS, secondsLeft, shownCards, shownRecent, type PairCard, type PairNote, type PairState } from './pairing';
 
 const fixture = (name: string) => new Uint8Array(readFileSync(`../../schema/fixtures/v1/agora.v1.${name}.bin`));
 const requested = (over: Partial<agora.v1.PairRequested.$Properties> = {}, id = 1): Uint8Array => agora.v1.PairRequested.encode({
@@ -199,4 +199,17 @@ it('keeps repeated owner and window polls stable and publishes every changed fie
     expect(applyPairNote(state, { type: 'window', window: { ...window, ...change } }).window).toEqual({ ...window, ...change });
   }
   expect(applyPairNote(state, { type: 'window', window: undefined }).window).toBeUndefined();
+});
+
+it('retires only the approved machine that came online, even if it later disconnects', () => {
+  const approved = { id: 'm', name: 'desk', kind: 'machine' as const, outcome: 'approved' as const, at: 5 };
+  const state: PairState = { ...emptyPairState(), owner: 'yes', recent: [approved,
+    { ...approved, kind: 'browser', id: 'b' }, { ...approved, id: 'no', outcome: 'denied' }] };
+  const machines = new Map([['desk', { online: false, hostname: 'Studio', displayName: 'Office' }]]);
+  expect(shownRecent(state, 10, machines).map(r => r.name)).toEqual(['Office', 'desk', 'desk']);
+  expect(finishJoined(state, machines)).toBe(state);
+  machines.get('desk')!.online = true;
+  const joined = finishJoined(state, machines);
+  machines.get('desk')!.online = false;
+  expect(shownRecent(joined, 12, machines).map(r => r.id)).toEqual(['b', 'no']);
 });

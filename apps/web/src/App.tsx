@@ -321,7 +321,7 @@ export function App() {
   const device = storedDevice ?? undefined;
   // ADR-0067 Amendment A5.2: a window whose device the machines trust can sign the endorsement that trusts a signing-in browser's device.
   const pairSigner = useMemo(() => (device && trustedBy(live?.trusted, device.id).length > 0 ? device : undefined), [device, live?.trusted]);
-  const pairing = usePairing(api, link, role, pairListener?.token === hub?.token ? pairListener?.loopbackOnly : undefined, pairSigner);
+  const pairing = usePairing(api, link, role, pairListener?.token === hub?.token ? pairListener?.loopbackOnly : undefined, pairSigner, live);
   const clipboard = useMemo(() => hub && api && device && link === 'live' && window.isSecureContext
     && hubCapabilities.includes('clipboard.v1') ? clipboardTransport((command) => api.command('', command), device) : undefined,
   [hub, api, device, link, hubCapabilities]);

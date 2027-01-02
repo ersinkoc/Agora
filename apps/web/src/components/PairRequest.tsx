@@ -203,7 +203,7 @@ export function PairCardView({ waiting, onHeightChange, request, state, inline, 
         {step === 'sent' && <p role="status" className="m-0 text-xs text-muted">{t('pair-sent')}</p>}
         {/* The question has a place of its own above the buttons, so the buttons never move when it appears: the yes is not under the
             pointer that pressed Approve. */}
-        <p role={step === 'confirm' ? 'alert' : undefined} className="m-0 min-h-[1.25rem] text-xs font-semibold text-ink">{step === 'confirm' ? t('pair-confirm') : ''}</p>
+        <p role={step === 'confirm' ? 'alert' : undefined} className="m-0 min-h-[1.25rem] text-xs font-semibold text-ink">{step === 'confirm' ? t(print ? 'pair-confirm' : 'pair-confirm-number') : ''}</p>
         {step === 'confirm' ? (
           <div className="flex flex-wrap justify-end gap-2">
             {later}

@@ -39,6 +39,7 @@ import { HelperGrants, type HelperGrant } from './HelperGrants';
 import { Icon } from './Icon';
 import { BrandMark, Button, Callout, ListRow, Pill, StatusPill, Tooltip } from './kit';
 import { NoAskBadge } from './NoAskBadge';
+import { SidebarNeeds } from '../office/sidebarNeeds';
 import { PairCards, PairWindowControl, type PairingUi } from './Pairing';
 import type { MachinePart } from '../shell/machineItem';
 import type { MachineListLayout } from '../shell/place';
@@ -222,6 +223,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
 
   const selected = all.find((m) => m.id === focus);
   const focusedOnline = selected?.online ? selected : undefined;
+  const sidebarNeeds = useContext(SidebarNeeds);
   const canAdd = owner ?? !!pairing;
   const cardActions = (m: MachineModel) => ({
     onRename: rename ? () => setRenaming(m) : undefined,
@@ -277,7 +279,9 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
       </div>
       {/* Watch the actual blocks above the cards, including the page's header slot. A new line, wrapped text or a new tab's
           actions needs no entry in a manually kept list; clocks and load replies at the same height leave readiness alone. */}
-      {!!pairing?.cards.length && <PairCards ui={pairing} wide now={clock} aboveBoxes={aboveJoin} />}
+      {!!pairing?.cards.length && (sidebarNeeds
+        ? <Button data-pair-in-sidebar="" className="justify-self-start" onClick={sidebarNeeds}>{t('pair-in-sidebar')}</Button>
+        : <PairCards ui={pairing} wide now={clock} aboveBoxes={aboveJoin} />)}
 
       {!fleetLines && <section aria-label={t('network-hub')} className="kit-card hub-strip">
         {compactList ? <details className="machine-phone-summary"><summary title={t('network-hub')}>

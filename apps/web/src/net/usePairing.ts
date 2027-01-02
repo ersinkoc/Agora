@@ -7,7 +7,8 @@ import { signEndorsement } from './devices';
 import { mayBeDone } from './errorText';
 import type { PairingUi } from '../components/Pairing';
 import type { Live, LinkState } from './live';
-import { applyPairNote, emptyPairState, shownCards, shownRecent, type PairCard, type PairNote, type PairOwner, type PairWindow } from './pairing';
+import type { View } from './view';
+import { finishJoined, applyPairNote, emptyPairState, shownCards, shownRecent, type PairCard, type PairNote, type PairOwner, type PairWindow } from './pairing';
 import { ownerOfRole, type PersonRole } from './role';
 
 const code = (e: unknown): string => (e as { code?: string }).code ?? '';
@@ -33,7 +34,7 @@ function before(e: { code?: string; params?: Record<string, string> }, kind: Pai
   }
 }
 
-export function usePairing(api: Live | undefined, link: LinkState, role: PersonRole = 'unspecified', loopbackOnly?: boolean, signer?: Device): { ui: PairingUi | undefined; owner: PairOwner; dispatch: (n: PairNote) => void } {
+export function usePairing(api: Live | undefined, link: LinkState, role: PersonRole = 'unspecified', loopbackOnly?: boolean, signer?: Device, fleet?: Pick<View, 'nodes' | 'pos'>): { ui: PairingUi | undefined; owner: PairOwner; dispatch: (n: PairNote) => void } {
   const [state, setState] = useState(emptyPairState);
   const dispatch = useCallback((n: PairNote) => setState((s) => applyPairNote(s, n)), []);
   // A new hub connection starts from nothing: what the last session knew is not carried over.
@@ -111,8 +112,14 @@ export function usePairing(api: Live | undefined, link: LinkState, role: PersonR
     } catch (e) { if (mayBeDone(e)) throw e; return false; }
   }, [api, dispatch]);
 
+  const nodes = state.recent.length ? fleet?.nodes : undefined;
+  const position = nodes && fleet?.pos;
+  useEffect(() => {
+    if (nodes) setState(previous => finishJoined(previous, nodes));
+  }, [nodes, position, state.recent]);
+
   const ui = useMemo<PairingUi | undefined>(() => (state.owner === 'yes' ? {
-    cards: shownCards(state), recent: shownRecent(state, Date.now()), window: state.window, offline: !live, loopbackOnly, canTrust: !!signer, onAnswer, onOpen, onClose,
-  } : undefined), [state, live, loopbackOnly, signer, onAnswer, onOpen, onClose]);
+    cards: shownCards(state), recent: shownRecent(state, Date.now(), nodes), window: state.window, offline: !live, loopbackOnly, canTrust: !!signer, onAnswer, onOpen, onClose,
+  } : undefined), [state, nodes, position, live, loopbackOnly, signer, onAnswer, onOpen, onClose]);
   return { ui, owner: state.owner, dispatch };
 }

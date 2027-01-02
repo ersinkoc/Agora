@@ -123,9 +123,24 @@ export function applyPairNote(s: PairState, n: PairNote): PairState {
 /** The cards to show: none unless the hub confirmed this session is the owner's. */
 export const shownCards = (s: PairState): readonly PairCard[] => (s.owner === 'yes' ? s.cards : []);
 
-/** The recent lines still worth showing at `now`. */
-export const shownRecent = (s: PairState, now: number): readonly PairRecent[] =>
-  s.owner === 'yes' ? s.recent.filter((r) => now - r.at < RECENT_MS) : [];
+type JoiningMachines = ReadonlyMap<string, { online: boolean; displayName?: string; hostname: string }>;
+
+// A machine asks with its id. Keep that key in state, and retire the pending line for good once it connects.
+export function finishJoined(s: PairState, nodes: JoiningMachines): PairState {
+  const recent = s.recent.filter(r => r.kind !== 'machine' || r.outcome !== 'approved' || !nodes.get(r.name)?.online);
+  return recent.length === s.recent.length ? s : { ...s, recent };
+}
+
+/** The recent lines still worth showing at `now`. Never resolve a browser's name against the machine list. */
+export function shownRecent(s: PairState, now: number, nodes?: JoiningMachines): readonly PairRecent[] {
+  if (s.owner !== 'yes') return [];
+  return s.recent.flatMap(r => {
+    if (now - r.at >= RECENT_MS) return [];
+    const node = r.kind === 'machine' && r.outcome === 'approved' ? nodes?.get(r.name) : undefined;
+    if (node?.online) return [];
+    return node ? [{ ...r, name: node.displayName || node.hostname || r.name }] : [r];
+  });
+}
 
 /** Seconds a request has left at `now` by the hub's clock; 0 when it has run out. */
 export const secondsLeft = (c: Pick<PairCard, 'expiresMs'>, now: number): number => Math.max(0, Math.ceil((c.expiresMs - now) / 1000));

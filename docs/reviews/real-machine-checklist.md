@@ -243,7 +243,7 @@ then calls such as `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"nam
   same one) `agora join`, then `agora join HUB-ADDRESS`. Answer on the hub's terminal once. The hub closes itself after one approval,
   so for the second answer run `agora pair open` again and join from another disposable machine (its own `AGORA_HOME` and `--id`), then
   answer that one in the window (A new machine wants to join > Review and decide > Numbers match… >
-  "Do the numbers and fingerprints match exactly?" > Yes, they match).
+  "Do the numbers match exactly?" > Yes, they match).
   Wait a second or two before each answer: a key
   typed right after a question is refused ("That key came too soon after the question to be an answer. …"). Join by a name the
   hub's certificate holds (the hub's own suggestion, `agora join <hub name>:PORT`); then join once by an address the certificate does

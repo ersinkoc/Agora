@@ -4,7 +4,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { setLanguage, t } from '../i18n';
 import { attentionList, fleetCounts } from '../net/fleet';
 import type { PairCard } from '../net/pairing';
-import { AttentionQueue, FleetConsole, FleetEmpty } from './FleetConsole';
+import { PublicNames } from '../net/wayIn';
+import { SidebarNeeds } from '../office/sidebarNeeds';
+import { NetworkView } from './NetworkView';
+import { JoinSteps, AttentionQueue, FleetConsole, FleetEmpty } from './FleetConsole';
 import { PairCardView, PairRequest } from './PairRequest';
 import { Details } from './Inspector';
 import { PairCards, PairRecentList, PairWindowControl, type PairingUi } from './Pairing';
@@ -73,7 +76,9 @@ describe('the card an owner answers (ADR-0065)', () => {
     s = pairCardReducer(s, { type: 'approve' });
     expect(s.step).toBe('confirm');
     const asking = view(s);
-    expect(asking).toContain('Do the numbers and fingerprints match exactly?');
+    expect(asking).toContain('Do the numbers match exactly?');
+    expect(asking).not.toContain('fingerprints');
+    expect(view(s, { print: 'cb72-1bec', request: card({ kind: 'browser' }) })).toContain('Do the numbers and fingerprints match exactly?');
     expect(asking).toContain('Yes, they match');
     expect(asking).toContain('Go back');
     // A press of Approve does not exist on that screen: the only way on is the explicit yes.
@@ -117,7 +122,7 @@ describe('the card an owner answers (ADR-0065)', () => {
   it('speaks Turkish', () => {
     setLanguage('tr');
     const html = view({ step: 'confirm' });
-    expect(html).toContain('Numaralar ve parmak izleri tamamen aynı mı?');
+    expect(html).toContain('Numaralar tamamen aynı mı?');
     expect(view()).toContain('Yeni makinedeki numarayla karşılaştırın.');
     expect(view({}, { offline: true })).toContain('Şu anda bağlı değil.');
     setLanguage('en');
@@ -274,4 +279,24 @@ describe('a request to join in the fleet console', () => {
       host.remove();
     }
   });
+});
+
+it('offers the join window before manual enrollment, with the certificate path on the host', () => {
+  setLanguage('en');
+  const html = renderToStaticMarkup(<JoinSteps pairing={ui()} />);
+  expect(html.indexOf('pair-window')).toBeGreaterThan(-1);
+  expect(html.indexOf('pair-window')).toBeLessThan(html.indexOf('agora hub code'));
+  const via = renderToStaticMarkup(<PublicNames.Provider value={[window.location.hostname]}><JoinSteps pairing={ui()} /></PublicNames.Provider>);
+  expect(via.indexOf('data-way-in')).toBeGreaterThan(-1);
+  expect(via.indexOf('data-way-in')).toBeLessThan(via.indexOf('pair-window'));
+  expect(html).toContain('agora hub ca path');
+  expect(html).toContain('agora node enroll');
+});
+
+it('keeps the only pairing card in the sidebar while it is open and on Machines otherwise', () => {
+  const page = <NetworkView machines={[]} agents={[]} hubName="localhost" pairing={ui()} now={NOW} />;
+  expect(renderToStaticMarkup(page)).toContain('pair-request-aa');
+  const opened = renderToStaticMarkup(<SidebarNeeds.Provider value={noop}>{page}</SidebarNeeds.Provider>);
+  expect(opened).not.toContain('pair-request-aa');
+  expect(opened).toContain('data-pair-in-sidebar');
 });
