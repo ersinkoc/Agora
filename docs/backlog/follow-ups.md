@@ -158,7 +158,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   way is a mark of the account from the machine (an opaque per-account value next to the reading): schema, for the maintainer.
 - **A spawn-record row whose process cannot be read stays until a Restart on Windows Fast Startup** (t-14062, t-15640). `spawn_record`
   now stores `machine_boot` (`agora_platform::boot_id`) and drops an unreadable row when `restarted_since` is sure. Windows' boot number
-  does not count a shutdown with Fast Startup, so such a row still waits there for a real Restart.
+  does not count a shutdown with Fast Startup, so such a row still waits there for a real Restart. A row an older version
+  wrote has no such mark and never gets one, so an unreadable one of those stays.
 - **A future cold hub replay may outgrow startup waits** (t-13904). The [synthetic year review](../reviews/2026-12-23-a-year-of-data.md#the-first-restart-after-an-update) measured 8,000,012 events in a release build: 5.59–5.65 s with cached pages and 6.764 s after verified cache eviction, below the 20 s front-door and 60 s supervisor waits. Again on 2026-12-23 with the published 0.3.98 on blackview (t-14062, 8,000,000 events, 759 MB): 5.2–5.4 s, of which 4.9 s are one thread's user time; dropping the file from the cache added 0.2 s, builds at nice 19 next to nothing. It is slow when no processor is free: 17.1 s sharing one core with two busy programs of normal priority, and 16.8 s in one [update rehearsal](../fordevs/update-rehearsal.md) whose hub ran at nice 10. Look again when a release cold start exceeds 15 s. A local progress marker cannot prove that a standby will not take over.
   - Profiled on 2026-12-24 (t-14091, [figures](../design/performance.md#where-a-whole-replay-spends-its-time-t-14091-2026-12-24)): the
     copies the read made are gone, 19% less processor time. Tried or read and left out, so not again without something new: read,
