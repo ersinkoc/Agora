@@ -152,9 +152,16 @@ try {
           mask: getComputedStyle(el).maskImage !== 'none', taps: buttons.every(b => b.width >= 43.5 && b.height >= 43.5) };
       });
       if (id === 'a1') {
-        const folded = await page.locator('.phone-fold__btn').first().boundingBox();
-        check(folded && folded.x > 0 && Math.abs(width - folded.x * 2 - folded.width) <= 1,
-          `${width}: the folded request keeps both margins`);
+        // The bar holds the request alone; Review and decide opens its card in place, and folding it brings the bar back.
+        check(await page.locator('.phone-fold__btn').count() === 0, `${width}: the bar's request has no second copy above`);
+        await page.locator('.phone-dock .phone-dock__btn').click();
+        const card = page.locator('.phone-asks .phone-req').first();
+        await card.waitFor();
+        const open = await card.boundingBox();
+        check(open && open.x > 0 && Math.abs(width - open.x * 2 - open.width) <= 1 && await page.locator('.phone-dock').count() === 0,
+          `${width}: the open request keeps both margins and has the bar's room`);
+        await card.locator('.phone-req__open').click();
+        await page.locator('.phone-dock').waitFor();
       }
       const before = await read();
       check(before.count === 7 && (width < 390 || !before.wide) && before.taps && before.first >= 0 && before.wide === before.end && before.mask === before.end,

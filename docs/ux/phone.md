@@ -91,13 +91,15 @@ that page stays open. One Back returns to the page underneath the sheet (t-13876
    and how many there are (the list screens show each request once, as its card, with the bottom bar's count on Home; t-4269, t-11613). A plain yes or no that can be read whole there (the fleet console's rule, `decidableInline`: one
    short line each of action and detail, no hidden character, never a request to start an agent, never one that offers only an answer the
    agent remembers, ADR-0101) is drawn as the same request component in its row size (who, where, the ask as one chip) with **Deny**
-   and **Allow** (the primary, last, as on every request) as 52 px buttons inside the safe area, and its card above does not repeat them. Everything else (a request to start an agent, long or
+   and **Allow** (the primary, last, as on every request) as 52 px buttons inside the safe area, and nothing above repeats it. Everything else (a request to start an agent, long or
    structured text, an agent that waits, a machine asking to join, which keeps its two-press card, ADR-0065) has one **Review and
-   decide** button that opens the agent or brings the full card into view; nothing is answered from the bar on text that was cut.
-   On an agent's screen, while the bar holds a request, the cards above fold to one line each (the kind's icon, the ask's title and a
-   chevron, on the needs tint), so the terminal or the conversation keeps its room (visual pass 2026-11, finding 16). The line answers
-   nothing: a tap on it, or the bar's **Review and decide**, opens the card in place, whose Deny and Allow wait for a fresh dwell (the fold
-   is part of what the guard watches), and the open card can be folded again. The request is never hidden: the line and the bar stay.
+   decide** button, under what is asked, that opens the agent or the full card; nothing is answered from the bar on text that was cut.
+   On an agent's screen each request stands once: the first in the bar, any other above as one line (the kind's icon, the ask's title and
+   a chevron, on the needs tint), so the terminal or the conversation keeps its room (visual pass 2026-11, finding 16). The line answers
+   nothing: a tap on it opens the card in place, whose Deny and Allow wait for a fresh dwell (the fold is part of what the guard
+   watches), and the open card can be folded again. **Review and decide** opens the bar's own request the same way, and the bar goes
+   while it is open, so the card has its room. The conversation's record of a waiting request says **Asked for permission** without the
+   ask a second time. The request is never hidden.
    The list's cards and the bar keep T44 as every other surface does, with the shared guard (`useAnswerGuard`, #1048,
    [approvals.md](approvals.md)): Allow and Deny do nothing for 600 ms after anything the card or the bar shows changed (a request that
    has just replaced another, a card that came in above, the trust notice, the link row), after the person came back to the window and
@@ -222,9 +224,11 @@ when the hub's `public-url` is set ([notifications.md](../design/notifications.m
 
 Allow and Deny call the same signing as everywhere else: the browser's device key signs the answer and the machine checks it
 (ADR-0020, ADR-0028, ADR-0061). A second tap sends nothing (the request is held until the first settles). When a machine that asks has
-reported whom it trusts and this device is not among them, one notice at the top of the requests names every such machine before the
-tap and links to **This device** (each card names its machine); the machine still decides, and nothing is skipped or softened on a
-phone. A phone is trusted like any device: a card on another trusted device, or `agora node trust` on the machine.
+reported whom it trusts and this device is not among them, it would refuse Allow and Deny alike, so its requests show neither: the way to
+be trusted stands there first (**Ask another device to approve** when one can, else the command for that machine, and **Settings**). In
+the bar it takes the answers' place; over open cards and on the lists one notice names every such machine. The request stays readable,
+and its answers come once the machine reports that it trusts this device. A machine that has not reported is not called untrusted, and
+nothing is skipped or softened on a phone. A phone is trusted like any device: a card on another trusted device, or `agora node trust` on the machine.
 
 ## The terminal key bar
 

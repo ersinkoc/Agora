@@ -65,7 +65,7 @@ import type { SelfUpdateActions } from './components/AgentSelfUpdate';
 import { planOf as selfUpdatePlanOf, planHolds as selfUpdatePlanHolds, signSelfUpdate } from './net/agentSelfUpdate';
 import type { WorkspaceActions } from './components/WorkspaceCleanup';
 import { StartAgent, readyName, type KindChoice } from './components/StartAgent';
-import { ApprovalTrustProvider, MemberStartTrust, type TrustHintProps } from './components/TrustHint';
+import { ApprovalTrustProvider, MachineTrust, MemberStartTrust, type TrustHintProps } from './components/TrustHint';
 import { defaultPreset, presetStore, type ReadyPreset } from './readyAgent/presets';
 import { loadAddress, useBackCloses } from './net/backCloses';
 import { answerLost } from './net/requestKey';
@@ -2026,21 +2026,23 @@ export function App() {
     if (!device || !live?.trusted || untrustedApprovals.size === 0) return;
     setUntrustedApprovals((m) => stillUntrusted(m, device.id, live.trusted));
   }, [device, live?.trusted, untrustedApprovals.size]);
+  const trustHintOf = useCallback((node: string): TrustHintProps => {
+    const m = live?.nodes.get(node);
+    return {
+      machine: m?.hostname || node,
+      os: m?.os,
+      binary: m?.binary || undefined,
+      fingerprint: deviceFingerprint,
+      askApproval: device && canBeApprovedOn(live?.trusted, node, mine, device.id) ? askApproval : undefined,
+    };
+  }, [live?.nodes, live?.trusted, device, mine, deviceFingerprint, askApproval]);
   const approvalTrustMap = useMemo<ReadonlyMap<string, TrustHintProps> | undefined>(() => {
     if (untrustedApprovals.size === 0) return undefined;
     const map = new Map<string, TrustHintProps>();
-    for (const [id, { node }] of untrustedApprovals) {
-      const m = live?.nodes.get(node);
-      map.set(id, {
-        machine: m?.hostname || node,
-        os: m?.os,
-        binary: m?.binary || undefined,
-        fingerprint: deviceFingerprint,
-        askApproval: device && canBeApprovedOn(live?.trusted, node, mine, device.id) ? askApproval : undefined,
-      });
-    }
+    for (const [id, { node }] of untrustedApprovals) map.set(id, trustHintOf(node));
     return map;
-  }, [untrustedApprovals, live?.nodes, live?.trusted, device, mine, deviceFingerprint, askApproval]);
+  }, [untrustedApprovals, trustHintOf]);
+  const machineTrust = (node: string) => (untrustedOn?.(node) ? trustHintOf(node) : undefined);
   const addAgent = () => { setStarting(false); go('#/device/agents'); };
   // ADR-0154: "Go to it" for an earlier conversation an agent of the machine holds: that agent, as a start opens the one it started.
   const openStartedAgent = (node: string, agentId: string) => { setStarting(false); window.location.hash = `#/agent/${encodeURIComponent(`${node}/${agentId}`)}`; };
@@ -2205,7 +2207,7 @@ export function App() {
     <PublicNames.Provider value={publicNames}>
     <MemberStartTrust.Provider value={role === 'member'}>
     <ShellAnnouncesRequests.Provider value={shellDrawn && showsHome}>
-    <ApprovalTrustProvider value={approvalTrustMap}>
+    <ApprovalTrustProvider value={approvalTrustMap}><MachineTrust.Provider value={machineTrust}>
     <Everyone.Provider value={everyone}>
     <ChannelNotices.Provider value={noticeRowList}>
     <GiveNotices.Provider value={giveNoticesUi}><FlowEnds.Provider value={flowEndsUi}>
@@ -2324,7 +2326,7 @@ export function App() {
     </FlowEnds.Provider></GiveNotices.Provider>
     </ChannelNotices.Provider>
     </Everyone.Provider>
-    </ApprovalTrustProvider>
+    </MachineTrust.Provider></ApprovalTrustProvider>
     </ShellAnnouncesRequests.Provider>
     </MemberStartTrust.Provider>
     </PublicNames.Provider>

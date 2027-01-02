@@ -5,6 +5,7 @@
 // again after a fresh dwell when the answer failed. One mechanism (`useAnswerGuard`) with the window's holds, so each case runs on every
 // phone surface, and a request answered on one phone screen stays answered on the next. The cards are the one request component in its
 // row density.
+import { MachineTrust, type TrustHintProps } from '../components/TrustHint';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, type ReactElement } from 'react';
@@ -52,13 +53,17 @@ const cardOf = (file: string) => [...host.querySelectorAll('.phone__main section
 const readWhole = () => { for (const r of host.querySelectorAll<HTMLButtonElement>('.phone-req--short button[aria-expanded="false"]')) act(() => r.click()); };
 const btn = (file: string, name: string) => [...(cardOf(file)?.querySelectorAll('button') ?? [])].find((b) => b.textContent === name) as HTMLButtonElement;
 
+const openAll = () => {
+  for (const b of host.querySelectorAll<HTMLButtonElement>('.phone-dock__btn, .phone-fold__btn')) act(() => b.click());
+};
+
 describe.each(surfaces)('request cards on %s keep T44 (#1048 item 4)', (_name, draw) => {
-  // On an agent's screen a card folds to one line while the bar at the bottom holds a request (finding 16 of the visual pass): these
-  // cases are about the cards' buttons, so every folded card is opened as the person would, a tap on its line (which is itself a change
-  // the dwell starts again for).
+  // On an agent's screen the bar at the bottom holds the first request and any other is one line (t-19125): these cases are about the
+  // cards' buttons, so each card is opened as the person would, from the bar's Review or a tap on its line (which is itself a change the
+  // dwell starts again for).
   const render = (approvals: ApprovalModel[], onResolve: Resolve, o?: Opts) => {
     act(() => root.render(draw(approvals, onResolve, o)));
-    for (const line of host.querySelectorAll<HTMLButtonElement>('.phone-fold__btn')) act(() => line.click());
+    openAll();
     readWhole();
   };
 
@@ -369,7 +374,7 @@ describe('one answer per request across the phone\'s screens (the window\'s hold
     const list = [ask('r1', 'a.rs')];
     const inWindow = (screen: ReactElement) => act(() => root.render(<AnswerHoldsProvider listed={list.map((x) => x.id)}>{screen}</AnswerHoldsProvider>));
     inWindow(<PhoneAgent key="agent" agent={agent} agents={[agent]} machines={machines} approvals={list} onResolve={on} onOpen={() => {}} onBack={() => {}} />);
-    act(() => (host.querySelector('.phone-fold__btn') as HTMLButtonElement).click()); // folded while the bar holds it: open it
+    openAll(); // the bar holds it: open its card
     dwell();
     act(() => btn('a.rs', 'Deny').click());
     await flush();
@@ -458,6 +463,7 @@ describe('the phone uses the type scale, never a pixel font size', () => {
 // Visual pass 2026-11, finding 16: on an agent's screen, while the bar at the bottom holds a request, the card above folds to one line so
 // the terminal or the conversation keeps its room. The line never answers; it opens the card, whose buttons wait for a fresh dwell.
 describe('a request on an agent\'s screen folds to one line while the bar holds it', () => {
+  const reviewBtn = () => [...host.querySelectorAll<HTMLButtonElement>('.phone-dock button')].find((b) => b.textContent === t('fleet-review'))!;
   it('waits again when a warning appears above a pending request', () => {
     const sent: string[] = [];
     const draw = (skipsPermissions: boolean) => {
@@ -466,7 +472,7 @@ describe('a request on an agent\'s screen folds to one line while the bar holds 
         onResolve={x => { sent.push(x.id); }} onOpen={() => {}} onBack={() => {}} />));
     };
     draw(false);
-    act(() => host.querySelector<HTMLButtonElement>('.phone-fold__btn')!.click());
+    act(() => reviewBtn().click());
     dwell();
     expect(btn('a.rs', 'Allow').getAttribute('aria-disabled')).not.toBe('true');
     draw(true);
@@ -478,17 +484,21 @@ describe('a request on an agent\'s screen folds to one line while the bar holds 
     expect(sent).toEqual(['r1']);
   });
 
-  it('is one line with the ask\'s title and no answer, opens in place on a tap, waits a fresh dwell, and folds again', () => {
+  it('the first stands in the bar alone, a second is one line with no answer; each opens in place, waits a fresh dwell and folds again', () => {
     const sent: [string, boolean][] = [];
-    act(() => root.render(<PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={[ask('r1', 'a.rs')]} onResolve={(x, ok) => { sent.push([x.id, ok]); }} onOpen={() => {}} onBack={() => {}} />));
+    act(() => root.render(<PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={[ask('r1', 'a.rs'), ask('r2', 'b.rs')]} onResolve={(x, ok) => { sent.push([x.id, ok]); }} onOpen={() => {}} onBack={() => {}} />));
     dwell();
+    // What is asked stands once for each request: the first in the bar, the second as its line.
+    expect(host.querySelectorAll('.phone__main .phone-fold__btn').length).toBe(1);
+    expect(host.querySelector('.phone-dock [data-dock-ask]')?.textContent).toBe('claude · teal wants to change a file');
     const line = host.querySelector('.phone__main .phone-fold__btn') as HTMLButtonElement;
     expect(line.textContent).toBe('claude · teal wants to change a file');
     expect(line.getAttribute('aria-expanded')).toBe('false');
     expect(host.querySelector('.phone__main .phone-asks')?.textContent).not.toMatch(/Allow|Deny/);
     // The bar is still there: the request is never hidden, and its Review and decide opens the card too.
     expect(host.querySelector('.phone-dock')?.textContent).toContain(t('fleet-review'));
-    act(() => line.click());
+    act(() => reviewBtn().click());
+    expect(host.querySelector('.phone-dock')).toBeNull();
     expect(btn('a.rs', 'Allow').getAttribute('aria-disabled')).toBe('true');
     act(() => btn('a.rs', 'Allow').click());
     expect(sent).toEqual([]);
@@ -496,7 +506,63 @@ describe('a request on an agent\'s screen folds to one line while the bar holds 
     act(() => btn('a.rs', 'Allow').click());
     expect(sent).toEqual([['r1', true]]);
     act(() => (host.querySelector(`button[aria-label="${t('phone-ask-fold')}"]`) as HTMLButtonElement).click());
-    expect(host.querySelector('.phone__main .phone-fold__btn')).not.toBeNull();
+    expect(reviewBtn()).toBeTruthy();
+    act(() => line.click());
+    expect(cardOf('b.rs')).toBeTruthy();
+    expect(host.querySelector('.phone-dock')).not.toBeNull();
+  });
+
+  describe('a machine that does not trust this phone', () => {
+    const show = (approvals: ApprovalModel[], hint?: Partial<TrustHintProps>, trusted = false) => {
+      const on = vi.fn();
+      const trust = (node: string) => (node === 'n1' ? { machine: 'laptop', os: 'linux', fingerprint: 'ab:cd', ...hint } : undefined);
+      act(() => root.render(<MachineTrust.Provider value={trust}><PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={approvals}
+        untrusted={(n) => !trusted && n === 'n1'} onResolve={on} onOpen={() => {}} onBack={() => {}} /></MachineTrust.Provider>));
+      return on;
+    };
+    const words = () => [...host.querySelectorAll('button')].map((b) => b.textContent);
+    it('offers the way to approve the phone in the bar in place of Deny and Allow', () => {
+      const asked = vi.fn(async () => true);
+      show([plain('r1', 'a.rs')], { askApproval: asked });
+      dwell();
+      expect(words()).not.toContain('Allow');
+      expect(words()).not.toContain('Deny');
+      const bar = host.querySelector('.phone-dock')!;
+      expect(bar.textContent).toContain('a.rs');
+      expect(bar.textContent).toContain(t('phone-untrusted-machines', { machines: 'laptop', count: 1 }));
+      act(() => [...bar.querySelectorAll('button')].find((b) => b.textContent === t('trust-ask'))!.click());
+      expect(asked).toHaveBeenCalledTimes(1);
+    });
+    it('keeps what is asked and the time left, and its answers come back by themselves once the phone is trusted, after a dwell', () => {
+      const r = plain('r1', 'a.rs', { expiresAtMs: Date.now() + 300_000 });
+      show([r]);
+      dwell();
+      expect(host.querySelector('.phone-dock [data-ask-left]')).not.toBeNull();
+      const on = show([r], undefined, true);
+      expect(host.querySelector('[data-trust-first]')).toBeNull();
+      const allow = () => [...host.querySelectorAll<HTMLButtonElement>('.phone-dock button')].find((b) => b.textContent === 'Allow')!;
+      act(() => allow().click());
+      expect(on).not.toHaveBeenCalled();
+      dwell();
+      act(() => allow().click());
+      expect(on).toHaveBeenCalledTimes(1);
+    });
+    it('says the command when no other device can approve it', () => {
+      show([plain('r1', 'a.rs')]);
+      const bar = host.querySelector('.phone-dock')!;
+      expect(bar.querySelector('code')?.textContent).toContain('node trust');
+      expect(bar.querySelector('a[href="#/device"]')).not.toBeNull();
+    });
+    it('a card opened from Review has no answer either, and the notice stands once above it', () => {
+      show([ask('r1', 'a.rs')], { askApproval: async () => true });
+      expect(host.querySelectorAll('.kit-callout--info, .phone-dock [data-trust-first]').length).toBe(0);
+      act(() => reviewBtn().click());
+      dwell();
+      expect(cardOf('a.rs')?.textContent).toContain(t('phone-trust-first'));
+      expect(words()).not.toContain('Allow');
+      expect(words()).not.toContain('Deny');
+      expect(words().filter((w) => w === t('trust-ask')).length).toBe(1);
+    });
   });
 
   it('opens from the bar\'s Review and decide', () => {

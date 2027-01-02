@@ -199,15 +199,21 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   useEffect(() => { setShown(undefined); setUnfolded(new Set()); }, [agent?.id]);
   useEffect(() => () => window.clearTimeout(unfoldTimer.current), []);
   const folds = !!dock && !!agent && !agent.closed;
-  const asks = mine.map((approval): PhoneAsk => ({ approval, agent, machine: whereOf(approval), docked: approval.id === docked, folded: folds && !unfolded.has(approval.id) }));
+  // t-19125: the bar shows the first request, so it has no line of its own above: one the bar answers is read whole there, one it leads
+  // to opens above from Review, and the bar makes room for it while it is open.
+  const inBar = folds && dock && 'approval' in dock ? dock.approval.id : undefined;
+  const opened = dock?.kind === 'review' && !!inBar && unfolded.has(inBar);
+  const asks = mine.filter((x) => x.id !== inBar || opened).map((approval): PhoneAsk => ({ approval, agent, machine: whereOf(approval), docked: approval.id === docked, folded: folds && !unfolded.has(approval.id), untrusted: !!untrusted?.(approval.node) }));
   // Open or fold one card; what had focus (the line or the fold button, which go away) moves to the card itself.
   const unfold = (id: string | undefined, open: boolean) => {
     if (!id) return;
     setUnfolded((cur) => { const next = new Set(cur); if (open) next.add(id); else next.delete(id); return next; });
     window.clearTimeout(unfoldTimer.current);
-    unfoldTimer.current = window.setTimeout(() => { unfoldTimer.current = undefined; const el = document.getElementById(`phone-ask-${id}`); if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); }, 0);
+    unfoldTimer.current = window.setTimeout(() => { unfoldTimer.current = undefined; const el = document.getElementById(`phone-ask-${id}`) ?? (open ? null : document.querySelector<HTMLElement>('.phone-dock')); if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); }, 0);
   };
-  const distrusted = [...new Set(asks.filter((a) => untrusted?.(a.approval.node)).map((a) => a.machine))];
+  // Above the cards only where a card is open: the bar says it in its own place, and a folded line answers nothing.
+  const refusing = asks.filter((a) => a.untrusted && !a.folded);
+  const distrusted = [...new Set(refusing.map((a) => a.machine))];
   // Everything above the cards that can move them: the notice, the close confirmation (open or not), the tools row and the trust callout.
   const closing = useCloseAsk();
   const canSearch = agent && (readingChat || !agent.closed && (agent.terminal === false || asChat && (!!chatSource || !source)));
@@ -223,7 +229,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   const title = agent ? visible(agent.name) : t(initial ? 'layout-panel-agent' : 'focus-not-found');
   return (
     <PhoneShell label={title}
-      dock={agent && dock && !agent.closed && <NeedsDock dock={dock} count={mine.length} machines={machines} stale={stale} onResolve={onResolve} onOpen={(id) => (id === agent.id ? unfold(mine[0]?.id, true) : onOpen(id))} />}
+      dock={agent && dock && !agent.closed && !opened && <NeedsDock dock={dock} count={mine.length} machines={machines} stale={stale} untrusted={untrusted} onResolve={onResolve} onOpen={(id) => (id === agent.id ? unfold(mine[0]?.id, true) : onOpen(id))} />}
       top={<>
         <button type="button" className="phone-iconbtn" onClick={readingLast || readingChat ? () => setOutputFor(undefined) : onBack} aria-label={backLabel} title={backLabel}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
         {agent && <StateAvatar agent={agent} size="s" say />}
@@ -299,7 +305,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
             </Button>}
           </div>
         )}
-        {mine.length > 0 && <div className="phone-asks"><TrustCallout machines={distrusted} />{asks.map((a) => <PhoneRequest key={a.approval.id} ask={a} guard={guard} onResolve={onResolve} onFold={folds ? (folded) => unfold(a.approval.id, !folded) : undefined} />)}</div>}
+        {asks.length > 0 && <div className={`phone-asks${opened ? ' phone-asks--open' : ''}`}><TrustCallout machines={distrusted} nodes={[...new Set(refusing.map((a) => a.approval.node))]} />{asks.map((a) => <PhoneRequest key={a.approval.id} ask={a} guard={guard} onResolve={onResolve} onFold={folds ? (folded) => unfold(a.approval.id, !folded) : undefined} />)}</div>}
         {/* t-6496: how mail reaches it and what it may start without asking, as the full-size view shows them. Below the request cards, so a
             line that comes in later never moves an answer under a finger. */}
         <PhoneMail agent={agent} unread={chatShown} />

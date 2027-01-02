@@ -2422,6 +2422,7 @@ phone-board-removed = Bu projeyi listenizden çıkardınız.
 phone-answer-below = Yanıtı ekranın altındaki düğmelerle verin.
 phone-ask-fold = Bu isteği tek satıra indir
 phone-next = Sıradaki · { $count }
+phone-trust-first = Önce bu cihazı onaylayın. Ardından buradan yanıtlayabilirsiniz.
 phone-untrusted-title = Bu cihaz henüz güvenilir değil
 phone-untrusted-machines = { $count ->
     [one] { $machines } bu cihaza henüz güvenmiyor; buradan verilen yanıtı reddeder.

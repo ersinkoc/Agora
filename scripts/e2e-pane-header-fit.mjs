@@ -29,7 +29,7 @@ try {
     await phone.goto(origin + '/#/demo');
     await phone.locator('[data-phone-tab=agents]').click();
     await phone.locator('.phone-agents [data-agent-row=a1]').click();
-    await phone.locator('.phone-asks .phone-fold__btn').first().click();
+    await phone.locator('.phone-dock').getByRole('button', { name: 'Review and decide', exact: true }).click();
     const request = phone.locator('.phone-asks .phone-req').first();
     await request.waitFor();
     await phone.evaluate(() => document.fonts.ready);

@@ -1,6 +1,6 @@
 import { AnswerButton } from '../components/AnswerButton';
 import { onRequestRemoval } from '../components/conversationFocus';
-import { useLayoutEffect, useEffect, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useEffect, useRef, useState } from 'react';
 import { SkipApproval } from '../components/SkipApproval';
 import { approvalName } from '../net/approvalText';
 import { t } from '../i18n';
@@ -12,7 +12,7 @@ import { StartApproval } from '../components/StartApproval';
 import { kindOf } from '../components/AgentTile';
 import { AskChoices, AskFiles, AskWords, CutNote, FullRequest, LeftOut, SaysNothing } from '../components/ApprovalCard';
 import { AnswerButtons, ApprovalRequest, ASK_ICON, askKind, askTitle } from '../components/ApprovalRequest';
-import { ApprovalTrustNotice } from '../components/TrustHint';
+import { ApprovalTrustNotice, AskApproval, MachineTrust, TrustHint } from '../components/TrustHint';
 import { EditCounts, EditDiffView } from '../components/EditDiffView';
 import { editDiff } from '../net/editDiff';
 import { AgentAvatar, Button, Callout, Pill } from '../components/kit';
@@ -33,10 +33,11 @@ import { type Resolve, machineName } from './PhoneScreen';
 // `machine`: the machine's name as the card draws it (the agent's, else the request's, else the machine list's).
 // `folded`: drawn as one line (an agent's screen while the bar at the bottom holds a request); a fold or an unfold moves the buttons,
 // so it is part of what the guard watches and the dwell starts again with it.
+// `untrusted` (t-19125): its machine is known not to trust this device and would refuse the answer, so the card offers none.
 // `short` (t-4419): a request with something to read, drawn as its ask line until Review unfolds it in place.
-export type PhoneAsk = { approval: ApprovalModel; agent?: AgentTileModel; machine: string; docked: boolean; folded?: boolean; short?: boolean };
+export type PhoneAsk = { approval: ApprovalModel; agent?: AgentTileModel; machine: string; docked: boolean; folded?: boolean; short?: boolean; untrusted?: boolean };
 const asksShown = (asks: readonly PhoneAsk[], status: (id: string) => string, around: unknown) =>
-  JSON.stringify([around, asks.map((a) => [...requestShown(a.approval, a.agent), a.machine, a.docked, !!a.folded, !!a.short, status(a.approval.id)])]);
+  JSON.stringify([around, asks.map((a) => [...requestShown(a.approval, a.agent), a.machine, a.docked, !!a.folded, !!a.short, !!a.untrusted, status(a.approval.id)])]);
 
 // One request in the phone's list: the one request component in its row density (redesign PR 13), with the text across the card and the
 // buttons under it, each as wide as it can be. The ask is whole: the action as one chip and the agent's full detail, any hidden character
@@ -62,14 +63,17 @@ export function PhoneRequest({ ask, guard, onResolve, onOpen, onFold, onRead }: 
       </button>
     </div>;
   }
+  // No answer from a device the machine refuses: what it needs first stands above the cards.
+  const answers = !!onResolve && !ask.untrusted;
+  const first = onResolve && ask.untrusted && <p className="phone-card__why m-0" data-trust-first="">{t('phone-trust-first')}</p>;
   const fold = onFold && <button type="button" className="phone-iconbtn phone-req__open" aria-expanded onClick={() => onFold(true)} aria-label={t('phone-ask-fold')} title={t('phone-ask-fold')}><Icon name="chevronDown" className="size-4 rotate-180" /></button>;
   const send = (go: () => unknown) => guard.answer(x.id, go);
   const stale = guard.stale;
   const staleWhy = stale && <p className="phone-card__why m-0">{t('fleet-stale-no-answer')}</p>;
-  if (x.start) return <div id={`phone-ask-${x.id}`} tabIndex={-1} className="phone-card phone-card--slab">{fold && <div className="phone-fold__back">{fold}</div>}<StartApproval approval={x} start={x.start} busy={stale || guard.status(x.id) !== 'open'} waiting={!guard.ready()} onResolve={onResolve ? (ok, choice) => send(() => onResolve(x, ok, choice)) : undefined} />{onResolve && staleWhy}</div>;
+  if (x.start) return <div id={`phone-ask-${x.id}`} tabIndex={-1} className="phone-card phone-card--slab">{fold && <div className="phone-fold__back">{fold}</div>}<StartApproval approval={x} start={x.start} busy={stale || guard.status(x.id) !== 'open'} waiting={!guard.ready()} onResolve={answers ? (ok, choice) => send(() => onResolve(x, ok, choice)) : undefined} />{first}{onResolve && staleWhy}</div>;
   // ADR-0090 Amendment A: a switch to a mode that skips permissions is read in the node's own rendering, never as raw text. Its answer
   // returns how it went, so the window's holds free it again when it failed.
-  if (x.skip || x.skipUnknown) return <div id={`phone-ask-${x.id}`} tabIndex={-1} className="phone-card phone-card--slab">{fold && <div className="phone-fold__back">{fold}</div>}<SkipApproval approval={x} busy={stale} onResolve={onResolve ? (ok) => onResolve(x, ok) : undefined} />{onResolve && staleWhy}</div>;
+  if (x.skip || x.skipUnknown) return <div id={`phone-ask-${x.id}`} tabIndex={-1} className="phone-card phone-card--slab">{fold && <div className="phone-fold__back">{fold}</div>}<SkipApproval approval={x} busy={stale} onResolve={answers ? (ok) => onResolve(x, ok) : undefined} />{first}{onResolve && staleWhy}</div>;
   const name = agent?.name || approvalName(x);
   const shownName = visible(name);
   const why = `phone-why-${x.id}`;
@@ -90,9 +94,10 @@ export function PhoneRequest({ ask, guard, onResolve, onOpen, onFold, onRead }: 
           title={askTitle(x, shownName)} where={where}
           actions={<>
             <Button variant="primary" aria-expanded={false} aria-controls={`phone-ask-${x.id}`} onClick={onRead}>{t('attention-review')}</Button>
-            {onResolve && !docked && !sent && <AnswerButton {...off} aria-label={t('fleet-deny-for', { name: shownName })} onClick={() => send(() => onResolve(x, false))}>{t('approval-deny')}</AnswerButton>}
+            {answers && !docked && !sent && <AnswerButton {...off} aria-label={t('fleet-deny-for', { name: shownName })} onClick={() => send(() => onResolve(x, false))}>{t('approval-deny')}</AnswerButton>}
           </>}
-          foot={onResolve && (stale || sent) ? <>
+          foot={onResolve && (stale || sent || first) ? <>
+            {first}
             {stale && <p id={why} className="phone-card__why m-0">{t('fleet-stale-no-answer')}</p>}
             {sent && <p role="status" className="phone-card__why m-0">{t('approval-sent')}</p>}
           </> : undefined}>
@@ -110,11 +115,12 @@ export function PhoneRequest({ ask, guard, onResolve, onOpen, onFold, onRead }: 
         avatar={<AgentAvatar agentId={agent?.id} accent={agent?.accent || 'var(--agent-slate)'} kind={kindOf({ kind: agent?.kind, name })} size="s" />}
         title={askTitle(x, shownName)} where={where}
         titleEnd={fold || onOpen && <button type="button" className="phone-iconbtn phone-req__open" onClick={onOpen} aria-label={t('approval-open-agent', { name: shownName })} title={t('approval-open-agent', { name: shownName })}><Icon name="chevron" className="size-4 rtl:rotate-180" /></button>}
-        actions={onResolve && !docked && <AnswerButtons approval={x} off={off} alwaysNote={alwaysNoteId(x, 'phone')}
+        actions={answers && !docked && <AnswerButtons approval={x} off={off} alwaysNote={alwaysNoteId(x, 'phone')}
           onDeny={() => send(() => onResolve(x, false))} onAllow={() => send(() => onResolve(x, true))} onAlways={() => send(() => onResolve(x, true, undefined, true))} />}
-        foot={onResolve && (docked || x.always || stale || sent) ? <>
+        foot={onResolve && (docked || x.always || stale || sent || first) ? <>
+          {first}
           {docked && <p className="phone-card__why m-0">{t('phone-answer-below')}</p>}
-          {!docked && x.always && <AlwaysNote approval={x} surface="phone" />}
+          {answers && !docked && x.always && <AlwaysNote approval={x} surface="phone" />}
           {/* A docked card's reason is the bar's, beside its disabled buttons. */}
           {stale && !docked && <p id={why} className="phone-card__why m-0">{t('fleet-stale-no-answer')}</p>}
           {sent && <p role="status" className="phone-card__why m-0">{t('approval-sent')}</p>}
@@ -130,10 +136,10 @@ export function PhoneRequest({ ask, guard, onResolve, onOpen, onFold, onRead }: 
         <CutNote approval={x} />
         <SaysNothing approval={x} />
         {x.detail && !diff && <AskFiles detail={x.detail} />}
-        {x.detail && !diff && <AskChoices detail={x.detail} answers={!!onResolve} />}
+        {x.detail && !diff && <AskChoices detail={x.detail} answers={answers} />}
         {/* ADR-0101: "Allow always" only when the request offers it; in the place of Allow (the primary) when it offers nothing else. */}
-        {!docked && <AlwaysOnly approval={x} className="mt-1" />}
-        {onResolve && <ApprovalTrustNotice approvalId={x.id} />}
+        {!docked && !ask.untrusted && <AlwaysOnly approval={x} className="mt-1" />}
+        {answers && <ApprovalTrustNotice approvalId={x.id} />}
       </ApprovalRequest>
     </div>
   );
@@ -147,16 +153,32 @@ export function useAskGuard(asks: readonly PhoneAsk[], stale: boolean, around: u
 
 // The machines that have said they do not trust this device, among those that ask (ADR-0061), named once at the top of the list instead
 // of on every card; the machine still decides either way.
-export function TrustCallout({ machines }: { machines: readonly string[] }) {
+export function TrustCallout({ machines, nodes }: { machines: readonly string[]; nodes: readonly string[] }) {
+  const hintOf = useContext(MachineTrust);
   if (machines.length === 0) return null;
+  // One ask goes to every other device of this person, so one button serves all the machines; a single machine also says its command.
+  const hints = nodes.flatMap((n) => hintOf?.(n) ?? []);
+  const hint = hints.length === 1 ? hints[0] : undefined;
+  const askApproval = hints.find((h) => h.askApproval)?.askApproval;
   const list = new Intl.ListFormat(document.documentElement.lang || undefined, { type: 'conjunction' }).format(machines.map(visible));
   return (
     <Callout tone="info" icon="lock" title={t('phone-untrusted-title')}>
       <p className="m-0">{t('phone-untrusted-machines', { machines: list, count: machines.length })}</p>
+      {hint ? <div className="mt-2 grid gap-2"><TrustHint {...hint} variant="first" /></div> : askApproval && <div className="mt-2"><AskApproval ask={askApproval} /></div>}
       {/* t-5395: one button across the card, as the request cards' answers below it, not a small box beside them. */}
       <a className="kit-btn mt-2 w-full justify-center" href="#/device">{t('device-link')}</a>
     </Callout>
   );
+}
+
+/** The bar's place for the answers when the machine would refuse them: why, and the way to be trusted there. */
+function TrustFirst({ node, machine }: { node: string; machine: string }) {
+  const hint = useContext(MachineTrust)?.(node);
+  return <div className="mt-2 grid gap-2" data-trust-first="">
+    <p className="m-0">{t('phone-untrusted-machines', { machines: visible(machine || node), count: 1 })}</p>
+    {hint && <TrustHint {...hint} variant="first" />}
+    {!hint?.askApproval && <a className="kit-btn w-full justify-center" href="#/device">{t('device-link')}</a>}
+  </div>;
 }
 
 const bring = (id: string) => document.getElementById(id)?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
@@ -169,18 +191,20 @@ export const DOCK_DWELL_MS = ATTENTION_DWELL_MS;
 // its full card into view or opens the agent that asks. The bar is a surface of its own under the shared guard (its dwell restarts with
 // anything it shows, its answers are held with the window), and it answers one request at a time: while its answer goes, the next request
 // it shows waits for it. Off with its reason while the link is down; the same signing answers.
-export function NeedsDock({ dock, count, machines, stale, onResolve, onOpen }: { dock: Dock; count: number; machines: readonly MachineModel[]; stale: boolean; onResolve?: Resolve; onOpen: (id: string) => void }) {
+// `untrusted` (t-19125): the machine would refuse an answer from here, so what it needs first stands where the answers would.
+export function NeedsDock({ dock, count, machines, stale, untrusted, onResolve, onOpen }: { dock: Dock; count: number; machines: readonly MachineModel[]; stale: boolean; untrusted?: (node: string) => boolean; onResolve?: Resolve; onOpen: (id: string) => void }) {
   const x = dock.kind === 'answer' ? dock.approval : undefined;
   const id = x?.id;
   const who = dock.kind === 'answer' || dock.kind === 'review' ? (dock.agent?.name ?? approvalName(dock.approval)) : dock.kind === 'agent' ? dock.agent.name : t('pair-section', { count: dock.count });
   const where = dock.kind === 'answer' || dock.kind === 'review' ? (dock.agent?.machine || machineName(machines, dock.approval.node)) : dock.kind === 'agent' ? dock.agent.machine : '';
   const line = dock.kind === 'answer' ? askLine(dock.approval.action, dock.approval.detail) : '';
-  const guard = useAnswerGuard(id ? [id] : [], (status) => JSON.stringify([dock.kind, id ?? '', who, where, line, id ? status(id) : '']), stale);
+  const refused = !!onResolve && !!x && !!untrusted?.(x.node);
+  const guard = useAnswerGuard(id ? [id] : [], (status) => JSON.stringify([dock.kind, id ?? '', who, where, line, refused, id ? status(id) : '']), stale);
   // One at a time: set at once by the press that sent (a ref, so two presses in one batch see it), cleared when that answer settles.
   const going = useRef(false);
   const [busy, setBusy] = useState(false);
   const answer = (ok: boolean) => {
-    if (!x || !onResolve || going.current) return;
+    if (!x || !onResolve || refused || going.current) return;
     guard.answer(x.id, () => {
       going.current = true;
       setBusy(true);
@@ -216,13 +240,15 @@ export function NeedsDock({ dock, count, machines, stale, onResolve, onOpen }: {
       <div className="phone-dock__head">
         <span className="phone-dock__title">{t('attention-title')}<Pill tone="needs"><span className="sr-only">· </span>{count}</Pill></span>
         {/* The request the bar answers says who and where in its own card; anything else says it here. */}
-        {dock.kind !== 'answer' && <span className="min-w-0 flex-1 truncate text-caption text-muted">{visible(who)}{where ? ` · ${visible(where)}` : ''}</span>}
+        {dock.kind !== 'answer' && <span className="min-w-0 flex-1 truncate text-caption text-muted">{dock.kind === 'review' ? <>{visible(where)}<AskTimes approval={dock.approval} lead={where ? ' · ' : undefined} asked /></> : <>{visible(who)}{where ? ` · ${visible(where)}` : ''}</>}</span>}
       </div>
+      {/* t-19125: what it asks stands here once; the card above opens from Review and holds it whole. */}
+      {dock.kind === 'review' && <p className="m-0 font-semibold break-words" data-dock-ask="">{askTitle(dock.approval, visible(who))}</p>}
       {/* The one request component in its row density, stacked (redesign PR 13): the ask whole, then Deny and Allow, 52 px. */}
       {dock.kind === 'answer' && <ApprovalRequest density="row" stacked className="phone-dock__req" icon={ASK_ICON[askKind(dock.approval)]}
         avatar={<AgentAvatar agentId={dock.agent?.id} accent={dock.agent?.accent || 'var(--agent-slate)'} kind={kindOf({ kind: dock.agent?.kind, name: who })} size="s" />}
-        title={askTitle(dock.approval, visible(who))} where={where ? <bdi>{visible(where)}</bdi> : undefined}
-        actions={onResolve && <AnswerButtons approval={dock.approval} off={off} onDeny={() => answer(false)} onAllow={() => answer(true)} />}
+        title={askTitle(dock.approval, visible(who))} where={<span className="phone-req__where">{where && <bdi>{visible(where)}</bdi>}<AskTimes approval={dock.approval} className="phone-req__times" lead={where ? ' · ' : undefined} asked /></span>}
+        actions={onResolve && !refused && <AnswerButtons approval={dock.approval} off={off} onDeny={() => answer(false)} onAllow={() => answer(true)} />}
         foot={!onResolve
           // ADR-0106: a viewer's bar shows the request with no answers (the hub would refuse them), and says why.
           ? <p className="phone-card__why m-0" data-watching>{t('approval-watching')}</p>
@@ -231,7 +257,8 @@ export function NeedsDock({ dock, count, machines, stale, onResolve, onOpen }: {
             {sent && <p className="phone-card__why m-0">{t('approval-sent')}</p>}
           </> : undefined}>
         <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{visible(line)}</span></p>
-        {onResolve && <ApprovalTrustNotice approvalId={dock.approval.id} />}
+        {onResolve && !refused && <ApprovalTrustNotice approvalId={dock.approval.id} />}
+        {refused && <TrustFirst node={dock.approval.node} machine={where} />}
       </ApprovalRequest>}
       {dock.kind === 'review' && <Button className="phone-dock__btn" onClick={() => (dock.agent ? onOpen(dock.agent.id) : bring(`phone-ask-${dock.approval.id}`))}>{t('fleet-review')}</Button>}
       {dock.kind === 'agent' && <Button className="phone-dock__btn" onClick={() => onOpen(dock.agent.id)}>{t('action-open')}</Button>}

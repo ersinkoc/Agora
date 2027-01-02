@@ -85,8 +85,8 @@ for the kind of ask, the agent's avatar and the same order of buttons everywhere
   hidden while a Needs you list is on screen.
 - **The phone (redesign PR 13, #1048):** no longer the exception. Its list draws each plain request in the row size, stacked, with the
   whole detail; its bar draws the request it answers the same way and is a surface of its own under the same guard, and it still answers one request at a time (while its answer
-  goes, the next request it shows waits). A machine that does not trust this device is named once, at the top of the list, not on
-  every card.
+  goes, the next request it shows waits). A machine that does not trust this device is named once, at the top of the list, with the way
+  to be trusted; its requests show no Allow and no Deny until then, since the machine would refuse both.
 - **Not yet:** the phone's start and switch cards show the whole request in the card size, flat inside the phone's card, with no
   Review; and "Its helpers may ask to start helpers too" as a toggle (it stays a check). The close-agent confirmation is the kit's
   dialog look and the grant choices a segmented control (#1070).

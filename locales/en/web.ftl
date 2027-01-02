@@ -2555,6 +2555,7 @@ phone-board-removed = You took this project off your list.
 phone-answer-below = Answer with the buttons at the bottom of the screen.
 phone-ask-fold = Fold this request to one line
 phone-next = Next · { $count }
+phone-trust-first = Approve this device first. Then you can answer here.
 # The one trust notice at the top of the phone's requests (redesign PR 13), naming every machine that asks and has said it does not trust this device.
 phone-untrusted-title = This device is not trusted yet
 phone-untrusted-machines = { $count ->

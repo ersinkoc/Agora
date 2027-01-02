@@ -11,7 +11,8 @@ export interface TrustHintProps {
   binary?: string;
   fingerprint?: string;
   askApproval?: () => Promise<boolean>;
-  variant?: 'start' | 'approval';
+  // `first`: before any answer was tried, where the answers would stand (the phone).
+  variant?: 'start' | 'approval' | 'first';
   /** The window hears when the machine trusts this browser, and goes on then. */
   goesOn?: boolean;
 }
@@ -79,7 +80,7 @@ export function TrustHint({ machine, os, binary, fingerprint, askApproval, varia
       </div>
     </Callout>;
   }
-  const prefix = variant === 'approval' ? 'approval-trust-hint' : 'trust-way-command-line';
+  const prefix = variant !== 'start' ? 'approval-trust-hint' : 'trust-way-command-line';
   const detailHint = binary
     ? isBareName(binary)
       ? t(`${prefix}-file`, { machine, file: binary })
@@ -88,6 +89,23 @@ export function TrustHint({ machine, os, binary, fingerprint, askApproval, varia
   const wholePathToggle = binary && shortBinary(binary, os) !== binary && (wholePath
     ? <code className="break-all font-mono text-caption text-muted">{binary}</code>
     : <button type="button" className="self-start text-caption text-muted underline" onClick={() => setWholePath(true)}>{t('trust-show-path')}</button>);
+  if (variant === 'first') {
+    const command = <>
+      <TrustCommand command={trustCommand(binary, os)} />
+      {fingerprint && <p className="m-0 text-caption text-muted">{t('device-fingerprint')}: <code className="font-mono text-ink" data-trust-fingerprint="">{fingerprint}</code></p>}
+    </>;
+    return <>
+      {askApproval ? <AskApproval ask={askApproval} /> : command}
+      <details className="text-caption text-muted">
+        <summary className="min-h-6 cursor-pointer">{t('trust-how')}</summary>
+        <div className="mt-1 grid gap-1.5">
+          <p className="m-0">{detailHint}</p>
+          {askApproval && command}
+          {wholePathToggle}
+        </div>
+      </details>
+    </>;
+  }
   if (variant === 'approval') {
     return <>
       <p role="alert" className="m-0 text-needs-you">{t('approval-trust-short', { machine })}</p>
@@ -117,6 +135,9 @@ export function TrustHint({ machine, os, binary, fingerprint, askApproval, varia
     </div>
   </Callout>;
 }
+
+/** What a machine that is known not to trust this device needs, by its id; `undefined` for any other (trusted, or not known). */
+export const MachineTrust = createContext<((node: string) => TrustHintProps | undefined) | undefined>(undefined);
 
 const ApprovalTrustContext = createContext<ReadonlyMap<string, TrustHintProps> | undefined>(undefined);
 export const ApprovalTrustProvider = ApprovalTrustContext.Provider;

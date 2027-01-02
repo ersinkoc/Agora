@@ -460,6 +460,10 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 .phone-helpers > * { border-top: 1px solid var(--edge); }
 .phone-helpers button { min-height: 2.75rem; min-width: 2.75rem; } /* Revoke takes a finger on a touch screen */
 .phone-asks { display: grid; gap: var(--space-2); padding: var(--space-2); max-height: 50%; overflow-y: auto; flex: none; }
+/* t-19125: the request is open in the bar's stead, and has the bar's room too. */
+.phone-asks--open { max-height: 75%; }
+/* The bar says what is asked; the conversation keeps the record, without the ask a second time. */
+.phone [data-permission='pending'] code { display: none; }
 /* The folded column is one tap wide including its frame. Let its button take the two border pixels too. */
 .phone .board-lane-strip { position: relative; }
 .phone .board-lane-strip::before { content: ''; position: absolute; inset-block: 0; inset-inline: -1px; }
@@ -522,7 +526,7 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 @media (max-height: 500px) {
   .phone__top { padding-top: calc(env(safe-area-inset-top) + 2px); padding-bottom: 2px; }
   .phone__nav { flex-direction: row; gap: var(--space-2); }
-  .phone-asks { max-height: 40%; }
+  .phone-asks:not(.phone-asks--open) { max-height: 40%; }
 }
 
 /* Five minimum tap targets, four gaps and the bar's padding. Keep every place reachable at high zoom. */

@@ -167,9 +167,10 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
   // its own card, read whole).
   const [reading, setReading] = useState<ReadonlySet<string>>(() => new Set());
   const shortAsk = (x: ApprovalModel) => !x.start && !x.skip && !x.skipUnknown && !decidableInline(x) && !reading.has(x.id);
-  const asks = listed.flatMap((n): PhoneAsk[] => (n.kind === 'approval' ? [{ approval: n.approval, agent: n.agent, machine: whereOf(n.approval, n.agent), docked: false, short: shortAsk(n.approval) }] : []));
+  const asks = listed.flatMap((n): PhoneAsk[] => (n.kind === 'approval' ? [{ approval: n.approval, agent: n.agent, machine: whereOf(n.approval, n.agent), docked: false, short: shortAsk(n.approval), untrusted: !!untrusted?.(n.approval.node) }] : []));
   const byId = new Map(asks.map((a) => [a.approval.id, a]));
-  const distrusted = [...new Set(asks.filter((a) => untrusted?.(a.approval.node)).map((a) => a.machine))];
+  const refusing = asks.filter((a) => a.untrusted);
+  const distrusted = [...new Set(refusing.map((a) => a.machine))];
   const asksHere = view === 'home';
   const pairsHere = asksHere && pairing && pairs > 0;
   // Everything above the cards that can move them: the notice, the link row, requests to join, the trust callout, and the items listed
@@ -207,7 +208,7 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
       {listed.length > 0 && <section className="phone-section" aria-label={t('attention-title')} data-phone-needs>
         {/* t-4479 (the round 5 close audit, gap 5): no heading over the requests, on Home as on their own screen; the card starts the
             list, the bottom bar has the count, and "N more in Needs you" follows. The section keeps the name for a screen reader. */}
-        <TrustCallout machines={distrusted} />
+        <TrustCallout machines={distrusted} nodes={[...new Set(refusing.map((a) => a.approval.node))]} />
         <div ref={needsList} className="grid gap-2">
           {listed.map((n) => n.kind === 'approval'
             // `byId` is built from these same items, so every request listed here is in it.
