@@ -534,24 +534,36 @@ pub fn draw(f: &mut Frame<'_>, v: &ListView<'_>) {
             })
             .fold(0u16, |acc, n| acc.saturating_add(n))
     };
-    let head = vec![
-        Line::styled(t(key!("tui-theme-title"), &[]), strong),
-        Line::styled(
-            t(
-                key!("tui-theme-folder"),
-                &[("folder", Arg::Str(v.folder.to_string()))],
-            ),
-            dim,
-        ),
-    ];
+    // t-19128 N10: the title and the folder sentence broken into rows here, as they are drawn, so the height counted is the height
+    // needed (a folder path is one long word: counted by cells it took a row less than it needs at 80 columns).
+    let rows_of =
+        |text: String| crate::render::wrap_row(&text, usize::from(width), usize::from(width));
+    let mut head: Vec<Line<'_>> = rows_of(t(key!("tui-theme-title"), &[]))
+        .into_iter()
+        .map(|r| Line::styled(r, strong))
+        .collect();
+    head.extend(
+        rows_of(t(
+            key!("tui-theme-folder"),
+            &[("folder", Arg::Str(v.folder.to_string()))],
+        ))
+        .into_iter()
+        .map(|r| Line::styled(r, dim)),
+    );
     let about = details(v);
+    // t-19128 N10: the title and the folder sentence wrap (a long folder path at 80 columns was cut mid-sentence), in at most a third
+    // of the screen and never fewer than their two lines.
+    let head_h = u16::try_from(head.len().max(1))
+        .unwrap_or(u16::MAX)
+        .min((area.height / 3).max(2))
+        .min(area.height);
     // The details take at most half the screen; the list takes the rest, scrolled so the selected row stays in view.
-    let body = area.height.saturating_sub(2 + 1);
+    let body = area.height.saturating_sub(head_h + 1);
     let about_h = wrapped(&about).min(body / 2);
     let list_h = body.saturating_sub(about_h + u16::from(about_h > 0));
     Paragraph::new(head).render(
         Rect {
-            height: area.height.min(2),
+            height: head_h,
             ..area
         },
         buf,
@@ -582,7 +594,7 @@ pub fn draw(f: &mut Frame<'_>, v: &ListView<'_>) {
         .collect();
     Paragraph::new(rows).render(
         Rect {
-            y: area.y.saturating_add(2),
+            y: area.y.saturating_add(head_h),
             height: list_h,
             ..area
         },
@@ -595,7 +607,7 @@ pub fn draw(f: &mut Frame<'_>, v: &ListView<'_>) {
                 Rect {
                     y: area
                         .y
-                        .saturating_add(2)
+                        .saturating_add(head_h)
                         .saturating_add(list_h)
                         .saturating_add(1),
                     height: about_h,
@@ -850,7 +862,11 @@ mod tests {
     }
 
     fn screen(v: &ListView<'_>) -> (Vec<String>, ratatui::buffer::Buffer) {
-        let mut tui = Tui::new(TestBackend::new(110, 30)).unwrap();
+        screen_sized(v, 110, 30)
+    }
+
+    fn screen_sized(v: &ListView<'_>, w: u16, h: u16) -> (Vec<String>, ratatui::buffer::Buffer) {
+        let mut tui = Tui::new(TestBackend::new(w, h)).unwrap();
         tui.draw(|f| draw(f, v)).unwrap();
         let buf = tui.backend().buffer().clone();
         let lines = (0..buf.area.height)
@@ -861,6 +877,52 @@ mod tests {
             })
             .collect();
         (lines, buf)
+    }
+
+    /// t-19128 N10: at 80 columns a long folder path wraps the folder sentence instead of cutting it; the list still begins under it.
+    #[test]
+    fn the_folder_sentence_wraps_whole_at_80_columns() {
+        let d = std::env::temp_dir().join(format!("agora-tui-theme-wrap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let rows = entries(&d);
+        let cat = Catalog::english();
+        let t =
+            |id: &str, args: &[(&str, Arg)]| cat.render(id, args).unwrap_or_else(|| id.to_string());
+        let current = Choice::Terminal;
+        let folder = r"C:\Users\someone\AppData\Local\Temp\agt-OIriqL\h\themes";
+        let view = ListView {
+            entries: &rows,
+            selected: 0,
+            current: &current,
+            folder,
+            notice: "",
+            banner: "",
+            colors: ColorMode::Full,
+            t: &t,
+        };
+        // That folder, and folders of every length up to one that fills a row (a path is one long word): the sentence is whole
+        // (its rows joined, spaces aside) and the list begins under it.
+        let longer: Vec<String> = [62usize, 63, 70, 78]
+            .iter()
+            .map(|n| format!("C:\\{}", "f".repeat(n - 3)))
+            .collect();
+        for folder in std::iter::once(folder).chain(longer.iter().map(String::as_str)) {
+            let view = ListView { folder, ..view };
+            let (lines, _) = screen_sized(&view, 80, 24);
+            let head: String = lines[1..6].iter().map(|l| l.replace(' ', "")).collect();
+            let want = format!(
+                "Theme files go in {folder}. A theme file in use is read again when it changes."
+            )
+            .replace(' ', "");
+            assert!(head.contains(&want), "{}: {lines:#?}", folder.len());
+            assert!(
+                lines.iter().any(|l| l.contains("Dark")),
+                "{}: {lines:#?}",
+                folder.len()
+            );
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

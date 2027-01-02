@@ -1571,14 +1571,31 @@ fn chat_parts(
             } else {
                 ("  ".to_string(), 2)
             };
-            let first = cols.saturating_sub(prefix_width + 1).max(10);
             let rest = cols.saturating_sub(3).max(10);
-            let pieces = wrap_row(row, first, rest);
-            if pieces.is_empty() {
+            // t-19128 N9: the first line holds only what fits after the speaker. When even its first word does not (a long name
+            // in a narrow pane), the speaker stands alone and the text begins on the next line; before, at least 10 columns were
+            // taken there, and the end of the line fell off the pane ("reddedild").
+            let room = if i == 0 {
+                cols.saturating_sub(prefix_width + 1)
+            } else {
+                rest
+            };
+            let first_word = row.split(' ').next().unwrap_or("").chars().count();
+            // Alone only where it helps: a first word that fits on a whole line, or a first line too short to hold anything. A row
+            // with no spaces (Chinese, Japanese, a long address) is broken anyway, so it starts after the speaker as before.
+            let alone = i == 0
+                && !row.is_empty()
+                && (room == 0 || (first_word > room && (first_word <= rest || room < 10)));
+            let pieces = wrap_row(row, if alone { rest } else { room.max(1) }, rest);
+            if pieces.is_empty() || alone {
                 lines.push(prefix.trim_end().to_string());
             }
             for (j, piece) in pieces.into_iter().enumerate() {
-                let head = if j == 0 { prefix.as_str() } else { "  " };
+                let head = if j == 0 && !alone {
+                    prefix.as_str()
+                } else {
+                    "  "
+                };
                 lines.push(format!("{head}{piece}"));
             }
         }
@@ -2297,6 +2314,60 @@ mod tests {
             Some("tui-chat-watching[]")
         );
         assert!(viewer.iter().any(|l| l.contains("done")));
+    }
+
+    /// t-19128 N9: after a long speaker name in a narrow pane, no line runs past the pane and no word loses its end: a first word
+    /// that does not fit after the name goes to the next line.
+    #[test]
+    fn a_long_speaker_in_a_narrow_pane_never_cuts_a_word() {
+        let entries = vec![ChatEntry {
+            role: ChatRole::Agent as i32,
+            kind: ChatKind::Text as i32,
+            text: "reddedildi ve bitti".into(),
+            ..Default::default()
+        }];
+        // The test's speaker reads "tui-chat-agent[agent=a]" (23 columns).
+        for cols in [25usize, 31, 33, 40, 80] {
+            let lines = render_chat(&entries, "a", "", (cols, 24), false, &t, false);
+            let said: Vec<&String> = lines
+                .iter()
+                .take_while(|l| !l.starts_with("tui-chat-hint"))
+                .collect();
+            assert!(
+                said.iter().all(|l| l.chars().count() < cols),
+                "{cols}: {said:#?}"
+            );
+            let words: Vec<&str> = said
+                .iter()
+                .flat_map(|l| {
+                    l.trim_start_matches("tui-chat-agent[agent=a]:")
+                        .split_whitespace()
+                })
+                .collect();
+            assert_eq!(words, ["reddedildi", "ve", "bitti"], "{cols}: {said:#?}");
+        }
+        // A row with no space that fits on no line starts after the speaker: it is broken wherever it begins.
+        let long = "x".repeat(200);
+        let entries = vec![ChatEntry {
+            role: ChatRole::Agent as i32,
+            kind: ChatKind::Text as i32,
+            text: long.clone(),
+            ..Default::default()
+        }];
+        let lines = render_chat(&entries, "a", "", (80, 24), false, &t, false);
+        assert!(
+            lines[0].starts_with("tui-chat-agent[agent=a]: x"),
+            "{lines:#?}"
+        );
+        let said: String = lines
+            .iter()
+            .take_while(|l| !l.starts_with("tui-chat-hint"))
+            .map(|l| {
+                l.trim_start_matches("tui-chat-agent[agent=a]: ")
+                    .trim_start()
+            })
+            .collect();
+        assert_eq!(said, long);
     }
 
     /// t-584 (C5): in a short, narrow pane the conversation is never more lines than `rows`: the hint goes first, then the oldest of
