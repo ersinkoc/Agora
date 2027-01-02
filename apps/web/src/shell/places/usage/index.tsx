@@ -3,13 +3,13 @@
 // each agent started; no money. The word is "plan", never "route".
 import { SideHead } from '../../sideHead';
 import { useScrollFocus } from '../../../components/useScrollFocus';
-import { useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import { t } from '../../../i18n';
 import { Icon } from '../../../components/Icon';
 import * as Dialog from '../../../components/kit/Dialog';
 import { ResetTimeline, firstReset } from '../../../components/ResetTimeline';
 import { Button, AgentAvatar, EmptyState, FilterField, ListRow, Pill, Tag, Tile } from '../../../components/kit';
-import { QuotaPlanCard, useAccountPlans, useQuota, useQuotaGroupWords } from '../../../components/Quota';
+import { GuestContext, QuotaPlanCard, useAccountPlans, useQuota, useQuotaGroupWords } from '../../../components/Quota';
 import { shortCount } from '../../../components/sessionChoice';
 import { visible } from '../../../net/hidden';
 import { quotaView, untilText, resetShortText, resetsText, toolName, windowLabel, WARN_PERCENT, type QuotaBar } from '../../../net/quota';
@@ -203,6 +203,7 @@ function UsageSummary({ cards, projects, now }: Pick<ReturnType<typeof useUsage>
 function AllPlans({ cards, unknown, projects, v, now, chosen, at = 'page' }: ReturnType<typeof useUsage> & { chosen?: string; at?: AllPlansAt }) {
   const most = Math.max(1, ...projects.map((p) => p.tokens));
   const fullest = fullestContext(v);
+  const guest = useContext(GuestContext);
   const focus = useScrollFocus<HTMLDivElement>(at === 'page');
   return <div {...focus} role={focus.tabIndex === 0 ? 'region' : undefined}
     aria-label={focus.tabIndex === 0 ? t('shell-usage-all') : undefined}
@@ -211,7 +212,7 @@ function AllPlans({ cards, unknown, projects, v, now, chosen, at = 'page' }: Ret
     {(at === 'page' || at === 'phone') && (cards.length > 0 || unknown.length > 0) &&
       <ResetTimeline cards={cards} unknown={unknown} now={now} />}
     <UsageSummary cards={cards} projects={projects} now={now} />
-    {cards.length === 0 ? <EmptyState icon="gauge" title={t('shell-usage-no-plans')} line={t('usage-limits-empty')} /> : (
+    {cards.length === 0 ? <EmptyState icon="gauge" title={t(guest ? 'usage-limits-title' : 'shell-usage-no-plans')} line={t(guest ? 'quota-guest' : 'usage-limits-empty')} /> : (
       // Under a group head as Home's state groups are: the name and how many (ADR-0024 Amendment B S5).
       <section className="fleet-home-group" aria-label={t('shell-usage-plans')}>
         <h3 className={`fleet-home-group__title${at === 'page' ? ' sr-only' : ''}`}>{t('shell-usage-plans')}<span className="fleet-home-group__count">{cards.length}</span></h3>

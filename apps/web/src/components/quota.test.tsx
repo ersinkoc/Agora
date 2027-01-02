@@ -4,9 +4,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { QuotaBar, QuotaObs } from '../net/quota';
-import { AgentQuotaDetails, LimitChip, QuotaProvider, QuotaSection, StartLimitHint } from './Quota';
+import { AgentQuotaDetails, GuestContext, LimitChip, QuotaProvider, QuotaSection, StartLimitHint } from './Quota';
 import { QuotaRings } from './QuotaRings';
-import { SideUsage } from '../shell/places/usage';
+import { PhoneUsage, SideUsage } from '../shell/places/usage';
 
 const agent = (over: Partial<AgentTileModel>): AgentTileModel => ({ id: 'n1/a', name: 'codex · amber', kind: 'codex', accent: '#fff', machine: 'Laptop', machineId: 'n1', workspace: '/w', project: 'w', state: 'idle', preview: '', ...over });
 const MIN = 60_000;
@@ -181,5 +181,25 @@ describe('plan limits in the window', () => {
     expect(draw([], <QuotaSection fleet={[agent({ kind: 'claude' })]} />)).toContain('Bu araçtan limit bilgisi yok');
     expect(html).toContain('Limit %82');
     setLanguage('en');
+  });
+});
+
+// t-19506: the hub never sends plan limits to a person who is not the owner (ADR-0091), so nothing tells them they will come.
+describe('plan limits for a person who is not the owner', () => {
+  beforeEach(() => setLanguage('en'));
+  const asGuest = (guest: boolean, node: ReactNode) => draw([], <GuestContext.Provider value={guest}>{node}</GuestContext.Provider>);
+  const GUEST = 'Only the owner of this Agora sees plan limits here.';
+  it('says so on the agent, in the side panel and on Usage, and the owner still reads that they come', () => {
+    for (const node of [<AgentQuotaDetails agent={agent({})} />, <QuotaSection fleet={[]} />, <PhoneUsage fleet={[]} machines={[]} />]) {
+      expect(asGuest(true, node)).toContain(GUEST);
+      expect(asGuest(true, node)).not.toContain('when the agent reports them');
+      expect(asGuest(false, node)).not.toContain(GUEST);
+    }
+    expect(asGuest(false, <QuotaSection fleet={[]} />)).toContain('Plan limits appear here');
+    expect(asGuest(false, <AgentQuotaDetails agent={agent({})} />)).toContain('No reading yet');
+  });
+  it('says it in Turkish', () => {
+    setLanguage('tr');
+    expect(asGuest(true, <PhoneUsage fleet={[]} machines={[]} />)).toContain('Plan limitlerini burada yalnızca bu Agora’nın sahibi görür.');
   });
 });

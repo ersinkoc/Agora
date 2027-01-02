@@ -170,7 +170,7 @@ function Editor({ draft, scope, current, editing, known, suggested, onSave, onCa
 
 // Settings → Helper (ADR-0096): the ready agents this browser knows. The bundled one is read only (it can be copied); the person's own can
 // be added, changed and removed, and one is the default that "Start Helper" and "Give to an agent" use. Kept in this browser only.
-export function ReadyAgentSettings({ machines = [], loadKinds }: { machines?: readonly MachineModel[]; loadKinds?: (node: string) => Promise<KindChoice[]> }) {
+export function ReadyAgentSettings({ machines = [], loadKinds, watching }: { machines?: readonly MachineModel[]; loadKinds?: (node: string) => Promise<KindChoice[]>; watching?: boolean }) {
   const state = useSyncExternalStore(presetStore.subscribe, presetStore.state, presetStore.state);
   const known = useKnownKinds(machines, loadKinds);
   const [editing, setEditing] = useState<{ draft: Draft; before?: ReadyPreset; copyOf?: string } | undefined>();
@@ -183,7 +183,7 @@ export function ReadyAgentSettings({ machines = [], loadKinds }: { machines?: re
   const suggested = state.presets.find((p) => p.bundled)?.kinds ?? [];
   return (
     <SettingsCard id="helper" icon="plus" title={t('ready-settings-title')} description={t('ready-settings-desc')}
-      end={own < MAX_PRESETS && !editing ? <Button onClick={() => add()}><Icon name="plus" className="size-3.5" />{t('ready-add')}</Button> : undefined}>
+      end={!watching && own < MAX_PRESETS && !editing ? <Button onClick={() => add()}><Icon name="plus" className="size-3.5" />{t('ready-add')}</Button> : undefined}>
       <ul className="set-list" data-ready-list="">
         {state.presets.map((p) => (
           <li key={p.id} className="set-item" data-ready-preset={p.id}>
@@ -195,7 +195,7 @@ export function ReadyAgentSettings({ machines = [], loadKinds }: { machines?: re
                 {p.settings.length > 0 && <span className="wrap-anywhere" dir="ltr">{p.settings.map(([k, v]) => `${k}: ${v}`).join(', ')}</span>}
               </span>
             </span>
-            <span className="set-item__end">
+            {!watching && <span className="set-item__end">
               {state.defaultId === p.id ? <Pill tone="finished" icon={<Icon name="check" className="size-3" />}>{t('ready-default')}</Pill>
                 : <Button size="sm" onClick={() => save({ ...state, defaultId: p.id })}>{t('ready-make-default')}</Button>}
               {p.bundled
@@ -204,12 +204,14 @@ export function ReadyAgentSettings({ machines = [], loadKinds }: { machines?: re
                   <Button variant="ghost" size="sm" aria-label={t('ready-edit-named', { name: readyName(p) })} onClick={() => setEditing({ draft: draftOf(p), before: p })}><Icon name="pencil" className="size-3.5" />{t('ready-edit')}</Button>
                   <Button variant="danger-ghost" size="sm" aria-label={t('ready-remove-named', { name: readyName(p) })} onClick={() => save({ presets: state.presets.filter((x) => x.id !== p.id), defaultId: state.defaultId === p.id ? state.presets[0]?.id ?? '' : state.defaultId })}><Icon name="trash" className="size-3.5" />{t('ready-remove')}</Button>
                 </>}
-            </span>
+            </span>}
           </li>
         ))}
       </ul>
-      {state.presets.length === 0 && <SettingsBlock><p className="muted m-0">{t('ready-none-yet')}</p></SettingsBlock>}
-      {editing && <Editor key={editing.draft.id} draft={editing.draft} current={current} editing={!!editing.before}
+      {/* t-19506: a viewer starts no agent, so a helper is only read here. */}
+      {watching && <SettingsBlock><p className="muted m-0" data-ready-watching="">{t('ready-watching')}</p></SettingsBlock>}
+      {state.presets.length === 0 && !watching && <SettingsBlock><p className="muted m-0">{t('ready-none-yet')}</p></SettingsBlock>}
+      {editing && !watching && <Editor key={editing.draft.id} draft={editing.draft} current={current} editing={!!editing.before}
         scope={JSON.stringify(['helper-message', editing.before?.id, editing.copyOf])} known={known} suggested={suggested} onCancel={() => setEditing(undefined)} onSave={(d) => {
         const preset = presetOf(d, current);
         const at = state.presets.findIndex((p) => p.id === preset.id);

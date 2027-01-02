@@ -259,10 +259,14 @@ export function ConversationLine({ agent, now }: { agent: AgentTileModel; now: n
     <span className="text-muted tabular-nums">{parts.map((part, i) => <Fragment key={i}>{i > 0 && ' · '}{part.high ? <span className="text-risk" data-context-high="">{part.text}</span> : part.text}</Fragment>)}</span></p>;
 }
 
+/** t-19506: a person who is not the owner; the hub never sends them plan limits (ADR-0091), so no page says they will come. */
+export const GuestContext = createContext(false);
+
 export function AgentQuotaDetails({ agent }: { agent: AgentTileModel }) {
+  const guest = useContext(GuestContext);
   const { windows, now, machines, node } = useAgentWindows(agent);
   const others = windows.filter((b) => !RING_WINDOWS.some((window) => window === b.window));
-  const none = <p className="m-0 text-xs text-muted">{t('quota-no-reading')}</p>;
+  const none = <p className="m-0 text-xs text-muted">{t(guest ? 'quota-guest' : 'quota-no-reading')}</p>;
   if (windows.length === 0) return conversationParts(agent, now).length === 0 ? none : <div className="grid gap-3"><ConversationLine agent={agent} now={now} />{none}</div>;
   return <div className="grid gap-3">
     <ConversationLine agent={agent} now={now} />
@@ -375,10 +379,11 @@ export function QuotaSection({ fleet, machines: known = NO_MACHINES, hideEmpty }
   const view = useMemo(() => quotaView(obs, fleet, machines, now), [obs, fleet, machines, now]);
   const plans = useAccountPlans(view, words, fleet, known, now);
   const empty = plans.length === 0 && view.unknown.length === 0;
+  const guest = useContext(GuestContext);
   if (empty && hideEmpty) return null;
   return <section className="grid gap-2" aria-label={t('usage-limits-title')}>
     <h3 className="panel-section-title">{t('usage-limits-title')}</h3>
-    {empty && <p className="muted m-0 rounded-m border border-dashed border-line px-3 py-2">{t('usage-limits-empty')}</p>}
+    {empty && <p className="muted m-0 rounded-m border border-dashed border-line px-3 py-2">{t(guest ? 'quota-guest' : 'usage-limits-empty')}</p>}
     {plans.map((plan) => <QuotaPlanCard key={plan.key} plan={plan} now={now} />)}
     {view.unknown.length > 0 && <p className="m-0 text-xs text-muted" data-state="unknown">{t('quota-unknown-line', { kinds: view.unknown.map(toolName).join(', ') })}</p>}
   </section>;

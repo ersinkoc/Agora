@@ -28,7 +28,7 @@ import { useAgentNamesVersion, withOwnNames } from './net/agentNames';
 import { DemoNavigation, useDemoNavigation } from './demoNavigation';
 import { demoData, loadedDemo, useDemo } from './demoData';
 import { DEMO_KINDS, demoFilesOf, demoInspect, demoListOn, demoLoadDiff, demoSessionsOf, demoStartMachines, demoStartProjects } from './demoWindow';
-import { QuotaProvider } from './components/Quota';
+import { GuestContext, QuotaProvider } from './components/Quota';
 import { DefaultLoginAccess, type LoginMachine } from './components/DefaultLogins';
 import { chooseLanguage, getLanguage, subscribeLanguage, t } from './i18n';
 import { nextNeedingMe, type AgentTileModel, type ResumeAction } from './model';
@@ -2064,6 +2064,7 @@ export function App() {
   // Settings' data, for its page (#/device) and for the shell's Settings place, which draws one section at a time (t-3703).
   const deviceProps: Omit<ComponentProps<typeof DevicePage>, 'only'> = {
     hubOwner: !!hub && role === 'owner',
+    watching: !changes,
     device: storedDevice,
     onTheme: editTheme,
     onAddPasskey: hub && passkeysSupported() ? (password) => addPasskey(hub.token, undefined, password) : undefined,
@@ -2215,6 +2216,7 @@ export function App() {
     <GiveContext.Provider value={giveApi}>
     <OpenCardDesigns.Provider value={openCardDesigns}>
     <InitialConnection.Provider value={initialConnection}>
+    <GuestContext.Provider value={pairing.owner === 'no'}>
     <WindowCutOff.Provider value={!!hub && link !== 'live'}>
     <CardBoards.Provider value={boardList}><CardSessionSource.Provider value={loadAgentSessions}>
     <TeamContext.Provider value={teamOverLink}><LeaderMenu boards={boardList}><FlowContext.Provider value={flowSource}>
@@ -2321,6 +2323,7 @@ export function App() {
     </FlowContext.Provider></LeaderMenu></TeamContext.Provider>
     </CardSessionSource.Provider></CardBoards.Provider>
     </WindowCutOff.Provider>
+    </GuestContext.Provider>
     </InitialConnection.Provider>
     </OpenCardDesigns.Provider>
     </GiveContext.Provider>

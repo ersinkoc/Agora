@@ -3840,6 +3840,7 @@ quota-window-minutes = { $minutes ->
    *[other] { $minutes } minutes
 }
 quota-no-reading = No reading yet
+quota-guest = Only the owner of this Agora sees plan limits here.
 quota-agent-shared = Shared plan reading for this tool on { $machine }.
 quota-used-up-percent = Used up · { $percent }%
 quota-details-close = Close
@@ -4596,6 +4597,7 @@ ready-edit-named = Edit { $name }
 ready-remove = Remove
 ready-remove-named = Remove { $name }
 ready-none-yet = Nothing here yet. Add one.
+ready-watching = You can read the helpers. Only members and the owner of this Agora can start agents.
 ready-not-kept = This browser could not keep the change; it holds until you close the window.
 ready-folder-project = Project folder
 ready-folder-workspace = Separate workspace

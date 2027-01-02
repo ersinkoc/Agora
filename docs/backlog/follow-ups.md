@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A device the machine limits to one project cannot be walked in a browser** (t-19506, agent-169, 2027-01-02). The two-guest walks
+  (t-19136) covered a member and a viewer only. A limited device needs a second device of the owner that the machine trusts for some
+  projects alone (a grant with directory or project limits, `Grants::directory_action`). No command and no step of the browser harness
+  writes such a grant today, so a walk first needs one: `agora node trust` with a project limit, or a fixture grant file.
+
 - **A late part of the window can come without its styles** (t-19463, by reading, 2027-01-02). While the page seems to be leaving,
   `net/preloadError.ts` takes a refused stylesheet quietly and Vite goes on to the script. A `mailto:` link, a download address or a stopped
   load also begin to leave, and the page stays: a part opened then is drawn unstyled until the window is loaded anew.

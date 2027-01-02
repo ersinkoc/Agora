@@ -212,6 +212,23 @@ describe('Settings → Helper', () => {
     expect(button('Copy', row)).toBeDefined();
   });
 
+  // t-19506: a viewer starts no agent, so the helpers are only read, with one line that says why.
+  it('offers a viewer nothing to add, copy or choose, and says why', () => {
+    render(<ReadyAgentSettings watching />);
+    const row = section().querySelector('[data-ready-preset="helper"]')!;
+    expect(row.textContent).toContain('Helper');
+    expect(section().querySelectorAll('button')).toHaveLength(0);
+    expect(section().querySelector('[data-ready-watching]')?.textContent).toBe('You can read the helpers. Only members and the owner of this Agora can start agents.');
+  });
+
+  it('closes an open form when the window becomes a viewer\'s', () => {
+    render(<ReadyAgentSettings />);
+    act(() => button('Copy', section())!.click());
+    expect(button('Save', section())).toBeDefined();
+    render(<ReadyAgentSettings watching />);
+    expect(button('Save', section())).toBeUndefined();
+  });
+
   it('adds one of the person\'s own from the kinds the machines list, uses it for Helper, and removes it', async () => {
     const loadKinds = vi.fn(async () => KINDS);
     render(<ReadyAgentSettings machines={machines} loadKinds={loadKinds} />);
