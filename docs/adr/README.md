@@ -233,3 +233,4 @@ Date: YYYY-MM-DD
 | 0215 | The window names an older agent description and sets it aside | Proposed |
 | 0216 | What a person is not told today for want of a field | Proposed |
 | 0217 | Agents in one folder hear of each other's file changes | Proposed |
+| 0218 | A side note between agents: one short line that arrives inside the other's turn | Proposed |
