@@ -41,6 +41,8 @@ fn failed(say: &Say, e: &AccountError) -> ExitCode {
         AccountError::NotFound => key!("cli-account-not-found"),
         AccountError::TooMany => key!("cli-account-too-many"),
         AccountError::InUse => key!("cli-account-in-use"),
+        AccountError::Held => key!("cli-account-held"),
+        AccountError::Left => key!("cli-account-left"),
         AccountError::Io(_) => key!("cli-account-failed"),
     };
     say.err(id, &[]);

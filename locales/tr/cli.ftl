@@ -504,6 +504,7 @@ doctor-board-rows-aside = Bu makinenin kendi görev listesindeki { $detail ->
        *[other] { $detail } kart
     } okunamadığı için { $path } dosyasına ayrıldı. Listenin geri kalanı kullanılabilir. Yerel hizmet bu dosyayı silmez. İçeriğini inceleyip dosyayı elle silin.
 doctor-board-rows-aside-unreadable = Bu makinenin kendi görev listesinden ayrılan kartların bulunduğu { $detail } dosyası okunamıyor. Yerel hizmet dosyayı silmez. Dosya yeniden okunabilir hale gelene kadar okunamayan bir kart listenin açılmasını engeller. Görevler reddedilir, kayıtlar korunur.
+doctor-accounts-left = { $detail } klasörü bir ajan hesabının klasörüne benziyor, ama bu makinedeki hiçbir hesap onu kullanmıyor. İçinde hâlâ bir oturum olabilir. Yerel hizmet onu silmez ya da silemedi: içeriğine bakıp elle silin.
 doctor-board-team-aside = Bu makinenin görev listesinde, { $detail } ekibindeki { $member } artık rolsüz: bu sürüm onun `{ $field }` alanını okuyamıyor. Listenin geri kalanı kullanılabilir. Listenin önceki hali { $path } dosyasında duruyor. { $member } için pencereden yeniden rol verin, sonra bu iletinin bitmesi için { $list } dosyasını silin.
 doctor-board-team-part-aside = Bu makinenin görev listesinde { $detail } ekibinin bir bölümü ayrıldı: bu sürüm onun `{ $field }` alanını okuyamıyor. Listenin geri kalanı kullanılabilir. Listenin önceki hali { $path } dosyasında duruyor. Gerekiyorsa o bölümü pencereden yeniden ayarlayın, sonra bu iletinin bitmesi için { $list } dosyasını silin.
 doctor-board-team-aside-unreadable = Bu makinenin görev listesinden ayrılan ekip bölümlerini sayan { $detail } dosyası okunamıyor. Yerel hizmet dosyayı silmez. Dosya yeniden okunabilir hale gelene kadar okunamayan başka bir ekip bölümü listenin açılmasını engeller.
@@ -1658,6 +1659,8 @@ cli-account-not-found = Burada böyle bir hesap yok (ya da o tür için değil).
 cli-account-too-many = Bu makinede zaten 64 hesap var. Önce birini silin.
 cli-account-in-use = Bu ajan türü başlatıldığında bu hesap kullanılıyor. Önce başka birini ya da hiçbirini seçin (agora wing account use TÜR default), sonra silin.
 cli-account-failed = Hesaplar burada okunamadı ya da yazılamadı. Yerel hizmetin veri klasörünün size ait ve yazılabilir olduğunu denetleyin.
+cli-account-held = O hesabın klasörü kullanılıyor ya da burada değiştirilemiyor, bu yüzden hiçbir şey silinmedi. İçindeki bir dosyayı açık tutan programları kapatıp yeniden deneyin.
+cli-account-left = Hesap silindi, ancak bazı dosyaları silinemedi. Yerel hizmet her başladığında yeniden dener; klasör durduğu sürece agora doctor onu gösterir.
 cli-account-no-isolation = { $kind } bu makinede bir hesabın ayarlarını ayrı tutamıyor (tanımı bir klasör değişkeni belirtmiyor), bu yüzden onun için hesap oluşturulamaz ve kullanılamaz.
 cli-account-missing = { $id } hesabının klasörü yok. Hesabı silin ya da yeni bir tane oluşturun.
 cli-account-no-login = { $kind } tanımında bir giriş komutu yok. Ajanı bu hesapla başlatın ve orada giriş yapın.

@@ -6,7 +6,11 @@
 > `agent.account_unavailable` (`no_isolation`, `missing`, `confined`, `unreadable`) instead of any fallback, on every start, restart and
 > resume. `status` runs the kind's `status` program for at most 15 s (no output kept); removal refuses while the account is chosen or an
 > agent of its kind runs or waits to be resumed (or the node cannot be asked); `<data>/accounts/audit.log` records each action by id and
-> kind. Not yet: a confined agent with an account (refused), the choice per launch from a window (a schema step), and cached status.
+> kind. A removal renames the account's folder to `removing-<id>` beside its place, then writes the index, then deletes the files: a
+> folder that cannot be renamed (on Windows also while a program has a file in it open) leaves everything as it was, and the node's start
+> ends or undoes what a stop left. A folder no account names goes at a start only when `audit.log` says the account was removed; `agora
+> doctor` names any other. That start deletes such files before it takes its agents up again, once per folder. Not yet: a confined agent
+> with an account (refused), the choice per launch from a window (a schema step), and cached status.
 > Shipped kinds with `config_dir_env` (t-6641): claude-code (`CLAUDE_CONFIG_DIR`) and codex (`CODEX_HOME`), each checked offline on a
 > real release (an empty folder reads as not signed in, the default login untouched); a person's check with two real accounts each is
 > still open. Their session and usage globs start at `{config_dir}` (engine 43), so a run in an account is read in that account's

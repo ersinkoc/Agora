@@ -1610,6 +1610,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("board-rows-aside", _) => key!("doctor-board-rows-aside"),
         ("board-rows-aside-unreadable", _) => key!("doctor-board-rows-aside-unreadable"),
         ("board-rows-aside-near-full", _) => key!("doctor-board-rows-aside-near-full"),
+        ("accounts-left", _) => key!("doctor-accounts-left"),
         ("board-team-aside", _) => key!("doctor-board-team-aside"),
         ("board-team-part-aside", _) => key!("doctor-board-team-part-aside"),
         ("board-team-aside-unreadable", _) => key!("doctor-board-team-aside-unreadable"),

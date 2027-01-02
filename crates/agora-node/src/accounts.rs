@@ -39,6 +39,10 @@ pub enum AccountError {
     TooMany,
     /// The account is the one its kind launches with: pick another (or none) first.
     InUse,
+    /// The account's folder could not be moved aside (on Windows also while a program has anything in it open): nothing was changed.
+    Held,
+    /// The account is removed, but some of its files could not be: they are aside ([`REMOVING`]) and go at a later start of the node.
+    Left,
     /// The index or a folder could not be read or written.
     Io(io::ErrorKind),
 }
@@ -71,6 +75,14 @@ struct Index {
     strict: Vec<(String, String)>,
 }
 
+/// A folder in one of the accounts' places that has an account's name.
+struct Found {
+    path: PathBuf,
+    id: String,
+    /// Under [`REMOVING`], not its own name.
+    aside: bool,
+}
+
 /// The confined levels a `strict` line may name.
 fn strict_ok(level: &str) -> bool {
     matches!(level, "worktree" | "worktree-offline")
@@ -83,6 +95,10 @@ const MOVING: &str = "moving";
 const COPYING: &str = "copying";
 /// In the journal: the copy at the new place is whole and the account's; the old folder is being removed.
 const COPIED: &str = "copied";
+/// The name a removed account's folder has until its files are gone, beside its place: `removing-<id>`. The folder gets it in one step,
+/// before the index forgets the account, so no account is half removed while it is listed, and none that is not leaves its login under a
+/// name nobody looks for.
+const REMOVING: &str = "removing-";
 /// The name of the mark that says the folders live beside the data folder (`<data>/accounts/beside`, empty).
 const BESIDE: &str = "beside";
 
@@ -346,30 +362,166 @@ impl AccountStore {
     }
 
     /// Removes account `id` and its folder. Refused while it is the one its kind launches with: running agents may use it, and a
-    /// launch must never find it gone and fall back.
+    /// launch must never find it gone and fall back. In this order (t-19520): the folder is renamed aside ([`REMOVING`]), the index
+    /// forgets the account, the files go. A folder that cannot be renamed leaves everything as it was ([`AccountError::Held`]); what a
+    /// stop between two steps leaves is put back or ended by [`Self::finish_removals`].
     pub fn remove(&self, id: &str) -> Result<Account, AccountError> {
         let mut ix = self.read()?;
         let Some(at) = ix.accounts.iter().position(|a| a.id == id) else {
             return Err(AccountError::NotFound);
         };
-        if ix.chosen.iter().any(|(_, c)| c == id) {
-            self.audit("remove", id, &ix.accounts[at].kind, "refused");
-            return Err(AccountError::InUse);
-        }
         let account = ix.accounts.remove(at);
+        let refuse = |e| {
+            self.audit("remove", &account.id, &account.kind, "refused");
+            Err(e)
+        };
+        if ix.chosen.iter().any(|(_, c)| c == id) {
+            return refuse(AccountError::InUse);
+        }
         ix.strict.retain(|(i, _)| i != id);
-        self.write(&ix)?;
-        self.audit("remove", &account.id, &account.kind, "done");
         // The id is checked (`id_ok` on every listed one), so these are exactly the account's own folders (old and new place).
-        for dir in std::iter::once(self.old_dir(&account.id)).chain(self.new_dir(&account.id)) {
-            match std::fs::remove_dir_all(dir) {
-                Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.into()),
+        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let back = |moved: &[(PathBuf, PathBuf)]| {
+            for (dir, aside) in moved {
+                if let Err(e) = rename_free(aside, dir) {
+                    crate::log_line!(
+                        "accounts: the folder of {id} stays aside until the next start: {e}"
+                    );
+                }
+            }
+        };
+        for dir in self.places() {
+            let (dir, aside) = (dir.join(id), dir.join(format!("{REMOVING}{id}")));
+            match is_there(&dir).and_then(|there| match there {
+                true => rename_free(&dir, &aside).map(|()| true),
+                false => Ok(false),
+            }) {
+                Ok(true) => moved.push((dir, aside)),
+                Ok(false) => {}
+                Err(e) => {
+                    crate::log_line!("accounts: the folder of {id} cannot be moved aside: {e}");
+                    back(&moved);
+                    return refuse(AccountError::Held);
+                }
             }
         }
+        if let Err(e) = self.write(&ix) {
+            back(&moved);
+            return refuse(e);
+        }
+        self.audit("remove", &account.id, &account.kind, "done");
         let _ = std::fs::remove_file(self.journal(&account.id));
+        if !self.files_go(id) {
+            return Err(AccountError::Left);
+        }
         Ok(account)
+    }
+
+    /// The last step of a removal: the folders of `id`, which the index no longer names, go from every place; whether all did. One under
+    /// its own name again (a node that started between the steps gave it back, [`Self::finish_removals`]) is taken aside once more first,
+    /// so a login that stays is never said to be gone.
+    fn files_go(&self, id: &str) -> bool {
+        let mut all = true;
+        for dir in self.places() {
+            let (own, aside) = (dir.join(id), dir.join(format!("{REMOVING}{id}")));
+            if !matches!(is_there(&own), Ok(false)) {
+                all &= rename_free(&own, &aside).is_ok();
+            }
+            all &= gone(&aside);
+        }
+        all
+    }
+
+    /// The folders accounts' own folders lie in: inside the data, and beside it when the node has a home.
+    fn places(&self) -> Vec<PathBuf> {
+        std::iter::once(self.dir.clone())
+            .chain(self.homes.clone())
+            .collect()
+    }
+
+    /// The index as it is written, and every folder in the accounts' places with an account's name. Nothing when there is no index or it
+    /// cannot be read: then no folder is known to be nobody's. A line the index has but this node does not understand still names its id.
+    fn folders_here(&self) -> Option<(String, Vec<Found>)> {
+        let index = crate::if_there::text(&self.index_path()).ok()??;
+        let mut found = Vec::new();
+        for place in self.places() {
+            for e in std::fs::read_dir(&place).into_iter().flatten().flatten() {
+                let name = e.file_name();
+                let Some(name) = name.to_str() else {
+                    continue;
+                };
+                let (id, aside) = match name.strip_prefix(REMOVING) {
+                    Some(id) => (id, true),
+                    None => (name, false),
+                };
+                // A link is no folder here.
+                if id_ok(id) && e.file_type().is_ok_and(|t| t.is_dir()) {
+                    found.push(Found {
+                        path: e.path(),
+                        id: id.to_string(),
+                        aside,
+                    });
+                }
+            }
+        }
+        Some((index, found))
+    }
+
+    /// Whether the node's own record says it removed account `id` (ids are random and never given twice).
+    fn said_removed(&self, id: &str) -> bool {
+        crate::if_there::text(&self.dir.join("audit.log")).is_ok_and(|t| {
+            t.unwrap_or_default().lines().any(|l| {
+                let w: Vec<&str> = l.split(' ').collect();
+                matches!(w[..], [_, "remove", i, _, "done"] if i == id)
+            })
+        })
+    }
+
+    /// At the node's start, before [`Self::migrate`]: ends what a removal left (t-19520). A folder aside whose account the index still
+    /// names gets its name back (a stop before the index was written: nothing was removed); one whose account it does not name goes. A
+    /// folder under its own name that the index does not name goes only when the node's record says it removed that account (nodes before
+    /// this one forgot the account first, and a file held open then kept its login here). Any other stays ([`Self::nobodys`] names it).
+    pub fn finish_removals(&self) {
+        let Some((index, found)) = self.folders_here() else {
+            return;
+        };
+        for Found { path, id, aside } in found {
+            let named = index.contains(&id);
+            let own = path.with_file_name(&id);
+            if named && aside {
+                match rename_free(&path, &own) {
+                    Ok(()) => {
+                        crate::log_line!("accounts: {id} was not removed; its folder is back")
+                    }
+                    Err(e) => crate::log_line!("accounts: the folder of {id} stays aside: {e}"),
+                }
+            } else if !named && (aside || self.said_removed(&id)) {
+                let to = path.with_file_name(format!("{REMOVING}{id}"));
+                if !aside && rename_free(&path, &to).is_err() {
+                    crate::log_line!(
+                        "accounts: files of the removed account {id} are in use and stay"
+                    );
+                    continue;
+                }
+                let word = if gone(&to) { "done" } else { "left" };
+                self.audit("remove_rest", &id, "-", word);
+            }
+        }
+    }
+
+    /// The folders here that look like an account's and belong to none: no account names them, and a start of the node does not remove
+    /// them ([`Self::finish_removals`]) or could not. They may hold a login, also where that cannot be seen; only one surely empty (a stop
+    /// while an account was made) is not said.
+    pub fn nobodys(&self) -> Vec<PathBuf> {
+        let Some((index, found)) = self.folders_here() else {
+            return Vec::new();
+        };
+        let empty = |p: &Path| std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_none());
+        found
+            .into_iter()
+            .filter(|f| !index.contains(&f.id) && !empty(&f.path.join("home")))
+            .map(|f| f.path)
+            .collect()
     }
 
     /// ADR-0134 Amendment A, point 3: the strictest confinement account `id` ran under (`None`: none yet, or reset by `trust`).
@@ -543,6 +695,29 @@ impl AccountStore {
             crate::log_line!("accounts: the old folder of {id} could not be removed whole: {e}");
         }
         Ok(())
+    }
+}
+
+/// Renames `from` to `to`, which nothing may have as its name.
+fn rename_free(from: &Path, to: &Path) -> io::Result<()> {
+    match agora_platform::rename_no_replace(from, to) {
+        // A file system that cannot promise it: looked at first.
+        Err(e) if e.kind() == io::ErrorKind::Unsupported && !is_there(to)? => {
+            std::fs::rename(from, to)
+        }
+        r => r,
+    }
+}
+
+/// Whether the folder `aside` is gone: removed now, or not there.
+fn gone(aside: &Path) -> bool {
+    match std::fs::remove_dir_all(aside) {
+        Ok(()) => true,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => true,
+        Err(e) => {
+            crate::log_line!("accounts: files of a removed account stay aside: {e}");
+            false
+        }
     }
 }
 
@@ -1386,6 +1561,155 @@ mod tests {
         for home in [&h, &inside, &elsewhere] {
             let _ = std::fs::remove_dir_all(home);
         }
+    }
+
+    /// Everything below `h`'s two account places, sorted.
+    fn held_in(h: &Path) -> Vec<String> {
+        fn go(p: &Path, top: &Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(p).into_iter().flatten().flatten() {
+                let path = e.path();
+                let name = path.strip_prefix(top).unwrap().to_string_lossy();
+                out.push(name.replace('\\', "/"));
+                go(&path, top, out);
+            }
+        }
+        let mut out = Vec::new();
+        go(&h.join("accounts"), &h.join("accounts"), &mut out);
+        out.sort();
+        out
+    }
+
+    /// A node with one signed-in account `a`: its store, home, account and folder.
+    fn signed_in(name: &str) -> (PathBuf, AccountStore, Account, PathBuf) {
+        let (h, data) = node(name);
+        let s = AccountStore::in_node(&data, Some(&h));
+        let a = s.add("k", "A").unwrap();
+        let root = s.ready_root(&a.id).unwrap();
+        for f in ["a-settings", "login", "z-history"] {
+            std::fs::write(root.join(f), "x").unwrap();
+        }
+        (h, s, a, root)
+    }
+
+    /// t-19520: a folder that cannot be moved aside leaves the account whole and listed; once it can, the same removal goes through.
+    /// Windows: a program has a file in it open. Linux and macOS: no right to change the folder the accounts lie in.
+    #[test]
+    fn an_account_whose_folder_cannot_move_stays_whole_and_listed() {
+        let (h, s, a, root) = signed_in("t19520-held");
+        let before = held_in(&h);
+        #[cfg(windows)]
+        let held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut o = std::fs::OpenOptions::new();
+            o.read(true).share_mode(3).open(root.join("login")).unwrap()
+        };
+        #[cfg(unix)]
+        let mode = |m| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(h.join("accounts"), std::fs::Permissions::from_mode(m))
+                .unwrap()
+        };
+        #[cfg(unix)]
+        mode(0o500);
+        let refused = s.remove(&a.id);
+        let (now, listed) = (held_in(&h), s.list().unwrap());
+        #[cfg(windows)]
+        drop(held);
+        #[cfg(unix)]
+        mode(0o700);
+        assert_eq!(refused, Err(AccountError::Held));
+        assert_eq!((now, listed), (before, vec![a.clone()]));
+        assert_eq!(s.ready_root(&a.id), Some(root));
+        assert_eq!(s.remove(&a.id).unwrap(), a);
+        assert!(held_in(&h).is_empty() && s.list().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// t-19520: files that do not go once the account is removed are said, stay aside under its own name, and go at a later start.
+    #[cfg(unix)]
+    #[test]
+    fn files_that_do_not_go_stay_aside_and_go_at_a_later_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let (h, s, a, root) = signed_in("t19520-rights");
+        std::fs::create_dir(root.join("sub")).unwrap();
+        std::fs::write(root.join("sub/login"), "x").unwrap();
+        std::fs::set_permissions(root.join("sub"), std::fs::Permissions::from_mode(0o500)).unwrap();
+        assert_eq!(s.remove(&a.id), Err(AccountError::Left));
+        assert!(s.list().unwrap().is_empty());
+        let aside = h.join("accounts").join(format!("{REMOVING}{}", a.id));
+        assert!(aside.join("home/sub/login").exists());
+        assert_eq!(s.nobodys(), vec![aside.clone()]);
+        s.finish_removals();
+        assert!(aside.exists());
+        // A folder nobody may look into is said too: it may hold a login.
+        let home = |m| {
+            std::fs::set_permissions(aside.join("home"), std::fs::Permissions::from_mode(m))
+                .unwrap()
+        };
+        home(0o000);
+        let said = s.nobodys();
+        home(0o700);
+        assert_eq!(said, vec![aside.clone()]);
+        std::fs::set_permissions(
+            aside.join("home/sub"),
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+        s.finish_removals();
+        assert!(held_in(&h).is_empty() && s.nobodys().is_empty());
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// t-19520: a stop between the steps. Before the index was written the account is put back whole; after it, its folder goes.
+    #[test]
+    fn a_removal_cut_short_is_undone_or_ended_at_the_next_start() {
+        let (h, s, a, root) = signed_in("t19520-cut");
+        let whole = held_in(&h);
+        let own = h.join("accounts").join(&a.id);
+        let aside = h.join("accounts").join(format!("{REMOVING}{}", a.id));
+        std::fs::rename(&own, &aside).unwrap();
+        assert_eq!(s.ready_root(&a.id), None);
+        s.finish_removals();
+        assert_eq!((held_in(&h), s.ready_root(&a.id)), (whole, Some(root)));
+        std::fs::rename(&own, &aside).unwrap();
+        std::fs::write(s.index_path(), "").unwrap();
+        s.finish_removals();
+        assert!(held_in(&h).is_empty());
+        // A node that started between the two steps gave the folder its name back: the removal still takes it.
+        std::fs::create_dir_all(own.join("home")).unwrap();
+        std::fs::write(own.join("home/login"), "x").unwrap();
+        assert!(s.files_go(&a.id));
+        assert!(held_in(&h).is_empty());
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// t-19520: what nodes before this one left: the account forgotten and removed by the node's own record, its login still here. It
+    /// goes. The same folder without that record, a name that only looks like one, and everything while the index is gone or still holds
+    /// the id in a line this node does not read, stay.
+    #[test]
+    fn a_login_an_older_node_left_goes_only_by_the_nodes_own_record() {
+        let (h, s, a, _) = signed_in("t19520-older");
+        let b = s.add("k", "B").unwrap();
+        std::fs::write(s.root(&b.id).join("login"), "x").unwrap();
+        let odd = h.join("accounts/acct-notes");
+        std::fs::create_dir_all(&odd).unwrap();
+        // As such a node left `a`: out of the index, its removal written down.
+        std::fs::write(s.index_path(), "").unwrap();
+        s.audit("remove", &a.id, "k", "done");
+        s.audit("remove", &b.id, "k", "refused");
+        let all = held_in(&h);
+        let index = std::fs::read(s.index_path()).unwrap();
+        std::fs::remove_file(s.index_path()).unwrap();
+        s.finish_removals();
+        std::fs::write(s.index_path(), format!("account2 {} k new\n", a.id)).unwrap();
+        s.finish_removals();
+        assert_eq!(held_in(&h), all);
+        std::fs::write(s.index_path(), index).unwrap();
+        s.finish_removals();
+        let places = h.join("accounts");
+        assert!(!places.join(&a.id).exists() && odd.exists());
+        assert_eq!(s.nobodys(), vec![places.join(&b.id)]);
+        let _ = std::fs::remove_dir_all(&h);
     }
 
     /// Point 4: folders made inside the data move beside it, except one a run may use (it keeps its old place, and is not granted),

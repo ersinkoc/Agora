@@ -532,6 +532,7 @@ doctor-board-rows-aside = { $detail ->
        *[other] were
     } set aside in { $path }; the rest of the board runs. The local service keeps that file and never deletes it: look at what it holds, then delete it by hand.
 doctor-board-rows-aside-unreadable = The cards this machine's board set aside, in { $detail }, cannot be read. The local service keeps the file and never deletes it; until it can be read again, a card the board cannot read keeps the board from opening: its tasks are refused, and its store is kept as it is.
+doctor-accounts-left = The folder { $detail } looks like an agent account's, but no account on this machine uses it. It may still hold a sign-in. The local service does not delete it, or could not: look at what it holds, then delete it by hand.
 doctor-board-team-aside = On this machine's board, { $member } in the team of { $detail } has no role now: this version cannot read its `{ $field }`. The rest of the board runs. The board as it was is kept in { $path }. Give { $member } a role in the window, then delete { $list } to end this message.
 doctor-board-team-part-aside = On this machine's board, part of the team of { $detail } was set aside: this version cannot read its `{ $field }`. The rest of the board runs. The board as it was is kept in { $path }. Set that part again in the window if you need it, then delete { $list } to end this message.
 doctor-board-team-aside-unreadable = The list of team parts this machine's board set aside, { $detail }, cannot be read. The local service keeps the file; until it can be read again, another team part the board cannot read keeps the board from opening.
@@ -1724,6 +1725,8 @@ cli-account-not-found = No such account here (or it is not for that kind). agora
 cli-account-too-many = This machine already has 64 accounts. Remove one first.
 cli-account-in-use = That account is the one its kind starts with. Choose another, or none (agora wing account use KIND default), then remove it.
 cli-account-failed = The accounts could not be read or written here. Check that the local service’s data folder is yours and can be written.
+cli-account-held = The folder of that account is in use, or may not be changed here, so nothing was removed. Close the programs that have a file in it open, then try again.
+cli-account-left = The account is removed, but some of its files could not be deleted. The local service tries again each time it starts; agora doctor names the folder while it is there.
 cli-account-no-isolation = { $kind } cannot keep an account's settings apart on this machine (its description names no folder variable), so no account can be made or used for it.
 cli-account-missing = The folder of account { $id } is gone. Remove the account, or make a new one.
 cli-account-no-login = { $kind } has no sign-in command in its description. Start the agent with this account and sign in there.

@@ -46,6 +46,15 @@ pub(crate) fn board_rows_aside(data_dir: &std::path::Path) -> Option<Check> {
     }
 }
 
+/// t-19520: `accounts-left` (detail: the folder) for each folder that looks like an account's and belongs to none: it may hold a login.
+pub(crate) fn accounts_left(data_dir: &std::path::Path) -> Vec<Check> {
+    crate::accounts::AccountStore::in_data(data_dir)
+        .nobodys()
+        .into_iter()
+        .map(|p| check("accounts-left", Status::Warn, p.display().to_string()))
+        .collect()
+}
+
 /// t-15500: `board-team-aside` (detail: the project; `member`, `field`, `path`: the store as it was) for each team member the board could
 /// not read, who has no role since, and `board-team-part-aside` (no `member`) for each other part of a team. The file they are listed in
 /// is `list`; one that cannot be read is said (`board-team-aside-unreadable`), never a silent zero.
@@ -558,6 +567,7 @@ pub fn run_reading(inputs: &Inputs) -> (Vec<Check>, Reading) {
                 .map(|e| check("session-mismatch", Status::Warn, e.agent_id)),
         );
     }
+    out.extend(accounts_left(&inputs.data_dir));
     out.extend(board_rows_aside(&inputs.data_dir));
     out.extend(board_team_aside(&inputs.data_dir));
     out.extend(crate::mesh_server::kept_task_doctor_checks(

@@ -310,6 +310,7 @@ impl Node {
         // account a run the ledger keeps (held or interrupted) may use: it moves at a later start.
         let accounts =
             crate::accounts::AccountStore::in_node(&cfg.data_dir, super::node_home(cfg).as_deref());
+        accounts.finish_removals();
         accounts.migrate(&|a| crate::accounts::kept_run_uses(&cfg.data_dir, a));
         sup.set_accounts(accounts);
         sup.set_account_ledger(cfg.data_dir.clone());
