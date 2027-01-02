@@ -6297,6 +6297,62 @@ fn t18489_no_second_return_can_come_while_the_first_is_followed() {
     s.end();
 }
 
+/// t-18359: record the current gap until the next reviewer is found. The wait still
+/// sees a person's decision on the open review, even during the retry delay.
+#[test]
+fn t19340_silent_reviewer_stays_named_until_the_person_finishes_the_review() {
+    use agora_mesh::flow_stand::{Standing, UNGIVEN_MS};
+
+    let (mut s, task, node, agent, card) = waiting_review("silent-review", true);
+    s.now += 21_000;
+    let reviewer = format!("{node}/{agent}");
+    let claim = claim_of(&s, &card);
+    let args = format!(r#"{{"task_id":"{card}","claim_revision":"{claim}"}}"#);
+    assert!(done(&s.call(&node, &agent, "task_dispatch_release", &args)));
+    // Keep the author out of the retry queue.
+    let (machine, author) = if node == "n1" {
+        ("n2", "d2")
+    } else {
+        ("n1", "d1")
+    };
+    say(&s, machine, vec![ended(author)]);
+    s.drive(0);
+    assert_eq!(s.status(&card), TaskStatus::Open);
+    assert!(s.sent().0.is_empty());
+
+    let (kept, stored) = s.hub.boards.flow("p").unwrap();
+    let (statement, _) = agora_protocol::flow::record_parts(&kept.statement).unwrap();
+    let flow = agora_core::flow::parse(&statement.flow).unwrap();
+    let run = stored.run;
+    assert_eq!(run.given_agent.as_deref(), Some(reviewer.as_str()));
+    assert_eq!(run.review_task.as_deref(), Some(card.as_str()));
+    assert_eq!(run.card(&statement).step_id, "read");
+
+    // Feed the same snapshot to the leader's clock without triggering a retry.
+    let mut clock = Standing::default();
+    for at in [s.now, s.now + UNGIVEN_MS] {
+        assert_eq!(
+            clock.due("p", kept.sha256, &flow, &statement, &run, at),
+            None
+        );
+    }
+
+    let finish = v::BoardTaskFinish {
+        task_id: card.clone(),
+        target: v::TaskFinishTarget::Done as i32,
+        claim_revision: 0,
+        ..Default::default()
+    };
+    board_edit(&s, v::board_edit::Edit::Finish(finish));
+    s.drive(1_000);
+    s.drive(60_000);
+    assert_eq!(s.status(&card), TaskStatus::Done);
+    assert_eq!(s.status(&task), TaskStatus::Review);
+    assert_eq!(s.run().review_task, None);
+    assert!(s.sent().0.is_empty());
+    s.end();
+}
+
 /// t-19313: a late review cannot borrow the decision on a later report.
 #[test]
 fn t19313_late_review_only_inherits_the_first_reports_decision() {
