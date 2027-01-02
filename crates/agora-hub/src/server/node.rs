@@ -1107,6 +1107,15 @@ where
                 lines.retry(unkept, now);
             }
         }
+        // t-19067: a link with nothing to acknowledge sleeps until a frame, a command, its next paced line or its silence; whatever else
+        // it does comes with one of these.
+        let mut wait = silence.saturating_sub(last_heard.elapsed());
+        if !pending.is_empty() {
+            wait = wait.min(ACK_IDLE);
+        }
+        if let Some(due) = lines.due_in(link_ms()) {
+            wait = wait.min(due);
+        }
         let idle;
         let received = tokio::select! {
             biased;
@@ -1120,7 +1129,7 @@ where
                 put(conn, &frame(STREAM_COMMANDS, 1, answer.encode_to_vec()), silence).await?;
                 continue;
             }
-            r = tokio::time::timeout(ACK_IDLE, frames.recv(conn)) => r,
+            r = tokio::time::timeout(wait, frames.recv(conn)) => r,
             // ADR-0088 Amendment A: preview bytes are the lowest priority and never delay a command (a keystroke is one).
             Some(p) = async { match previews.as_mut() { Some(q) => q.recv().await, None => None } }, if commands.is_empty() => {
                 put(conn, &frame(p.stream, p.kind, p.payload), silence).await?;

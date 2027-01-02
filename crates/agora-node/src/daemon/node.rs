@@ -1613,7 +1613,7 @@ impl Node {
                 )
                 .with_policy_file(cfg.data_dir.join(POLICY_FILE))
                 .with_finished(Arc::new(move |event, path| versions.record(event, path)))
-                .with_output(Arc::new(move |line| lines.self_update_lines().push(line))),
+                .with_output(Arc::new(move |line| lines.push_self_update_line(line))),
             )
         };
         self_updates.finish_interrupted();

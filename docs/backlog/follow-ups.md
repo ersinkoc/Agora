@@ -192,10 +192,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `crates/agora-node/src/mesh_server/server.rs` `edit_own_board`, which serves only a board on the board store today.
 - **An ordinary handover above 500 unfinished cards needs batches.** The node now refuses the whole join and keeps its local cards; `agora doctor` names the project and count. A future protocol decision can give batches their own durable acknowledgments.
 - **The ordinary join repeat map needs cleanup across project spelling changes.** If the hub merges two spellings after a folding update, a repeat under the new key cannot find an old spelling's map. The map also has no global pruning for nodes that never reconnect. A full or unreadable map leaves the node repeating while the hub logs the refusal; `agora doctor` should surface that hub state.
-- **An idle Agora still wakes a laptop more than 200 times a second, all its processes together** (t-13731, t-13895, t-13912). The table
+- **An idle Agora still wakes a laptop more often than it has to** (t-13731, t-13895, t-13912, t-19067). The table
   [which threads wake it](../design/performance.md#which-threads-wake-an-idle-agora-t-13895-2026-12-23) names each one, what it looks at and the
-  risk. Left are the two links, the largest (80 to 90), the keeper and the inbox writer; the links and the writer need the benchmark that is
-  described under that table first.
+  risk. On one Mac hub and node together went from 121 to 50 a second with no agent. Left are the keeper (about 20) and the inbox writer (about 18), which needs
+  the crash part of the benchmark described under that table first.
 - **State, Git and file events still cost a commit each: measured, not worth code today** (t-13731, t-15557). `crates/agora-hub/src/event_run.rs`
   `quiet` lets seven kinds share one. With an agent's state, Git status and changed files let in too (2026-12-26, Linux, debug build, one real
   link, every agent changing its state and a file every few seconds, 45 s, one run each): 8 agents sent 4.6 events a second, commits 206 to 188,

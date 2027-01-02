@@ -183,7 +183,11 @@ pub const POST_DEADLINE: Duration = Duration::from_secs(40);
 const SELF_UPDATE_LINES_PER_TICK: usize = 32;
 /// Events sent per step; the hub acknowledges after each batch.
 const BATCH: usize = 64;
+/// How long events that follow each other closely gather before the next batch of them is read; the link's turn while it paces.
 const TICK: Duration = Duration::from_millis(50);
+/// t-19067: the longest sleep of a link with nothing to do. What it sends wakes it ([`EventSink::link_wake`]); this is the net below
+/// that, and how soon a computer that slept is noticed.
+const REST: Duration = Duration::from_secs(1);
 /// t-2416: how often a link looks whether this machine trusts another device, to judge a refused hub record again.
 const RETAKE_EVERY: Duration = Duration::from_secs(2);
 /// How often the node pings the hub. A healthy hub answers every `PING` with a `PONG`, so even a node with nothing to say hears
@@ -1890,6 +1894,8 @@ struct Liveness {
     suspended_after: Duration,
     /// See [`POST_DEADLINE`].
     post_deadline: Duration,
+    /// See [`REST`].
+    rest: Duration,
 }
 
 impl Liveness {
@@ -1898,10 +1904,11 @@ impl Liveness {
         deadline: SILENCE_DEADLINE,
         suspended_after: PING_EVERY,
         post_deadline: POST_DEADLINE,
+        rest: REST,
     };
 }
 
-/// When the conversation last waited for the hub, on two clocks. The wait is at most [`TICK`], so one that took longer than a ping
+/// When the conversation last waited for the hub, on two clocks. The wait is at most [`REST`], so one that took longer than a ping
 /// interval means the process did not run in between: the machine slept or the process was stopped. The monotonic clock sees a
 /// stopped process; the wall clock also sees a machine that slept (on some systems the monotonic clock stands still in sleep). A
 /// wall clock set forward by hand redials once, which costs nothing.
@@ -2710,6 +2717,13 @@ where
     let mut read = None;
     let acks = crate::uplink_disk::Acks::default();
     let mut waited = Wake::now();
+    // When a batch was last looked for, and until when the events after it gather (t-19067): one after a silence leaves at once, those of
+    // a stream in batches, as when this loop looked every [`TICK`].
+    let mut last_read: Option<tokio::time::Instant> = None;
+    let mut gather: Option<tokio::time::Instant> = None;
+    // This turn came only to begin the gathering. Any other turn reads what there is, as always.
+    let mut hold = false;
+    let mut said: Option<Vec<agora_protocol::v1::AgentActivity>> = None;
     while !stop.load(Ordering::Acquire) {
         // First: after a suspension the silence deadline has passed too, but this one redials at once.
         if waited.jumped(live.suspended_after) {
@@ -2736,8 +2750,12 @@ where
                 .await?;
             }
         }
-        if reading.is_none() {
+        if !std::mem::take(&mut hold) && reading.is_none() {
             reading = up.batch_due(BATCH)?.map(tokio::task::spawn_blocking);
+            if reading.is_some() {
+                last_read = Some(tokio::time::Instant::now());
+            }
+            gather = None;
         }
         // ADR-0171 (t-5890 step 2b): the clones' progress lines, memory only (kept by the sink only while this link agreed).
         for line in sink.take_clone_lines() {
@@ -2752,7 +2770,7 @@ where
             )
             .await?;
         }
-        if let Some(Ok(lines)) = activity_lines.as_mut().map(|rx| rx.try_recv()) {
+        if let Some(lines) = said.take() {
             let now = crate::grants::now_ms();
             for line in pacer.due(lines, now) {
                 put(
@@ -2764,8 +2782,11 @@ where
             }
         }
         // After the events and the activity lines, a few at a time: a long updater never holds the loop up.
+        let mut more_lines = false;
         if self_update_lines {
-            for line in sink.self_update_lines().take(SELF_UPDATE_LINES_PER_TICK) {
+            let lines = sink.self_update_lines().take(SELF_UPDATE_LINES_PER_TICK);
+            more_lines = lines.len() == SELF_UPDATE_LINES_PER_TICK;
+            for line in lines {
                 put(
                     &mut conn,
                     &frame(
@@ -2820,10 +2841,39 @@ where
         }
         let pacing = budget.active();
         let probe_due = pacing && budget.probe_due();
+        let now = tokio::time::Instant::now();
+        let mut wait = live
+            .rest
+            .min(live.ping_every.saturating_sub(last_ping.elapsed()))
+            .min(live.deadline.saturating_sub(heard.at.elapsed()));
+        if more_lines || budget.looks_again() {
+            wait = wait.min(TICK);
+        }
+        if !posts.waiting.is_empty() {
+            wait = wait.min(live.post_deadline / 4);
+        }
+        if let Some(at) = gather {
+            wait = wait.min(at.saturating_duration_since(now));
+        }
         waited = Wake::now();
         let received = tokio::select! {
             biased;
-            r = tokio::time::timeout(TICK, heard.next(&mut conn)) => r,
+            r = tokio::time::timeout(wait, heard.next(&mut conn)) => r,
+            () = sink.link_wake().woken(), if gather.is_none() && reading.is_none() => {
+                if waited.jumped(live.suspended_after) {
+                    return Err(LinkError::Suspended);
+                }
+                gather = last_read.map(|at| at + TICK).filter(|at| *at > tokio::time::Instant::now());
+                hold = gather.is_some();
+                continue;
+            }
+            Some(lines) = async { match activity_lines.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => {
+                if waited.jumped(live.suspended_after) {
+                    return Err(LinkError::Suspended);
+                }
+                said = Some(lines);
+                continue;
+            }
             done = async { match reading.as_mut() { Some(r) => r.await, None => std::future::pending().await } } => {
                 reading = None;
                 read = Some(done);
@@ -3824,6 +3874,11 @@ impl PreviewBudget {
         self.last_least = Duration::MAX;
         self.least = Duration::MAX;
         self.starting = true;
+    }
+
+    /// Whether time alone changes what it says: the link then keeps its short turn.
+    fn looks_again(&self) -> bool {
+        self.typed.is_some() || self.held.is_some() || self.pending.is_some()
     }
 
     fn probe_due(&self) -> bool {
@@ -5223,6 +5278,7 @@ const ROUTED_DEADLINE: Duration = Duration::from_secs(25);
 /// A running uplink thread. Dropping it stops the connection (agents are not affected).
 pub struct UplinkHandle {
     stop: Arc<AtomicBool>,
+    wake: Arc<crate::event_buffer::Marks>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -5232,6 +5288,7 @@ impl UplinkHandle {
     /// then.
     pub fn end(mut self, within: Duration) {
         self.stop.store(true, Ordering::Release);
+        self.wake.wake();
         let until = std::time::Instant::now() + within;
         if let Some(t) = self.thread.take() {
             while !t.is_finished() && std::time::Instant::now() < until {
@@ -5244,6 +5301,7 @@ impl UplinkHandle {
 impl Drop for UplinkHandle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        self.wake.wake();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -5253,6 +5311,7 @@ impl Drop for UplinkHandle {
 /// Starts connecting to the hub in the background and keeps doing so (see [`redial_wait`]) until dropped.
 pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandle> {
     let stop = Arc::new(AtomicBool::new(false));
+    let wake = Arc::clone(sink.link_wake());
     let thread = {
         let stop = Arc::clone(&stop);
         std::thread::Builder::new()
@@ -5600,6 +5659,7 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
     };
     Ok(UplinkHandle {
         stop,
+        wake,
         thread: Some(thread),
     })
 }
@@ -7853,6 +7913,107 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// t-19067: a link with nothing to say sleeps, and each thing it says wakes it. The look of once a second is taken away here, so a
+    /// source whose wake is missing is never heard.
+    #[test]
+    fn whatever_a_quiet_link_has_to_say_wakes_it() {
+        let dir = std::env::temp_dir().join(format!("agora-link-wake-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sink = Arc::new(EventSink::open(&dir, "n1").unwrap());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (node_io, hub_io) = tokio::io::duplex(64 * 1024);
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = UplinkHandle {
+            stop: Arc::clone(&stop),
+            wake: Arc::clone(sink.link_wake()),
+            thread: None,
+        };
+        let online = |sink: &EventSink| {
+            sink.record_bodies(vec![agora_protocol::v1::event::Body::NodeOnline(
+                Default::default(),
+            )])
+        };
+        let hub_sink = Arc::clone(&sink);
+        let hub = async move {
+            let mut c = ws::accept(hub_io).await.unwrap();
+            c.recv().await.unwrap().unwrap();
+            let welcome = Welcome {
+                chosen_generation: 1,
+                capabilities: vec![
+                    agora_protocol::handshake::GIT_CLONE_V1.into(),
+                    agora_protocol::handshake::AGENT_SELF_UPDATE_V1.into(),
+                ],
+                ..Default::default()
+            };
+            c.send(&frame(
+                STREAM_CONTROL,
+                kinds::WELCOME,
+                welcome.encode_to_vec(),
+            ))
+            .await
+            .unwrap();
+            assert_eq!(c.recv().await.unwrap().unwrap().kind, kinds::RESUME);
+            let ok = ResumeOk { from_seq: 1 };
+            c.send(&frame(STREAM_CONTROL, kinds::RESUME_OK, ok.encode_to_vec()))
+                .await
+                .unwrap();
+            let sink = hub_sink;
+            sink.set_clone_link(true);
+            for (what, kind) in [
+                ("an event", kinds::EVENT),
+                ("the event after it", kinds::EVENT),
+                ("a clone's line", kinds::REPO_CLONE_PROGRESS),
+                ("an updater's line", kinds::AGENT_SELF_UPDATE_OUTPUT),
+            ] {
+                // Long enough for the link to have gone to sleep, except for the event that follows another closely.
+                if what != "the event after it" {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                match kind {
+                    kinds::EVENT => online(&sink),
+                    kinds::REPO_CLONE_PROGRESS => sink.push_clone_line(Default::default()),
+                    _ => sink.push_self_update_line(Default::default()),
+                }
+                let f = tokio::time::timeout(Duration::from_secs(20), c.recv()).await;
+                let f = f.unwrap_or_else(|_| panic!("{what} woke nobody"));
+                assert_eq!(f.unwrap().unwrap().kind, kind, "{what}");
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            drop(handle);
+            // Kept open: the link ends by its stop, not by the hub's end.
+            tokio::time::sleep(Duration::from_secs(20)).await;
+        };
+        let accepted = AtomicBool::new(false);
+        let long = Duration::from_secs(120);
+        let asleep = Liveness {
+            ping_every: long,
+            deadline: long,
+            suspended_after: long,
+            post_deadline: POST_DEADLINE,
+            rest: long,
+        };
+        let ended = rt.block_on(async {
+            let talk = async {
+                let conn = ws::connect(node_io, "ws://hub/").await.unwrap();
+                converse(
+                    conn, &sink, &stop, None, None, None, None, None, None, asleep, None,
+                    &accepted, None, false, None, None,
+                )
+                .await
+            };
+            tokio::select! {
+                () = hub => None,
+                ended = talk => Some(ended),
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        let ended = ended.expect("the stop woke nobody");
+        assert!(ended.is_ok(), "{ended:?}");
+    }
+
     /// t-16256: the hub's stop and start of one flow, as it sends them one after the other, with the first held on its way to the disk:
     /// the second waits for it, so the machine ends with what the hub said last. Another project's statement is answered meanwhile.
     #[test]
@@ -7971,6 +8132,7 @@ mod tests {
                     deadline: Duration::from_secs(120),
                     suspended_after: Duration::from_secs(120),
                     post_deadline: POST_DEADLINE,
+                    rest: REST,
                 };
                 let talk = async {
                     let conn = ws::connect(node_io, "ws://hub/").await.unwrap();
@@ -8077,6 +8239,7 @@ mod tests {
         deadline: Duration::from_millis(400),
         suspended_after: Duration::from_millis(250),
         post_deadline: POST_DEADLINE,
+        rest: REST,
     };
 
     /// [`FAST`] for the tests that hold the disk: a machine busy with other work may leave this runtime's one thread unrun for longer
@@ -8086,6 +8249,7 @@ mod tests {
         deadline: Duration::from_millis(1250),
         suspended_after: Duration::from_millis(1000),
         post_deadline: POST_DEADLINE,
+        rest: REST,
     };
     const DISK_HELD: Duration = Duration::from_millis(3500);
 
@@ -8382,6 +8546,7 @@ mod tests {
             });
             let link = UplinkHandle {
                 stop,
+                wake: Arc::default(),
                 thread: Some(thread),
             };
             let began = std::time::Instant::now();
@@ -8560,6 +8725,7 @@ mod tests {
             deadline: Duration::from_millis(1500),
             suspended_after: Duration::from_millis(1000),
             post_deadline: Duration::from_millis(300),
+            rest: REST,
         };
         let out = MeshOut::new();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -8712,6 +8878,7 @@ mod tests {
             deadline: Duration::from_millis(3000),
             suspended_after: Duration::from_millis(2000),
             post_deadline: POST_DEADLINE,
+            rest: REST,
         };
         let key = Key::new();
         let program: Vec<u8> = (0..600_000u32).map(|i| (i * 13 % 241) as u8).collect();
@@ -8779,6 +8946,7 @@ mod tests {
             deadline: Duration::from_millis(1500),
             suspended_after: Duration::from_millis(1000),
             post_deadline: POST_DEADLINE,
+            rest: REST,
         };
         let (r, took) = talk_frozen("answers", Hub::Answers, IDLE.deadline * 3, None, IDLE);
         assert!(r.is_ok(), "{r:?}");
@@ -9029,6 +9197,7 @@ mod tests {
             deadline: Duration::from_millis(500),
             suspended_after: Duration::from_secs(60),
             post_deadline: POST_DEADLINE,
+            rest: REST,
         };
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -9174,6 +9343,7 @@ mod tests {
                     deadline: Duration::from_secs(30),
                     suspended_after: Duration::from_secs(60),
                     post_deadline: POST_DEADLINE,
+                    rest: REST,
                 },
                 Some(Arc::clone(&devices)),
                 &none,
@@ -9577,6 +9747,7 @@ mod tests {
         deadline: Duration::from_secs(5),
         suspended_after: Duration::from_millis(500),
         post_deadline: POST_DEADLINE,
+        rest: REST,
     };
 
     /// The node's end of an in-memory link whose first write after `armed` is set takes [`SLOW_SEND`]: a hub that reads slowly.

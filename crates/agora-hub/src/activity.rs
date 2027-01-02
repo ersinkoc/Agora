@@ -167,6 +167,12 @@ impl LinkLines {
         self.due_at != 0
     }
 
+    /// How long from `now_ms` until a waiting line is due; `None` when none waits.
+    pub fn due_in(&self, now_ms: u64) -> Option<std::time::Duration> {
+        self.waits()
+            .then(|| std::time::Duration::from_millis(self.due_at.saturating_sub(now_ms)))
+    }
+
     /// The lines the hub could not keep yet ([`crate::hub::Hub::take_activity`] gives them back: their agent is not known or not
     /// running there yet, as when its `AgentStarted` is still in a later batch). The node sends a line once per link, so the hub
     /// tries each again at its agent's next turn, at most [`MAX_RETRIES`] times, unless a newer line for the agent waits already.
@@ -326,6 +332,28 @@ mod tests {
             agent_id: agent.into(),
             ..Default::default()
         }
+    }
+
+    /// t-19067: the link sleeps as long as this says, so it is never longer than the next waiting line has to wait.
+    #[test]
+    fn the_link_is_told_how_long_its_next_line_waits() {
+        let mut l = LinkLines::default();
+        assert_eq!(l.due_in(0), None);
+        assert!(l.take(line("a1", "one"), 1_000).is_some());
+        assert_eq!(l.due_in(1_000), None, "nothing waits");
+        assert!(l.take(line("a1", "two"), 1_010).is_none());
+        let wait = l.due_in(1_010).unwrap();
+        let due = 1_010 + u64::try_from(wait.as_millis()).unwrap();
+        assert_eq!(due, 1_000 + RATE_MS);
+        assert!(l.due(due - 1).is_empty());
+        assert_eq!(l.due(due).len(), 1);
+        assert_eq!(l.due_in(due), None);
+        // Overdue is now, never below nothing.
+        l.take(line("a1", "three"), due + 1);
+        assert_eq!(
+            l.due_in(due + 10 * RATE_MS),
+            Some(std::time::Duration::ZERO)
+        );
     }
 
     #[test]

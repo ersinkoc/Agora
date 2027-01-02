@@ -494,6 +494,7 @@ impl EventSink {
         if lines.len() < super::CLONE_LINES {
             lines.push_back(line);
             self.clone_waiting.store(true, Ordering::Release);
+            self.marks.wake();
         }
     }
 
@@ -2538,6 +2539,17 @@ impl EventSink {
     #[cfg(test)]
     pub(crate) fn hold_log(&self) -> impl Drop + '_ {
         self.log.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// ADR-0166 step 3: a running updater's line for the hub link, which it wakes.
+    pub fn push_self_update_line(&self, line: v1::AgentSelfUpdateOutput) {
+        self.self_update_lines.push(line);
+        self.marks.wake();
+    }
+
+    /// What the link to the hub sleeps on (t-19067): an event, a clone's or an updater's line, and the link's stop wake it.
+    pub(crate) fn link_wake(&self) -> &Arc<crate::event_buffer::Marks> {
+        &self.marks
     }
 
     /// The last recorded event's number, without the log's lock.

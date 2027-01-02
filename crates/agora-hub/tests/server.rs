@@ -231,6 +231,27 @@ async fn closed(c: &mut Conn<TcpStream>) -> bool {
     )
 }
 
+/// t-19067: a link with nothing to acknowledge sleeps until the machine's silence. One event on a quiet link, with nothing after it, is
+/// acknowledged at once all the same.
+#[tokio::test]
+async fn one_event_on_a_sleeping_link_is_acknowledged_at_once() {
+    let st = state(None);
+    let (mut c, _task) = node_conn(&st, "n").await;
+    handshake(&mut c).await;
+    for seq in 1..=2 {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        c.send(&f(
+            STREAM_EVENTS,
+            kinds::EVENT,
+            event("n", seq, online("n")),
+        ))
+        .await
+        .unwrap();
+        let acked = tokio::time::timeout(Duration::from_secs(3), next_ack(&mut c)).await;
+        assert_eq!(acked.expect("the link slept on"), seq);
+    }
+}
+
 #[tokio::test]
 async fn a_node_streams_events_gets_acks_and_goes_offline_when_it_leaves() {
     let st = state(None);

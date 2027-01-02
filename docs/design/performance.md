@@ -323,7 +323,7 @@ to 2.0 after, the longest wait for it 2.4 to 9.6 and 1.3 to 4.0 (three runs each
 0.03, the control socket 0.02. They and the smaller ones are in the [follow-ups](../backlog/follow-ups.md).
 
 **Proposed budget** for a laptop, next to the 1 % for 50 terminals: with no agent, node and hub together at most 0.3 % of one core and 50
-wake-ups a second. Today they use 0.58 % and 172.
+wake-ups a second. They used 0.58 % and 172 that day, and use 0.31 % and 50 since [the two links sleep](#the-two-links-sleep-t-19067-2027-01-01).
 
 Not tried: the lid closed, sleep and wake, a window in a real background tab, battery power, the hub gone for longer than five minutes (the
 node then dials every 30 seconds instead of every 1.5), and the waiting agents after t-13368.
@@ -337,8 +337,8 @@ are left out: together 2 in the hub and 2 in the node.
 
 | Thread | Looks a second | Why it wakes | Could it sleep on an event? | Risk |
 | --- | ---: | --- | --- | --- |
-| node `agora-uplink` | 42 | 50 ms: a new event to send, activity and clone lines, link silence, stop | Yes: a wake from the event log and from each of the other sources, a timer for the nearest deadline | High: every event passes here |
-| hub `tokio-rt-worker` | 40 to 47 | 50 ms for each machine's link: acknowledges what is stored, paced lines, silence | Yes: only when an acknowledgement or a line is due | High: the same path, and it grows with machines |
+| node `agora-uplink` | 42 | 50 ms: a new event to send, activity and clone lines, link silence, stop | **Done** ([t-19067](#the-two-links-sleep-t-19067-2027-01-01)): each of them wakes it, with one look a second below that | |
+| hub `tokio-rt-worker` | 40 to 47 | 50 ms for each machine's link: acknowledges what is stored, paced lines, silence | **Done** (t-19067): only while an acknowledgement or a line waits | |
 | keeper `main` | 21 | 50 ms: a stop, an ended agent, a new node | Partly: ended agents and connections can end one wait | Medium: it holds everybody's agents |
 | node `agora-mesh-inboxes` | 18 | 50 ms: new inbox items to keep on disk | Yes: a signal from the broker when an ordinary item or a read mark changes | Medium: a missed signal loses mail at a crash |
 | node `agora-supervise` | 11 | 100 ms: ended processes, deadlines, detection | Partly, see [what wakes supervision](#what-wakes-supervision-on-linux-t-13360) | High: detection |
@@ -364,7 +364,7 @@ With the Git watch and the control socket asleep too (t-13912, the same way, one
 the node 157 → 131 with 8 quiet agents and 133 → 108 with none; hub and keeper as before. With the terminal chats asleep as well (t-13917), a later pair:
 160 → 135 for the three together, of which the chats' thread is 4 → 0.3.
 
-**Before the inbox writer and the two links may sleep on an event**, a benchmark of the event path has to say what their 50 ms are worth, before
+**Before the inbox writer and the two links might sleep on an event**, a benchmark of the event path has to say what their 50 ms are worth, before
 and after, on Linux, macOS and Windows, with 0, 8 and 40 agents:
 
 - *The delay of one event*: from its record on the node to its commit on the hub, to a window, and until the node has the acknowledgement (p50,
@@ -420,6 +420,45 @@ Why acknowledgements take ~150–190 ms (up to 690 ms) at 100/s but only ~79–8
 `idle || since_ack >= ACK_BATCH` (`crates/agora-hub/src/server/node.rs:1314`), with `ACK_IDLE = 50 ms` and `ACK_BATCH = 64`
 (`crates/agora-hub/src/server/mod.rs:108,110`). At 100/s, events and pings keep arriving before `ACK_IDLE` expires, so the link is not idle and
 the hub waits for 64 events (~640 ms); at 1,000/s, 64 events arrive in ~64 ms.
+
+##### The two links sleep (t-19067, 2027-01-01)
+
+The hub's side of a link takes its 50 ms turns only while an acknowledgement waits; else it sleeps until a frame, a command, the next paced
+line or the machine's silence. The node's side is woken by what it has to say: a recorded event, a clone's or an updater's line, its stop. An
+event after a silence leaves at once. One that comes within 50 ms of the last batch gathers with others until those are over, so a stream keeps its
+batches and its commits. Below the wakes the node still looks once a second, and for two seconds after a key it keeps the 50 ms turns.
+
+Release builds on macOS 27.2.1 (10 cores), before (`b9e7b98c1`) and after. Idle, side by side, the mean of two stretches of 90 s:
+
+| | Hub wake-ups | Node wake-ups | Both together | CPU, both |
+| --- | ---: | ---: | ---: | ---: |
+| No agent | 62.5 → 11.3 | 58.7 → 38.7 | 121 → 50 | 0.46 → 0.31 % |
+| 8 quiet agents | 62.5 → 11.2 | 70.8 → 51.5 | 133 → 63 | 0.73 → 0.59 % |
+
+The benchmark below, in the order before, after, after, before (milliseconds; the two runs of each):
+
+| Agents, scenario | | To the hub's commit, p50 | Longest | To the acknowledgement, p50 | Events a commit |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 8, one after 1 s of silence | before | 21.6, 11.4 | 53.0, 51.7 | 83.9, 71.9 | 1 |
+| | after | 1.1, 1.0 | 1.3, 1.2 | 62.3, 62.0 | 1 |
+| 8, 100 a second | before | 25.7, 27.1 | 52.8, 52.3 | 107.1, 115.9 | 8.89, 8.81 |
+| | after | 25.4, 27.1 | 52.6, 51.7 | 136.5, 116.2 | 8.85, 8.85 |
+| 8, 1,000 a second | before | 26.5, 25.3 | 53.5, 52.3 | 79.7, 58.0 | 10.99, 11.43 |
+| | after | 27.5, 27.8 | 52.3, 51.7 | 70.3, 83.3 | 10.70, 10.93 |
+
+A key typed in a window, through the hub, until the terminal's echo is back, while the same link carries events (300 keys each, the same order):
+
+| Events a second | Before: p50, p99 | After: p50, p99 |
+| ---: | ---: | ---: |
+| 0 | 0.85, 2.01 and 0.84, 2.04 ms | 0.83, 1.86 and 0.79, 1.80 ms |
+| 100 | 0.75, 1.14 and 0.76, 1.20 ms | 0.77, 1.20 and 0.65, 0.97 ms |
+| 1,000 | 0.75, 2.10 and 0.76, 2.55 ms | 0.65, 1.60 and 0.67, 1.52 ms |
+
+The longest single echo was 3.5 ms before and 4.5 ms after, the latter with no events at all.
+
+With none and with 40 agents it is the same picture, and processor time for 1,000 events stays within the runs' spread. A node stopped for 12 s drops
+its old link 2 to 3 ms after it goes on, as before. After a real sleep of the computer, which was not tried, it may take up to the second of that last look,
+as the timer sleeps too.
 
 **On Linux** (agent-69 on gmktec, the voluntary context switches of every task, 30 s, a debug build of `488ff6992` without this change and
 without t-13731's): the node 200 a second with no agent, 226 with 8 quiet ones, 227 when each holds a Mesh connection; the hub 71 to 92; the

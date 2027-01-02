@@ -107,6 +107,8 @@ fn read_record(r: &mut impl Read) -> Option<Vec<u8>> {
 pub struct Marks {
     last: AtomicU64,
     acked: AtomicU64,
+    /// t-19067: something waits for the link to the hub, which sleeps on this.
+    more: tokio::sync::Notify,
 }
 
 impl Marks {
@@ -118,6 +120,16 @@ impl Marks {
     /// The acknowledged number.
     pub fn acked(&self) -> u64 {
         self.acked.load(Ordering::Acquire)
+    }
+
+    /// Wakes the link to the hub, or keeps it from its next sleep. Never waits; many at once are one wake.
+    pub fn wake(&self) {
+        self.more.notify_one();
+    }
+
+    /// Ends at the next [`wake`](Self::wake), at once when one came since the last time.
+    pub async fn woken(&self) {
+        self.more.notified().await;
     }
 }
 
@@ -266,8 +278,11 @@ impl DiskEventLog {
 
     fn mark(&self) {
         let last = self.next_seq().saturating_sub(1);
-        self.marks.last.store(last, Ordering::Release);
+        let before = self.marks.last.swap(last, Ordering::AcqRel);
         self.marks.acked.store(self.acked, Ordering::Release);
+        if last > before {
+            self.marks.wake();
+        }
     }
 
     /// t-2866: an announcement starts at `seq`: the size cap keeps it from there until [`hold_through`](Self::hold_through) names its

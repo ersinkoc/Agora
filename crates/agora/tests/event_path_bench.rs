@@ -758,3 +758,154 @@ fn event_path_baseline() {
         measure_for_agents(a, &opts);
     }
 }
+
+/// A key's way with events on the same link (t-19067): a window types into a terminal of the machine through the hub and waits for the
+/// terminal's echo, while the machine records nothing, 100 and 1,000 events a second. Input outranks output and events.
+#[cfg(unix)]
+#[test]
+#[ignore = "measurement only: run alone with --release -p agora --test event_path_bench -- --ignored --nocapture --test-threads=1"]
+fn a_keys_echo_while_events_share_its_link() {
+    use agora_protocol::frame::{FIRST_DYNAMIC_STREAM, STREAM_COMMANDS};
+    let keys: usize = env_or("EP_KEYS", 300);
+    let root = TempDir(std::env::temp_dir().join(format!("agora-epkeys-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&root.0);
+    let (manifests, work) = (root.0.join("manifests"), root.0.join("work"));
+    std::fs::create_dir_all(&manifests).unwrap();
+    std::fs::create_dir_all(&work).unwrap();
+    fake_agent_bin::hide_installed_host(&root.0, &manifests);
+    std::fs::write(
+        manifests.join("k.toml"),
+        "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"/bin/cat\"]\n",
+    )
+    .unwrap();
+    let node_id = "ep-node";
+    let hub = BenchHub::start(node_id, root.0.join("hub-db"));
+    let cfg = NodeConfig {
+        resume_all: false,
+        node_id: node_id.into(),
+        socket: root.0.join("c.sock"),
+        data_dir: root.0.join("data"),
+        worktree_root: root.0.join("wt"),
+        manifests_dir: manifests,
+        projects: vec![],
+        limits: Default::default(),
+    };
+    let node = Node::start(&cfg).unwrap();
+    let _up = spawn(Arc::clone(&node.events), hub.link(cfg.socket.clone())).unwrap();
+    let mut c = Client::connect(node.socket().unwrap()).unwrap();
+    let inspect = Cmd::DirectoryInspect(v1::DirectoryInspect {
+        path: work.to_string_lossy().into_owned(),
+        create_project_id: false,
+        authorization: None,
+    });
+    let Some(Ok_::DirectoryInfo(info)) = c.call(inspect).unwrap().unwrap().result else {
+        panic!("no directory");
+    };
+    let launch = Cmd::AgentLaunch(v1::AgentLaunch {
+        path: info.path,
+        project_id: info.project_id,
+        kind: "k".into(),
+        ..Default::default()
+    });
+    let Some(Ok_::AgentLaunch(started)) = c.call(launch).unwrap().unwrap().result else {
+        panic!("no agent");
+    };
+    let terminal_id = started.terminal_id;
+    wait_for("the agent on the hub", || {
+        !hub.state.hub.view().0.agents.is_empty()
+    });
+    let frame = |stream_id: u32, command: Cmd, id: String| agora_protocol::Frame {
+        stream_id,
+        kind: 0,
+        seq: None,
+        payload: v1::CommandRequest {
+            request_id: id,
+            target_node: node_id.into(),
+            command: Some(command),
+            ..Default::default()
+        }
+        .encode_to_vec(),
+    };
+    let mut window = hub.client();
+    let subscribe = Cmd::TerminalSubscribe(v1::TerminalSubscribe {
+        terminal_id: terminal_id.clone(),
+        ..Default::default()
+    });
+    hub.rt.block_on(async {
+        let sub = v1::Subscribe::default().encode_to_vec();
+        let first = agora_protocol::Frame {
+            stream_id: STREAM_EVENTS,
+            kind: kinds::SUBSCRIBE,
+            seq: None,
+            payload: sub,
+        };
+        window.send(&first).await.unwrap();
+        window
+            .send(&frame(FIRST_DYNAMIC_STREAM, subscribe, "sub".into()))
+            .await
+            .unwrap();
+        // The screen as it is.
+        while let Ok(Ok(Some(_))) =
+            tokio::time::timeout(Duration::from_millis(500), window.recv()).await
+        {}
+    });
+    println!("| Events a second | Keys | Echo ms (p50/p95/p99/max) |\n| ---: | ---: | --- |");
+    for rate in [0u64, 100, 1000] {
+        let stop = Arc::new(AtomicBool::new(false));
+        let load = (rate > 0).then(|| {
+            let (events, stop) = (Arc::clone(&node.events), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                let (began, mut n) = (Instant::now(), 0u64);
+                while !stop.load(Ordering::Relaxed) {
+                    events.node_resources(node_id, 1, 0, n);
+                    n += 1;
+                    let next = began + Duration::from_secs_f64(n as f64 / rate as f64);
+                    std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                }
+            })
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        let mut took = Vec::with_capacity(keys);
+        hub.rt.block_on(async {
+            for i in 0..keys {
+                let key = b'a' + (i % 26) as u8;
+                let typed = Cmd::TerminalInput(v1::TerminalInput {
+                    terminal_id: terminal_id.clone(),
+                    data: vec![key],
+                });
+                let t0 = Instant::now();
+                window
+                    .send(&frame(STREAM_COMMANDS, typed, format!("k{rate}-{i}")))
+                    .await
+                    .unwrap();
+                loop {
+                    let f = tokio::time::timeout(Duration::from_secs(10), window.recv())
+                        .await
+                        .expect("no echo")
+                        .unwrap()
+                        .unwrap();
+                    if (f.stream_id, f.kind) == (FIRST_DYNAMIC_STREAM, 0)
+                        && f.payload.contains(&key)
+                    {
+                        break;
+                    }
+                }
+                took.push(t0.elapsed().as_secs_f64() * 1000.0);
+                // What comes meanwhile is read as it comes, as a window does; an odd pause never keeps step with a 50 ms turn.
+                let rest = tokio::time::Instant::now() + Duration::from_millis(37);
+                while let Ok(Ok(Some(_))) = tokio::time::timeout_at(rest, window.recv()).await {}
+            }
+        });
+        stop.store(true, Ordering::Relaxed);
+        if let Some(t) = load {
+            t.join().unwrap();
+        }
+        println!(
+            "| {rate} | {keys} | {:.2} / {:.2} / {:.2} / {:.2} |",
+            pct_ms(&mut took, 0.50),
+            pct_ms(&mut took, 0.95),
+            pct_ms(&mut took, 0.99),
+            pct_ms(&mut took, 1.0)
+        );
+    }
+}
