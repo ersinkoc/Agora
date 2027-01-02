@@ -4191,6 +4191,12 @@ pub(super) mod announce_tests {
             "agent-1.0123456789abcdef.json",
             "agent-2.fedcba9876543210.json",
         );
+        // t-19338: and the second file of a run, which a kept agent was started naming.
+        let seconds =
+            |agent: &str| ["powershell", "direct"].map(|e| hooks.join(format!("{agent}.{e}.json")));
+        for f in seconds("agent-1").iter().chain(&seconds("agent-2")) {
+            std::fs::write(f, "{}").unwrap();
+        }
         for f in ["agent-1.json", "agent-2.json", "notes.txt", leaf1, leaf2] {
             std::fs::write(hooks.join(f), "{}").unwrap();
         }
@@ -4199,6 +4205,8 @@ pub(super) mod announce_tests {
         assert!(hooks.join("agent-2.json").exists() && hooks.join("notes.txt").exists());
         // t-10581 S3: a confined Windows run's file of a kept agent is kept with it.
         assert!(hooks.join(leaf2).exists());
+        assert!(seconds("agent-1").iter().all(|f| !f.exists()));
+        assert!(seconds("agent-2").iter().all(|f| f.exists()));
         // t-14134: the mesh settings folder of an agent the node no longer knows goes; one that does not say whose it is stays.
         let sessions = dir.join("sessions-sweep");
         let made = [

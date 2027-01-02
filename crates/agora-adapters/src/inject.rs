@@ -541,9 +541,43 @@ pub fn claude_settings_asking(
     agora: &Path,
     ask_binding: Option<&str>,
 ) -> String {
+    settings_text(hooks, status, agora, ask_binding, false)
+}
+
+/// t-19338: [`claude_settings_asking`] for a tool on Windows that starts a hook's program itself (`command` and `args`, no shell): the
+/// reports that run again and again in a turn are written so, which saves a shell's start before and after each tool call. Three keep
+/// the shell line of `hooks`: `SessionStart`, whose report may switch the session and is known by that line (ADR-0118 Amendment C),
+/// the permission prompt's ask, and the stand in the background.
+pub fn claude_settings_direct(
+    hooks: (&crate::manifest::HooksSpec, HookShell),
+    status: Option<(
+        &crate::manifest::StatusLineSpec,
+        Option<&OwnStatusLine>,
+        &StatusLineShell,
+    )>,
+    agora: &Path,
+    ask_binding: Option<&str>,
+) -> String {
+    settings_text(Some(hooks), status, agora, ask_binding, true)
+}
+
+fn settings_text(
+    hooks: Option<(&crate::manifest::HooksSpec, HookShell)>,
+    status: Option<(
+        &crate::manifest::StatusLineSpec,
+        Option<&OwnStatusLine>,
+        &StatusLineShell,
+    )>,
+    agora: &Path,
+    ask_binding: Option<&str>,
+    direct: bool,
+) -> String {
     let mut top = serde_json::Map::new();
     if let Some((spec, shell)) = hooks {
-        top.insert("hooks".into(), hooks_value(spec, agora, shell, ask_binding));
+        top.insert(
+            "hooks".into(),
+            hooks_value(spec, agora, shell, ask_binding, direct),
+        );
         // t-6321: the manifest's fixed settings for the run (checked: plain names, never `hooks` or `statusLine`).
         for (name, on) in &spec.settings {
             top.insert(name.clone(), json!(*on));
@@ -709,41 +743,65 @@ fn hook_words(
     let program = match shell {
         HookShell::Posix => quote(&agora.to_string_lossy()),
         HookShell::GitBash => quote(&git_bash_path(agora)),
-        HookShell::PowerShell => {
-            let path = agora.to_string_lossy();
-            let path = match path.strip_prefix(r"\\?\UNC\") {
-                Some(share) => format!(r"\\{share}"),
-                None => path.strip_prefix(r"\\?\").unwrap_or(&path).to_string(),
-            };
-            format!("& {}", quote(&path))
-        }
+        HookShell::PowerShell => format!("& {}", quote(&plain_windows_path(agora))),
     };
+    std::iter::once(program)
+        .chain(hook_args(spec, e, run).into_iter().map(|w| match w {
+            Word::Ours(w) => w,
+            Word::Given(w) => quote(&w),
+        }))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The program's path as Windows programs take it, without the `\\?\` prefix.
+fn plain_windows_path(p: &Path) -> String {
+    let path = p.to_string_lossy();
+    match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(&path).to_string(),
+    }
+}
+
+/// One word after the program: one written here, which no shell reads otherwise, or one given (the manifest's, the binding), quoted.
+enum Word {
+    Ours(String),
+    Given(String),
+}
+
+/// The words after the program in a hook's command, the same for a shell line ([`hook_words`]) and for `args` (t-19338).
+fn hook_args(
+    spec: &crate::manifest::HooksSpec,
+    e: &crate::manifest::HookEvent,
+    run: Run<'_>,
+) -> Vec<Word> {
+    let ours = |w: &str| Word::Ours(w.to_string());
     let state = match e.state {
         crate::manifest::HookState::Working => "working",
         crate::manifest::HookState::Blocked => "blocked",
         crate::manifest::HookState::Idle => "idle",
         crate::manifest::HookState::Done => "done",
     };
-    let mut words = vec![program, "agent".into()];
+    let mut words = vec![ours("agent")];
     match run {
         Run::Ask(binding) => {
-            words.extend(["ask".to_string(), "--hook".into(), quote(binding)]);
+            words.extend([ours("ask"), ours("--hook"), Word::Given(binding.into())]);
         }
         Run::Report(stand) => {
-            words.push("report".into());
+            words.push(ours("report"));
             if !matches!(stand, Stand::Only(_)) {
-                words.extend(["--state".to_string(), state.into()]);
+                words.extend([ours("--state"), ours(state)]);
             }
         }
     }
-    words.extend(["--event".to_string(), quote(&e.name)]);
+    words.extend([ours("--event"), Word::Given(e.name.clone())]);
     if let Some(path) = &spec.session {
-        words.extend(["--session-from".to_string(), quote(path)]);
+        words.extend([ours("--session-from"), Word::Given(path.clone())]);
     }
     if let Run::Report(Stand::AfterReport(secs) | Stand::Only(secs)) = run {
-        words.extend(["--stand".to_string(), secs.to_string()]);
+        words.extend([ours("--stand"), Word::Ours(secs.to_string())]);
     }
-    words.join(" ")
+    words
 }
 
 /// t-6331: the event entry that ends a turn (`mail = "stop"`) of a kind that stands by `route`'s way, with its seconds.
@@ -777,7 +835,11 @@ fn hooks_value(
     agora: &Path,
     shell: HookShell,
     ask_binding: Option<&str>,
+    direct: bool,
 ) -> serde_json::Value {
+    let program = plain_windows_path(agora);
+    // The tool puts its own values in place of `${…}` in a direct hook's words.
+    let direct = direct && !program.contains("${");
     let hooks: serde_json::Map<String, serde_json::Value> = events_by_name(spec)
         .into_iter()
         .map(|(name, list)| {
@@ -809,6 +871,19 @@ fn hooks_value(
                     if let Some((binding, timeout)) = ask_entry(spec, e, ask_binding) {
                         let command = hook_words(spec, e, agora, shell, Run::Ask(binding));
                         return entry(e, json!({"type": "command", "command": command, "timeout": timeout}));
+                    }
+                    if direct && e.name != "SessionStart" {
+                        let args: Vec<String> = hook_args(spec, e, Run::Report(Stand::No))
+                            .into_iter()
+                            .map(|(Word::Ours(w) | Word::Given(w))| w)
+                            .collect();
+                        let mut entry = serde_json::Map::new();
+                        if let Some(m) = &e.matcher {
+                            entry.insert("matcher".into(), json!(m));
+                        }
+                        let hook = json!({"type": "command", "command": program, "args": args, "timeout": 5});
+                        entry.insert("hooks".into(), json!([hook]));
+                        return serde_json::Value::Object(entry);
                     }
                     let command = hook_command_in(spec, e, agora, shell);
                     // A Claude SessionStart reporter must be a direct child to switch the session.

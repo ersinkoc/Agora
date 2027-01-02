@@ -2918,6 +2918,88 @@ fn asked_by_key() -> bool {
 /// The process a stop request is passed on to ([`crate::forward_stop_to`]; 0: none).
 static STOP_FORWARD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// [`crate::program_version`]: the fixed file version and the product name in the file's first language.
+pub(crate) fn program_version(program: &Path) -> Option<crate::ProgramVersion> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
+    };
+    let name: Vec<u16> = std::os::windows::ffi::OsStrExt::encode_wide(program.as_os_str())
+        .chain(Some(0))
+        .collect();
+    let mut unused = 0;
+    // SAFETY: `name` ends with a NUL and outlives the call; `unused` is writable.
+    let size = unsafe { GetFileVersionInfoSizeW(name.as_ptr(), &mut unused) };
+    // A block is a few kilobytes; a larger one is not read.
+    if size == 0 || size > 1024 * 1024 {
+        return None;
+    }
+    let mut block = vec![0u64; (size as usize).div_ceil(8)];
+    // SAFETY: `block` holds at least `size` writable bytes; the name as above.
+    if unsafe { GetFileVersionInfoW(name.as_ptr(), 0, size, block.as_mut_ptr().cast()) } == 0 {
+        return None;
+    }
+    // The value named `key`, inside `block`, with its length as the call gives it, when at least `least` bytes are left of the block.
+    let value = |key: &str, least: usize| {
+        let key = wide(key);
+        let (mut at, mut len) = (std::ptr::null_mut(), 0u32);
+        // SAFETY: `block` was filled by the call above, `key` ends with a NUL, both results are writable.
+        let found =
+            unsafe { VerQueryValueW(block.as_ptr().cast(), key.as_ptr(), &mut at, &mut len) };
+        let offset = (at as usize).checked_sub(block.as_ptr() as usize)?;
+        let left = (block.len() * 8).checked_sub(offset)?;
+        (found != 0 && left >= least).then_some((at.cast_const(), len as usize, left))
+    };
+    let (fixed, len, _) = value("\\", std::mem::size_of::<VS_FIXEDFILEINFO>())?;
+    if len < std::mem::size_of::<VS_FIXEDFILEINFO>() {
+        return None;
+    }
+    // SAFETY: that many bytes of `block` start there; read without asking for an alignment.
+    let fixed = unsafe { std::ptr::read_unaligned(fixed.cast::<VS_FIXEDFILEINFO>()) };
+    let (tongue, len, _) = value("\\VarFileInfo\\Translation", 4)?;
+    if len < 4 {
+        return None;
+    }
+    // SAFETY: as above, two 16-bit words.
+    let [language, page] = unsafe { std::ptr::read_unaligned(tongue.cast::<[u16; 2]>()) };
+    let key = format!("\\StringFileInfo\\{language:04x}{page:04x}\\ProductName");
+    let (text, chars, left) = value(&key, 2)?;
+    let text: Vec<u16> = (0..chars.min(left / 2))
+        // SAFETY: each index is below the 16-bit units left of `block`.
+        .map(|i| unsafe { std::ptr::read_unaligned(text.cast::<u16>().add(i)) })
+        .take_while(|c| *c != 0)
+        .collect();
+    Some(crate::ProgramVersion {
+        product: String::from_utf16(&text).ok()?,
+        version: [
+            fixed.dwFileVersionMS >> 16,
+            fixed.dwFileVersionMS & 0xffff,
+            fixed.dwFileVersionLS >> 16,
+        ],
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod program_version_tests {
+    /// t-19338: a program of Windows itself says its product and version; a program without version information, a text file and a
+    /// missing one say nothing.
+    #[test]
+    fn a_program_file_says_its_product_and_version() {
+        let system = std::env::var_os("SystemRoot").unwrap();
+        let shell = std::path::Path::new(&system)
+            .join("System32")
+            .join("cmd.exe");
+        let said = crate::program_version(&shell).unwrap();
+        assert!(said.product.contains("Windows"), "{said:?}");
+        assert!(said.version[0] >= 6, "{said:?}");
+        let me = std::env::current_exe().unwrap();
+        assert_eq!(crate::program_version(&me), None);
+        let text = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert_eq!(crate::program_version(&text), None);
+        assert_eq!(crate::program_version(&text.with_extension("none")), None);
+    }
+}
+
 /// The name of process `pid`'s stop event: in this session's namespace, so only a process of this logon session can name it.
 fn stop_event_name(pid: u32) -> Vec<u16> {
     wide(&format!("Local\\agora-stop-{pid}"))

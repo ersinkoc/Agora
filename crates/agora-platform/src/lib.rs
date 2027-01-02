@@ -4574,6 +4574,27 @@ impl StatusLineShell {
     }
 }
 
+/// What a program file says of itself in its version information (t-19338), read from the file: nothing is started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramVersion {
+    pub product: String,
+    /// Major, minor and patch.
+    pub version: [u32; 3],
+}
+
+/// [`ProgramVersion`] of the file `program`; `None` where it has none, cannot be read, or anywhere but on Windows.
+pub fn program_version(program: &std::path::Path) -> Option<ProgramVersion> {
+    #[cfg(windows)]
+    {
+        windows::program_version(program)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = program;
+        None
+    }
+}
+
 /// The shell a tool will run a status line command in here: [`StatusLineShell::Posix`] on Unix. On Windows only when the kind's
 /// manifest says how the tool picks its Git Bash (`windows_enabled`, `[status_line] windows_bash_env`): the program that variable names
 /// (`bash_override`, when it is an absolute path to a `bash` or `sh` program; any other value gives `None`, as the tool's own choice

@@ -8768,10 +8768,17 @@ mod hook_settings_by_handle {
         let dir = std::env::temp_dir().join(format!("agora-hook-leaves-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let mine = ["agent-1.json", "agent-1.0123456789abcdef.json"];
+        let mine = [
+            "agent-1.json",
+            "agent-1.0123456789abcdef.json",
+            "agent-1.powershell.json",
+            "agent-1.direct.json",
+        ];
         let others = [
             "agent-12.json",
             "agent-12.0123456789abcdef.json",
+            "agent-12.powershell.json",
+            "agent-12.direct.json",
             "agent-1.0123456789abcdef.powershell.json",
             "agent-1.short.json",
             "agent-1.0123456789abcdeg.json",

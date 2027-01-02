@@ -333,3 +333,66 @@ fn the_claude_settings_file_for_git_bash_writes_the_program_with_slashes_and_pos
         claude_settings_json(h, Path::new("/opt/agora"))
     );
 }
+
+/// t-19338: for a tool that starts a hook's program itself, the reports of a turn carry the program and its words apart, the same words
+/// as the shell line's; the session's start keeps the shell line, which the node knows that report by, and so does a program whose path
+/// holds what the tool would put its own value for.
+#[test]
+fn the_direct_settings_start_a_turns_reports_without_a_shell() {
+    use agora_adapters::inject::{claude_settings, claude_settings_direct};
+    let m = Manifest::parse(MANIFEST).unwrap();
+    let h = m.hooks.as_ref().unwrap();
+    let json = |s: String| serde_json::from_str::<serde_json::Value>(&s).unwrap();
+    let agora = Path::new(r"\\?\C:\Program Files\O'Brien ü\agora.exe");
+    let shell = json(claude_settings(Some((h, HookShell::GitBash)), None, agora));
+    let direct = json(claude_settings_direct(
+        (h, HookShell::GitBash),
+        None,
+        agora,
+        None,
+    ));
+    let hook = &direct["hooks"]["UserPromptSubmit"][0]["hooks"][0];
+    assert_eq!(hook["type"], "command");
+    assert_eq!(hook["command"], r"C:\Program Files\O'Brien ü\agora.exe");
+    assert_eq!(
+        hook["args"],
+        serde_json::json!([
+            "agent",
+            "report",
+            "--state",
+            "working",
+            "--event",
+            "UserPromptSubmit",
+            "--session-from",
+            "session_id"
+        ])
+    );
+    let mut told = 0;
+    for (name, entries) in direct["hooks"].as_object().unwrap() {
+        let lines = shell["hooks"][name].as_array().unwrap();
+        for (entry, line) in entries.as_array().unwrap().iter().zip(lines) {
+            assert_eq!(entry.get("matcher"), line.get("matcher"), "{name}");
+            let (hook, line) = (&entry["hooks"][0], &line["hooks"][0]);
+            assert_eq!(hook["timeout"], line["timeout"], "{name}");
+            if name == "SessionStart" || hook["async"] == true {
+                assert_eq!(hook, line, "{name}");
+                continue;
+            }
+            let words: Vec<&str> = hook["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| w.as_str().unwrap())
+                .collect();
+            let line = line["command"].as_str().unwrap().replace('\'', "");
+            assert!(line.ends_with(&format!(" {}", words.join(" "))), "{line}");
+            told += 1;
+        }
+    }
+    assert!(told > 2);
+    let odd = Path::new(r"C:\${user}\agora.exe");
+    assert_eq!(
+        claude_settings_direct((h, HookShell::GitBash), None, odd, None),
+        claude_settings(Some((h, HookShell::GitBash)), None, odd)
+    );
+}

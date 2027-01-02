@@ -1217,6 +1217,92 @@ fn a_run_taken_up_after_a_node_restart_keeps_its_report_token_and_its_hooks_repo
     );
 }
 
+/// t-19338: a run whose hooks the tool starts without a shell (`[hooks] windows_direct`) names its second file, `<agent>.direct.json`. The
+/// next node's sweep leaves it with the agent it takes up, and a hook read from it then, started as the tool does, still reports.
+/// PowerShell stands in for the tool: a program of Windows with version information, that product named in the manifest.
+#[cfg(windows)]
+#[test]
+fn a_run_taken_up_keeps_the_hooks_file_its_tool_starts_without_a_shell() {
+    let git_bash = agora_platform::status_line_shell(true, None);
+    if !holder_here() || !matches!(git_bash, Some(agora_platform::StatusLineShell::GitBash(_))) {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("direct", &up_and_wait());
+    let program = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let product = agora_platform::program_version(&program).unwrap().product;
+    // The node in this process writes its own program (this test) into the commands; the real `agora` runs in its place, with the words
+    // as the node wrote them.
+    let script = rig.folder.join("agent.ps1");
+    std::fs::write(
+        &script,
+        format!(
+            "Set-Content -LiteralPath named.txt -Value $args[1]\n\
+             Write-Output up\n\
+             while (-not (Test-Path go)) {{ Start-Sleep -Milliseconds 100 }}\n\
+             $hook = (Get-Content -Raw -LiteralPath $args[1] | ConvertFrom-Json).hooks.Notification[0].hooks[0]\n\
+             $words = @($hook.args)\n\
+             '{{}}' | & '{AGORA}' @words\n\
+             Set-Content -LiteralPath answered.txt -Value \"$($words.Count) $LASTEXITCODE\"\n\
+             Start-Sleep -Seconds 600\n"
+        ),
+    )
+    .unwrap();
+    let launch = serde_json::to_string(&[
+        &*program.to_string_lossy(),
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        &*script.to_string_lossy(),
+    ])
+    .unwrap();
+    std::fs::write(
+        rig.root.join("manifests/k.toml"),
+        format!(
+            "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 57\n[process]\nlaunch = {launch}\n\
+             [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{{hooks_file}}\"]\nwindows_shell = \"git_bash\"\n\
+             windows_direct = {{ product = {product:?}, min_version = [1, 0, 0] }}\n\
+             [[hooks.event]]\nname = \"Notification\"\nstate = \"blocked\"\n\
+             [status_line]\nwindows_bash_env = \"CLAUDE_CODE_GIT_BASH_PATH\"\nformat = \"claude_settings_json\"\n\
+             flag = [\"--settings\", \"{{settings_file}}\"]\n[[status_line.window]]\npercent = \"a\"\nresets = \"b\"\nminutes = 300\n",
+        ),
+    )
+    .unwrap();
+    let node = rig.node();
+    let id = rig.launch(&node);
+    assert!(held(&node, &id));
+    let named = || std::fs::read_to_string(rig.folder.join("named.txt")).unwrap_or_default();
+    wait_for("the agent's start", || named().ends_with('\n'));
+    let file = rig.root.join(format!("data/hooks/{id}.direct.json"));
+    assert_eq!(Path::new(named().trim()), file);
+    wait_for("the holder in the ledger", || {
+        node.ledger
+            .get(&id)
+            .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
+    });
+    let pid = pid_of(&node, &id);
+    drop(node);
+    let gone = rig.root.join("data/hooks/agent-999.direct.json");
+    std::fs::write(&gone, "{}").unwrap();
+    let node = rig.node();
+    wait_for("the take-up", || {
+        held(&node, &id) && pid_of(&node, &id) == pid
+    });
+    assert!(file.exists(), "the file of a run taken up stays");
+    assert!(!gone.exists(), "the file of an agent that is gone goes");
+    assert_ne!(state_of(&node, &id), Some(agora_core::AgentState::Blocked));
+    std::fs::write(rig.folder.join("go"), b"").unwrap();
+    wait_for("the hook's report after the take-up", || {
+        state_of(&node, &id) == Some(agora_core::AgentState::Blocked)
+    });
+    let answered = || std::fs::read_to_string(rig.folder.join("answered.txt")).unwrap_or_default();
+    wait_for("the hook's end", || answered().ends_with('\n'));
+    assert!(answered().trim().ends_with(" 0"), "{}", answered());
+}
+
 /// t-13632: the supervision loop writes what it sees of an agent only over the record of the same run. An agent the next node takes up
 /// from the holder has the run its start wrote down, and one whose record has no run (an older version wrote it) is written too: what
 /// is wrong in the record is put right by the loop in both.

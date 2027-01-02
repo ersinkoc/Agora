@@ -21,23 +21,48 @@ pub(crate) fn hook_journal(root: &Path) -> PathBuf {
         .map_or_else(|| root.join("grants"), |data| data.join("hook-grants"))
 }
 
+/// The fixed endings of an agent's second hooks file, `<agent>.<ending>.json` beside its `<agent>.json`: the PowerShell hooks (t-6723) and
+/// the hooks the tool starts without a shell (t-19338). Who writes one names it from here, so the removals below and the sweep at a
+/// node's start ([`hooks_file_agent`]) know every one.
+const POWERSHELL_HOOKS: &str = "powershell";
+const DIRECT_HOOKS: &str = "direct";
+const SECOND_HOOKS: [&str; 2] = [POWERSHELL_HOOKS, DIRECT_HOOKS];
+
+fn is_hook_leaf(hex: &str) -> bool {
+    hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The agent the hooks file `name` belongs to: of `<agent>.json`, `<agent>.<16 hex>.json` (a confined Windows run's, ADR-0050
+/// Amendment D) and the second files above. `None` for a name without `.json`.
+pub(crate) fn hooks_file_agent(name: &str) -> Option<&str> {
+    let stem = name.strip_suffix(".json")?;
+    Some(
+        stem.rsplit_once('.')
+            .filter(|(_, end)| is_hook_leaf(end) || SECOND_HOOKS.contains(end))
+            .map_or(stem, |(agent, _)| agent),
+    )
+}
+
 /// t-10581 S3: whether `name` is one of `agent`'s hooks files granted by handle, `<agent>.<16 hex>.json` (a fresh one per start), and
 /// never another agent's whose id merely begins with this one's (`agent-1` and `agent-12.<hex>.json`).
 fn is_hook_leaf_of(name: &str, agent: &str) -> bool {
     name.strip_prefix(agent)
         .and_then(|rest| rest.strip_prefix('.'))
         .and_then(|rest| rest.strip_suffix(".json"))
-        .is_some_and(|hex| hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .is_some_and(is_hook_leaf)
 }
 
-/// ADR-0118 step 4 and t-10581 S3: removes `agent`'s hooks files in `dir` (`<agent>.json`, and the ones granted by handle). A file
-/// still held by a confined run's grant (Windows holds it without delete sharing until the grant is taken back, on a thread of its own
+/// ADR-0118 step 4 and t-10581 S3: removes `agent`'s hooks files in `dir` (`<agent>.json`, its second files, and the
+/// ones granted by handle). A file still held by a confined run's grant (Windows holds it without delete sharing until the grant is taken back, on a thread of its own
 /// once the run's job is empty, up to 10 s after the run ends) cannot go yet: those exact files, each named afresh for its run, are
 /// tried again for a while ([`HELD_RETRY`]), so never a later run's file; `<agent>.json`, which a restart writes again under the same
 /// name, is tried once only. A file still held after that goes with the next removal.
 pub(crate) fn remove_hooks_files(dir: &Path, agent: &str) {
-    // The fixed name is tried once only: a restart writes the same name again, which a later retry must never take.
+    // The fixed names are tried once only: a restart writes the same names again, which a later retry must never take.
     let _ = std::fs::remove_file(dir.join(format!("{agent}.json")));
+    for ending in SECOND_HOOKS {
+        let _ = std::fs::remove_file(dir.join(format!("{agent}.{ending}.json")));
+    }
     let mut held: Vec<PathBuf> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {
@@ -296,7 +321,7 @@ impl Supervisor {
         let native_claude_hooks = match (manifest.and_then(|m| m.hooks.as_ref()), &status) {
             (Some(spec), Some((status, agora_platform::StatusLineShell::PowerShell(_)))) => {
                 spec.windows_powershell_min_version.and_then(|floor| {
-                    let path = file.with_extension("powershell.json");
+                    let path = file.with_extension(format!("{POWERSHELL_HOOKS}.json"));
                     let native_args = agora_adapters::inject::hooks_args(spec, &path).ok()?;
                     let settings = agora_adapters::inject::claude_settings_asking(
                         Some((spec, agora_platform::HookShell::PowerShell)),
@@ -306,11 +331,38 @@ impl Supervisor {
                     );
                     Some(super::spawn_plan::NativeClaudeHooks {
                         floor,
+                        version: super::spawn_plan::VersionFrom::Program,
                         bash_env: status.windows_bash_env.clone()?,
                         base_args: args.clone(),
                         native_args,
                         path,
                         session_commands: session_hook_commands(&settings).ok()?,
+                        settings: allowing(settings),
+                    })
+                })
+            }
+            // t-19338: the same hooks, the reports of a turn started by the tool itself. The shell line of the session's start stays,
+            // so its commands are the first file's.
+            (Some(spec), Some((status, agora_platform::StatusLineShell::GitBash(_)))) => {
+                spec.windows_direct.as_ref().and_then(|direct| {
+                    let path = file.with_extension(format!("{DIRECT_HOOKS}.json"));
+                    let native_args = agora_adapters::inject::hooks_args(spec, &path).ok()?;
+                    let settings = agora_adapters::inject::claude_settings_direct(
+                        (spec, hook_shell),
+                        status_config,
+                        &endpoint.command,
+                        ask_binding.as_deref(),
+                    );
+                    Some(super::spawn_plan::NativeClaudeHooks {
+                        floor: direct.min_version,
+                        version: super::spawn_plan::VersionFrom::File {
+                            product: direct.product.clone(),
+                        },
+                        bash_env: status.windows_bash_env.clone()?,
+                        base_args: args.clone(),
+                        native_args,
+                        path,
+                        session_commands: session_commands.clone(),
                         settings: allowing(settings),
                     })
                 })

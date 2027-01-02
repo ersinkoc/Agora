@@ -44,7 +44,7 @@ mod moved;
 pub use lifecycle::Ending;
 pub use moved::MovedFact;
 mod report;
-pub(crate) use config::{hook_journal, remove_hooks_files};
+pub(crate) use config::{hook_journal, hooks_file_agent, remove_hooks_files};
 pub use config::{CheckConfinement, HeldAgents};
 pub(crate) use kept::kept_start_on;
 pub use report::MeshRoot;

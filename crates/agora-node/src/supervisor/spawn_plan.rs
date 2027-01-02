@@ -5,10 +5,21 @@
 use super::lifecycle::{program_missing_from, restart_needed};
 use super::*;
 
-/// The native settings considered again for each new Windows process.
+/// Where [`NativeClaudeHooks`] reads the version of the program a start selected.
+#[derive(Debug, Clone)]
+pub(super) enum VersionFrom {
+    /// Asked of the program (`--version`), where the tool runs its hooks in PowerShell.
+    Program,
+    /// The program file's own version information, when it names this product (t-19338), where the tool has its Git Bash.
+    File { product: String },
+}
+
+/// Other settings for a tool new enough, considered again for each new Windows process: the PowerShell hooks (t-6723), or the hooks the
+/// tool starts without a shell (t-19338).
 #[derive(Debug, Clone)]
 pub(super) struct NativeClaudeHooks {
     pub(super) floor: [u32; 3],
+    pub(super) version: VersionFrom,
     pub(super) bash_env: String,
     pub(super) base_args: Vec<String>,
     pub(super) native_args: Vec<String>,
@@ -23,9 +34,12 @@ impl NativeClaudeHooks {
             return None;
         }
         let bash = launch_env(cfg, &self.bash_env);
+        use agora_platform::StatusLineShell::{GitBash, PowerShell};
+        let shell = agora_platform::status_line_shell(true, bash.as_deref());
         if !matches!(
-            agora_platform::status_line_shell(true, bash.as_deref()),
-            Some(agora_platform::StatusLineShell::PowerShell(_))
+            (&self.version, shell),
+            (VersionFrom::Program, Some(PowerShell(_)))
+                | (VersionFrom::File { .. }, Some(GitBash(_)))
         ) {
             return None;
         }
@@ -48,7 +62,12 @@ impl NativeClaudeHooks {
             return None;
         }
         let selected = executable.to_str()?.to_owned();
-        let commands = self.select(&mut cfg.argv, || self.probe(&executable))?;
+        let commands = self.select(&mut cfg.argv, || match &self.version {
+            VersionFrom::Program => self.probe(&executable),
+            VersionFrom::File { product } => agora_platform::program_version(&executable)
+                .filter(|said| said.product == *product)
+                .map(|said| said.version),
+        })?;
         cfg.argv[0] = selected;
         Some(commands)
     }
@@ -801,6 +820,52 @@ mod tests {
         }
     }
 
+    /// t-19338: the settings without a shell go to the program whose own file names the product in a version not below the floor, and to
+    /// no other. Any program with version information stands in for the tool; where there is none (not on Windows) or no Git Bash,
+    /// nothing is chosen.
+    #[test]
+    fn the_direct_settings_are_for_the_named_product_from_its_version_on() {
+        let program = std::env::var_os("SystemRoot")
+            .map(|root| PathBuf::from(root).join("System32").join("cmd.exe"))
+            .unwrap_or_default();
+        let bash = agora_platform::status_line_shell(true, None);
+        let (Some(said), Some(agora_platform::StatusLineShell::GitBash(_))) =
+            (agora_platform::program_version(&program), bash)
+        else {
+            return;
+        };
+        let path = std::env::temp_dir().join(format!("agora-direct-{}.json", std::process::id()));
+        let args = |file: &str| vec!["--settings".to_string(), file.to_string()];
+        let file = path.to_string_lossy().into_owned();
+        let chosen = |product: &str, floor: [u32; 3]| {
+            let hooks = NativeClaudeHooks {
+                floor,
+                version: VersionFrom::File {
+                    product: product.into(),
+                },
+                bash_env: "AGORA_TEST_NO_SUCH_BASH".into(),
+                base_args: args("first.json"),
+                native_args: args(&file),
+                path: path.clone(),
+                settings: "{}".into(),
+                session_commands: vec!["line".into()],
+            };
+            let mut argv = vec![program.to_string_lossy().into_owned()];
+            argv.extend(args("first.json"));
+            let mut cfg = PtyConfig::new(argv);
+            let commands = hooks.for_spawn(&mut cfg);
+            let taken = cfg.argv[1..] == args(&file);
+            assert_eq!(commands.is_some(), taken);
+            assert!(taken || cfg.argv[1..] == args("first.json"));
+            taken
+        };
+        let [major, minor, patch] = said.version;
+        assert!(chosen(&said.product, said.version));
+        assert!(!chosen(&said.product, [major, minor, patch + 1]));
+        assert!(!chosen("Claude Code", said.version));
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn a_restart_with_an_older_claude_leaves_the_native_settings_unused() {
         let path = std::env::temp_dir().join(format!(
@@ -809,6 +874,7 @@ mod tests {
         ));
         let advance = || NativeClaudeHooks {
             floor: [2, 1, 309],
+            version: VersionFrom::Program,
             bash_env: "CLAUDE_CODE_GIT_BASH_PATH".into(),
             base_args: vec!["--settings".into(), "status.json".into()],
             native_args: vec!["--settings".into(), path.to_string_lossy().into_owned()],

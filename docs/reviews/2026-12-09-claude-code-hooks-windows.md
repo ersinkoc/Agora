@@ -102,3 +102,20 @@ Two things the node's own checks did not take on this screen, both outside this 
   terminal instead.
 - Before the box, Claude Code showed two first-run questions in a fresh config folder: whether to allow the parent checkout's
   `CLAUDE.md` imports (the scratch project sat inside the Agora checkout), and whether to make auto mode the default.
+
+## Without a shell (t-19338)
+
+On 2027-01-01, on WHITE, with Claude Code **2.1.358** and the setup above (a scratch home, a fixture key, a fake endpoint on
+`127.0.0.1`), each of `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop` had two command hooks: one shell line,
+and one with the program as `command` and its words as `args`. Each wrote the name of its parent process and its words.
+
+- The shell line's parent was `bash.exe`. The other's was Claude Code itself.
+- One word, `O'Brien ü $HOME %COMSPEC% "q" a\b`, arrived unchanged through `args` in all five events.
+- Claude Code's changelog names 2.1.139 as the first version with `args`. No version before 2.1.358 was run.
+- What the program's file says of itself, read without starting it: `ProductName` "Claude Code" and `FileVersion` 2.1.358.0, the same in
+  the file's fixed version; 2.1.356 and 2.1.357 say the same with their own numbers. The desktop app's `claude.exe` is another product,
+  "Claude" 20.12914.0.
+
+The report command, measured on its own (200 runs, a release build, a machine in use by other programs): 118 ms with the shell, 70 ms
+without it (medians). So the node gives the reports of a turn without a shell to a Claude Code of 2.1.358 or later
+(`[hooks] windows_direct`).

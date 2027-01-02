@@ -61,7 +61,8 @@ use serde::Deserialize;
 /// 55: `[hooks] tool` and `call`, and `[[hooks.event]] call`: where a hook's input names the tool call, and which event is before and
 /// which after it (ADR-0161 Amendment B, t-15492).
 /// 56: `[mcp] unasked_rule`, how the tool's own settings name one of the mesh server's tools that it need not ask for (ADR-0213).
-pub const ENGINE_VERSION: u32 = 56;
+/// 57: `[hooks] windows_direct`, a hooks file whose reports the tool starts without a shell on Windows (t-19338).
+pub const ENGINE_VERSION: u32 = 57;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -1283,6 +1284,16 @@ pub const HOOK_FLAG_FORMATS: &[&str] = &["codex_config_flags"];
 pub const MAX_HOOK_EVENTS: usize = 16;
 pub const MAX_HOOK_TEXT: usize = 64;
 
+/// `[hooks] windows_direct` (engine 57, t-19338).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowsDirect {
+    /// The product name in the program file's version information.
+    pub product: String,
+    /// The first version, as [major, minor, patch], whose hooks take `args`.
+    pub min_version: [u32; 3],
+}
+
 /// `[hooks]` (ADR-0118 decision 8): how the node gives a terminal agent hooks that report its state (`agora agent report`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1299,6 +1310,9 @@ pub struct HooksSpec {
     pub windows_shell: Option<String>,
     /// Minimum tool version as [major, minor, patch] for the native PowerShell fallback of a `claude_settings_json` hooks file.
     pub windows_powershell_min_version: Option<[u32; 3]>,
+    /// t-19338 (engine 57): the tool whose program says it is this product in at least this version, in its own file on Windows,
+    /// starts a hook's program without a shell. Beside `windows_shell = "git_bash"` only; any other program keeps the shell line.
+    pub windows_direct: Option<WindowsDirect>,
     /// A dotted path in the hook's standard input JSON that holds the session id.
     pub session: Option<String>,
     /// How long the screen must read another state on every check before it replaces a hook's (1000..=60000).
@@ -2913,6 +2927,14 @@ impl Manifest {
                 || h.windows_shell.as_deref() != Some("git_bash"))
         {
             return Err(at("windows_powershell_min_version"));
+        }
+        if h.windows_direct.as_ref().is_some_and(|d| {
+            self.min_engine < 57
+                || h.format != "claude_settings_json"
+                || h.windows_shell.as_deref() != Some("git_bash")
+                || !text(&d.product)
+        }) {
+            return Err(at("windows_direct"));
         }
         if HOOK_FLAG_FORMATS.contains(&h.format.as_str()) {
             if self.min_engine < 19 {
@@ -6657,6 +6679,18 @@ mod hooks_tests {
             &format!("{}{status}", native.replace("[2, 1, 309]", "[2, 1]"))
         )
         .is_err());
+
+        let line = "windows_direct = { product = \"K\", min_version = [2, 1, 139] }";
+        let shell = "windows_shell = \"git_bash\"\n";
+        let direct = hooks.replace(shell, &format!("{shell}{line}\n"));
+        let h = at(57, &format!("{direct}{status}")).unwrap().hooks.unwrap();
+        let d = h.windows_direct.unwrap();
+        assert_eq!((d.product.as_str(), d.min_version), ("K", [2, 1, 139]));
+        assert!(at(56, &format!("{direct}{status}")).is_err());
+        let bare = direct.replace(shell, "");
+        assert!(at(57, &format!("{bare}{status}")).is_err());
+        let unnamed = direct.replace("\"K\"", "\"\"");
+        assert!(at(57, &format!("{unnamed}{status}")).is_err());
     }
 
     #[test]

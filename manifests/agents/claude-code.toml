@@ -2,9 +2,9 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.26.1"
+version = "2027.01.01.1"
 # Engine 41: `[resume] fork_args` (ADR-0118 Amendment D). Engine 49: `[[hooks.event]] ask` and `[hooks] ask_max_s` (ADR-0200 layer 1).
-min_engine = 56
+min_engine = 57
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
 # The node types a prompt in one write here, after its last look at the empty box: how this box takes one pasted character and then typed
@@ -144,6 +144,10 @@ id_args = ["--session-id", "{session_id}"]
 format = "claude_settings_json"
 flag = ["--settings", "{hooks_file}"]
 windows_shell = "git_bash"
+# t-19338 (engine 57): a hook with `args` is started by Claude Code itself, no Git Bash between, before and after every tool call. The
+# floor is the version it was seen on (docs/reviews/2026-12-09-claude-code-hooks-windows.md, "Without a shell"): one that does not know
+# `args` would lose every report. The node reads product and version from the program's file and starts nothing for it.
+windows_direct = { product = "Claude Code", min_version = [2, 1, 358] }
 # t-6321 (engine 32): after a turn Claude Code 2.1.346 draws a suggested next prompt dimmed in the empty box; on the screen it reads as
 # a person's draft, so the box never read empty and no wake for mail was ever typed (blackview's log: 500+ `not_ready`). The runs the
 # node starts get none (`promptSuggestionEnabled` is a key of the 2.1.346 program); the agent's mail reaches it instead.
