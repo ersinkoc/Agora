@@ -741,6 +741,16 @@ was 1.09 and 1.46 ms respectively. The maxima were 2.60 and 3.54 ms.
 No clear visible interruption, some wider tails, no claim of equality.
 See the [service measurements](../reviews/2026-12-22-service-long-run.md).
 
+The hub asks in the same way (t-19270), once after a burst of large moments: a stored board of a megabyte or more, or a window that was
+sent a snapshot. The burst is over ten seconds after the last of them, or after a minute, and there is at most one call a minute. A hub
+where neither happens never asks.
+
+On Linux (2027-01-01, gmktec, release, a made board of 19,000 cards, calls from 24 threads in turn, two rounds): two minutes after the burst
+the hub holds 273 and 275 MB instead of 564 and 565, with two calls a round, the longest 31 ms. The few board calls and keys that fell into
+one were not slower than the others. A claim right after such a call is not slower than one without: medians 170 beside 172 ms and 204
+beside 213, 40 and 40 claims in turn, two runs. All but the first of those calls had only about 18 MB to give back, so a claim after a large
+one was seen once a run.
+
 ### History replay (ADR-0100 step 2, 2026-11-22)
 
 `cargo run --release -p agora-bench -- history` (Linux, development machine, 30 runs). The lock figures are the capture that runs under

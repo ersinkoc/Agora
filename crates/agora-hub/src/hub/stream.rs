@@ -396,6 +396,9 @@ impl Hub {
             .boards
             .snapshot_at(project, now_ms, g.pos, Some(hub_seq))
             .ok_or_else(|| StoreError(format!("no board for {project}")))?;
+        if snapshot.len() >= crate::spare_memory::LARGE {
+            self.spare_memory.used(std::time::Instant::now());
+        }
         let all: Vec<(&str, &[u8])> = std::iter::once((key, snapshot.as_slice()))
             .chain(settings.iter().map(|(k, v)| (k.as_str(), v.as_slice())))
             .collect();
@@ -664,11 +667,14 @@ impl Hub {
                 backlog,
                 live: rx,
             },
-            None => Subscription {
-                snapshot: Some((g.view.clone(), g.pos)),
-                backlog: Backlog::new(&self.store, g.pos, g.pos),
-                live: rx,
-            },
+            None => {
+                self.spare_memory.used(std::time::Instant::now());
+                Subscription {
+                    snapshot: Some((g.view.clone(), g.pos)),
+                    backlog: Backlog::new(&self.store, g.pos, g.pos),
+                    live: rx,
+                }
+            }
         };
         g.subs.push(tx);
         Ok(sub)

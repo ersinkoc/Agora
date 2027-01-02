@@ -769,6 +769,7 @@ pub struct Hub {
     /// ADR-0113 step 4 and ADR-0114: each person's writes of their settings value and of their plugin grants.
     settings_writes: crate::dispatch::WriteRates,
     pub(crate) clipboard: crate::clipboard::Clipboard,
+    pub(crate) spare_memory: crate::spare_memory::SpareMemory,
     grant_writes: crate::dispatch::WriteRates,
     pub(crate) github_people: crate::dispatch::WriteRates,
     pub(crate) github_bindings: crate::dispatch::WriteRates,
@@ -1180,6 +1181,7 @@ impl Hub {
             clone_watch: crate::clone_watch::CloneWatch::default(),
             starters: Mutex::new(()),
             clipboard: crate::clipboard::Clipboard::default(),
+            spare_memory: Default::default(),
             settings_writes: crate::dispatch::WriteRates::new(
                 crate::dispatch::MAX_SETTINGS_WRITES,
                 crate::dispatch::WRITE_WINDOW,

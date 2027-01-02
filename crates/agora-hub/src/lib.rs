@@ -77,6 +77,7 @@ pub mod server;
 pub mod session;
 pub mod shares;
 pub mod signin;
+mod spare_memory;
 pub mod ssh;
 pub mod ssh_install;
 pub mod standby;

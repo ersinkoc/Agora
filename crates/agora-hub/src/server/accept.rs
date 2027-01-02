@@ -796,6 +796,9 @@ pub(super) async fn flush_audit_rollups(hub: Arc<Hub>) {
     loop {
         tick.tick().await;
         hub.clipboard.expire(now_ms());
+        if hub.spare_memory.due(std::time::Instant::now()) {
+            agora_platform::release_idle_memory();
+        }
         // K18: decision reports the hub knew nothing about are written after their short wait, on the same tick.
         if hub.audit_rollup_open() == 0 && !hub.holds_decisions() && !hub.counts_refused_sign_ins()
         {
