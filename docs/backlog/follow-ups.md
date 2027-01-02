@@ -1102,12 +1102,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   walk reached all 506 checks. The production section-row collapse was measured and fixed separately; it does not explain the remaining
   timeout. The helper now keeps width, theme, stage and child-page state in one error line. Keep that evidence on the next occurrence;
   the cause is not established, and no retry or skipped assertion was added.
-- **A second Return between two looks of a flow is not told to the leader** (t-17325, played on the mesh harness, 2026-12-30; narrowed by
-  t-18489, 2026-12-31). A Return is read; before the flow looks again the agent takes the open card by itself, reports it, and the person
-  returns it, and the run, still holding the mark of the first Return, ends without a word. It cannot happen while the flow follows a Return
-  (t-17708): from the pass that reads it until the run is over the card is the flow's, and both boards refuse an agent's own claim. Shown on
-  the way ask, message, take (`no_second_return_can_come_while_the_first_is_followed` in the table, the hub and the node); other shapes not
-  shown.
+- **A second Return between two looks of a flow has not been ruled out on every path** (t-17325, t-18489, t-19234).
+  In the 2026-12-30 harness an agent took an open card between passes and reported it again. The run still remembered the first
+  Return and ended without telling the leader about the second. Both boards now refuse a claim while the flow keeps the card
+  (t-17708). The table, hub and node cover ask → message → take. The table also checks the claim guard after restoring each
+  pass on the way back to the same agent from an ask or a wait for review, and to another agent when the person returns the
+  work just before or just after a failed check answers. Those paths have not been replayed on both boards.
 - **The ignored takeover drills still pick a free port without retrying if it is taken first** (t-18330, t-19018).
   The ordinary starts in `front_door.rs` and `hub_takeover_keep.rs` now retry through `support/ports.rs::start_on_free_port` only before
   this home has served the address; later starts still expose a hub left running by mistake. The ignored drills `takeover_drill.rs`

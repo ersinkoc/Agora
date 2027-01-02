@@ -2114,3 +2114,61 @@ fn no_second_return_can_come_while_the_first_is_followed() {
     assert_eq!((status, stage), (TaskStatus::Open, 0), "{:?}", t.did);
     assert!(t.mesh.check_task_claim(&AgentId::new("a"), "t-1").is_ok());
 }
+
+/// t-19234: check the same claim guard the two boards use at every pass, including
+/// the first one after restoring a saved run. Stop only when the drawn give owns the card.
+fn follow_return_to_give(t: &mut Table, agent: &str) {
+    for pass in 0..10 {
+        started_again(t, true);
+        assert_eq!(t.card("t-1").0, TaskStatus::Open);
+        assert!(
+            keeps_for_its_give(&t.flow, &t.rt, &t.mesh, "p", true, "t-1"),
+            "pass {pass} at {}: {:?}",
+            t.at(),
+            t.did
+        );
+        assert!(t.pass(), "pass {pass}: {:?}", t.did);
+        if let Some(owner) = t.holder("t-1") {
+            assert_eq!(owner, AgentId::new(agent), "{:?}", t.did);
+            assert_eq!(t.card("t-1").0, TaskStatus::Claimed);
+            return;
+        }
+    }
+    panic!("no give: {:?}", t.did);
+}
+
+#[test]
+fn no_second_return_between_review_and_a_give_back_to_the_same_agent() {
+    for ask in asks_with_a_way_back() {
+        let mut t = Table::new(true, &(give("give", "d", "ask") + &ask));
+        t.drive();
+        // A second Return is possible only on a fresh report after the give.
+        for _ in 0..2 {
+            t.report("a", "t-1");
+            t.drive();
+            t.decide("t-1", false);
+            follow_return_to_give(&mut t, "a");
+        }
+    }
+}
+
+#[test]
+fn no_second_return_either_side_of_a_failed_check_before_a_give_to_another_agent() {
+    for answered in [true, false] {
+        let mut t = Table::new(true, &sent_back_or_asked(1, TO_OTHER));
+        t.drive();
+        t.report("a", "t-1");
+        t.drive();
+        if answered {
+            t.answer(false);
+        }
+        t.decide("t-1", false);
+        if !answered {
+            assert!(keeps_for_its_give(
+                &t.flow, &t.rt, &t.mesh, "p", true, "t-1"
+            ));
+            t.answer(false);
+        }
+        follow_return_to_give(&mut t, "b");
+    }
+}
