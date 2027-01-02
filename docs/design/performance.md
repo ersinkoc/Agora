@@ -485,6 +485,29 @@ With none and with 40 agents it is the same picture, and processor time for 1,00
 its old link 2 to 3 ms after it goes on, as before. After a real sleep of the computer, which was not tried, it may take up to the second of that last look,
 as the timer sleeps too.
 
+**The same benchmark on Linux** (agent-69 on gmktec, 2027-01-01, release builds on main `1a3009dd8`, without and with this change; the same order.
+The machine was not empty: docker, a monitor and a terminal ran, and the 1-minute load stood between 0.7 and 2.5). Milliseconds, the two runs of each:
+
+| 8 agents, scenario | | To the hub's commit, p50 | Longest | To the acknowledgement, p50 | Events a commit |
+| --- | --- | ---: | ---: | ---: | ---: |
+| One after 1 s of silence | before | 38.1, 43.9 | 49.4, 49.2 | 113.3, 115.9 | 1 |
+| | after | 0.5, 0.6 | 0.8, 0.7 | 77.3, 78.0 | 1 |
+| 100 a second | before | 26.1, 26.5 | 51.8, 51.8 | 151.2, 175.7 | 8.66, 8.66 |
+| | after | 26.2, 26.4 | 51.0, 51.1 | 291.4, 148.4 | 8.73, 8.66 |
+| 1,000 a second | before | 27.5, 27.3 | 51.5, 51.8 | 87.6, 74.5 | 10.36, 10.36 |
+| | after | 27.4, 27.4 | 51.3, 51.3 | 87.6, 81.8 | 10.47, 10.47 |
+
+The single event is in a window after 10.6 and 12.6 ms instead of 44.4 and 50.3.
+
+| Events a second | Echo of a key before: p50, p99 | After: p50, p99 |
+| ---: | ---: | ---: |
+| 0 | 0.54, 1.01 and 0.68, 1.25 ms | 0.68, 1.38 and 0.68, 1.29 ms |
+| 100 | 0.82, 2.13 and 0.82, 1.47 ms | 0.83, 5.42 and 0.82, 1.06 ms |
+| 1,000 | 1.38, 29.78 and 1.38, 10.09 ms | 1.39, 9.93 and 1.37, 10.13 ms |
+
+The longest echoes, 30 to 51 ms under events, came on both sides. **Idle processor time did not clearly fall there**: 5, 5 → 4, 4 ms a second with no
+agent, 12, 13 → 11, 12 with 8 and 14, 18 → 15, 16 with 40. Wake-ups were not counted on Linux.
+
 **On Linux** (agent-69 on gmktec, the voluntary context switches of every task, 30 s, a debug build of `488ff6992` without this change and
 without t-13731's): the node 200 a second with no agent, 226 with 8 quiet ones, 227 when each holds a Mesh connection; the hub 71 to 92; the
 keeper 21; the supervisor 0. The threads are the same with the same figures: uplink 48, inbox writer 20, keeper 21, the hub's links 52, stop
